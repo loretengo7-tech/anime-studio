@@ -290,7 +290,10 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
       let at = 0
       // 1) extract source frames (with the pre-clean filters)
       await runTool(ffmpegPath(), ['-y', '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-ss', start.toFixed(3), '-t', dur.toFixed(3), '-i', input,
-        '-map', '0:v:0', '-fps_mode', 'passthrough', ...(pre.length ? ['-vf', pre.join(',')] : []), path.join(fDir, '%08d.png')],
+        // constant frame rate, aligned to the real timestamps: screen / phone / OBS
+        // recordings are often variable-fps, and counting raw frames as if they
+        // were srcFps made the interpolated clip shorter (= sped up)
+        '-map', '0:v:0', '-vf', [`fps=${srcFps}`, ...pre].join(','), path.join(fDir, '%08d.png')],
         { onLine: ffProgress(dur, 0, W.ex / tot, 'extracting frames') })
       at += W.ex / tot
       const n = countFiles(fDir)
@@ -323,7 +326,8 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
         cur = rDir
       }
       // 4) encode (other interpolation methods + final scale/sharpen happen here)
-      const outFps = useRife ? (slow ? srcFps : srcFps * (countFiles(rDir) / n)) : srcFps
+      // normal mode: the output lasts exactly as long as the source span (never faster / slower)
+      const outFps = useRife ? (slow ? srcFps : countFiles(rDir) / dur) : srcFps
       const vf = []
       if (target && !useRife) {
         if (opts.method === 'dup') vf.push(`fps=${target}`)
@@ -337,7 +341,7 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
         '-framerate', outFps.toFixed(6), '-i', path.join(cur, '%08d.png'),
         ...(slow ? [] : ['-ss', start.toFixed(3), '-t', dur.toFixed(3), '-i', input]),
         '-map', '0:v:0', ...(slow ? ['-an'] : ['-map', '1:a:0?', '-c:a', 'aac', '-b:a', '192k', '-shortest']),
-        '-vf', vf.join(','), ...(slow ? ['-r', String(srcFps)] : []),
+        '-vf', vf.join(','), ...(slow ? ['-r', String(srcFps)] : target ? ['-r', String(target)] : []),
         '-c:v', 'libx264', '-preset', 'medium', '-crf', crf, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out],
         { onLine: ffProgress(outDur, at, W.enc / tot, 'encoding') })
       send(1, 'done')

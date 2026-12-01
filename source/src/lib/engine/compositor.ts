@@ -64,9 +64,11 @@ uniform mat3 u_matrix;  // layer model-projection matrix (affine, or homography 
 uniform float u_flipY;
 uniform vec2 u_expand;  // motion blur: grow the quad (uv units) so the smear can leave the layer bounds
 varying vec2 v_uv;
+varying vec3 v_clip;    // clip-space position → the fragment's SCREEN position (backdrop / matte / trails)
 void main() {
   v_uv = (a_uv - 0.5) * (1.0 + 2.0 * u_expand) + 0.5;
   vec3 p = u_matrix * vec3(a_pos * (1.0 + 2.0 * u_expand), 1.0);
+  v_clip = p;
   // For 2D layers p.z == 1 (affine mat3). For 3D layers u_matrix is a full
   // homography: using p.z as gl_Position.w gives perspective-correct UV
   // interpolation across the warped quad.
@@ -77,6 +79,7 @@ void main() {
 const FRAG_SRC_BASE = `
 precision highp float;
 varying vec2 v_uv;
+varying vec3 v_clip;
 uniform sampler2D u_tex;
 uniform sampler2D u_back;      // backdrop (composite so far)
 uniform sampler2D u_prev;      // previous composite (trails)
@@ -883,7 +886,11 @@ void main() {
   }
 
   // ---------------- trails (feedback) ----------------
-  vec2 fboUv = vec2(v_uv.x, 1.0 - v_uv.y); // FBO textures are stored NDC-y-up
+  // Where this fragment lands on SCREEN (FBO textures are stored NDC-y-up).
+  // The backdrop, track matte and trails are comp-space images, so they must be
+  // read here — reading them at the layer's own uv dragged a copy of the
+  // backdrop along with any moved / scaled / rotated layer (e.g. a text layer).
+  vec2 fboUv = clamp(v_clip.xy / v_clip.z * 0.5 + 0.5, vec2(0.0), vec2(1.0));
   if (u_efEnabled > 0.5 && u_trailsDecay > 0.001) {
     vec3 prevCol = texture2D(u_prev, fboUv).rgb;
     col = max(col, prevCol * u_trailsDecay);
