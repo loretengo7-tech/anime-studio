@@ -4,7 +4,7 @@
  * ProGate: wraps AI features (template / assistant) — sign-in and Pro checks.
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { useAccount, initAccount, signIn, signUp, signOut, resetPassword } from '@/lib/account/account'
+import { useAccount, initAccount, signIn, signUp, signOut, resetPassword, planLabel } from '@/lib/account/account'
 import { useEditorStore } from '@/lib/store/editorStore'
 import { useUIStore } from '@/lib/store/uiStore'
 import { Loader2, LogOut, Crown, Mail, KeyRound, User, Sparkles } from 'lucide-react'
@@ -54,8 +54,8 @@ export function AccountPanel({ compact = false }: { compact?: boolean }) {
           <div className="rounded-lg border border-[#3a3a3a] p-2.5 space-y-1.5">
             <div className="flex items-center gap-1.5">
               <Crown size={13} className={plan.pro ? 'text-amber-400' : 'text-zinc-500'} />
-              <span className="text-zinc-100 font-semibold">{plan.isAdmin ? 'Owner — unlimited AI' : plan.pro ? 'AnimeStudio Pro' : 'Free plan'}</span>
-              {plan.pro && !plan.isAdmin && plan.periodEnd && <span className="ml-auto text-[10px] text-zinc-500">renews {new Date(plan.periodEnd).toLocaleDateString()}</span>}
+              <span className="text-zinc-100 font-semibold">{planLabel(plan)}</span>
+              {plan.pro && !plan.role && plan.periodEnd && <span className="ml-auto text-[10px] text-zinc-500">renews {new Date(plan.periodEnd).toLocaleDateString()}</span>}
             </div>
             {plan.limits && plan.pro && (
               <>
@@ -65,7 +65,7 @@ export function AccountPanel({ compact = false }: { compact?: boolean }) {
                 <div className="h-1 bg-[#333]"><div className="h-full bg-violet-500" style={{ width: pct(plan.used.chat, plan.limits.chat) }} /></div>
               </>
             )}
-            {plan.isAdmin && <div className="text-[11px] text-zinc-500">Used this month: {plan.used.template} templates · {plan.used.chat} messages</div>}
+            {!plan.limits && <div className="text-[11px] text-zinc-500">Used this month: {plan.used.template} templates · {plan.used.chat} messages</div>}
             {!plan.pro && <ProPitch />}
           </div>
         ) : planError ? <div className="text-[11px] text-red-300">Could not load your plan: {planError} <button className="underline" onClick={() => void refreshPlan()}>retry</button></div>

@@ -18,7 +18,16 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'anime-studio:auth' },
 })
 
+export type Role = 'owner' | 'admin' | 'beta'
+
+/** Display label for a rank / plan. */
+export function planLabel(p: { role?: Role | null; pro: boolean }): string {
+  return p.role === 'owner' ? 'Owner — unlimited AI' : p.role === 'admin' ? 'Admin' : p.role === 'beta' ? 'Beta tester' : p.pro ? 'AnimeStudio Pro' : 'Free plan'
+}
+
 export interface PlanStatus {
+  /** Staff / tester rank (set on the server). */
+  role?: Role | null
   isAdmin: boolean
   pro: boolean
   status: string

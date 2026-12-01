@@ -12,6 +12,9 @@
  * Panels resize with the gutters and remember their layout; floating
  * windows (Composition Settings, Render Queue, Preferences…) open from menus.
  */
+import { BugReportDialog } from '../BugReportDialog'
+import { installErrorCapture, onCrash } from '@/lib/support/bugReport'
+import { APP_VERSION } from '@/lib/version'
 import { SHAKE_PRESETS, applyShakePreset, type ShakePreset } from '@/lib/engine/shakes'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useEditorStore } from '@/lib/store/editorStore'
@@ -77,6 +80,7 @@ const DIALOGS: Record<string, string> = {
   comp: 'Composition Settings', export: 'Render Queue', projects: 'Projects', settings: 'Preferences',
   status: 'Feature Status', shortcuts: 'Keyboard Shortcuts', graph: 'Graph Editor', about: 'About ANIME STUDIO',
   videolab: 'AI Video Lab — Enhance · Upscale · Frame Interpolation',
+  bug: 'Report a Problem',
 }
 
 export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
@@ -115,6 +119,18 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
   const dialog = useUIStore(s => s.dialog)
   const [maximized, setMaximized] = useState<'viewer' | 'timeline' | null>(null)
   const setDialog = useUIStore(s => s.setDialog)
+  // in-app bug reports: record internal errors; on the first crash, offer the report form
+  const [crashMsg, setCrashMsg] = useState<string | null>(null)
+  useEffect(() => {
+    installErrorCapture()
+    let offered = false
+    return onCrash(msg => {
+      if (offered) return
+      offered = true
+      setCrashMsg(msg)
+      useUIStore.getState().setDialog('bug')
+    })
+  }, [])
 
   const [docks, setDocksState] = useState<Docks>(() => {
     try { return { ...DEFAULT_DOCKS, ...JSON.parse(localStorage.getItem(DOCK_KEY) ?? '{}') } } catch { return DEFAULT_DOCKS }
@@ -544,6 +560,8 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
       label: 'Help', items: [
         { label: 'Keyboard Shortcuts', sc: '?', action: () => setDialog('shortcuts') },
         { label: 'Feature Status', action: () => setDialog('status') },
+        { label: 'Report a Problem…', action: () => setDialog('bug') },
+        { sep: true },
         { label: 'About ANIME STUDIO', action: () => setDialog('about') },
       ],
     },
@@ -706,6 +724,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
           {dialog === 'comp' ? <CompSettingsDialog onClose={() => setDialog(null)} />
             : dialog === 'shortcuts' ? <ShortcutsPanel />
               : dialog === 'about' ? <About />
+              : dialog === 'bug' ? <BugReportDialog crash={crashMsg} onClose={() => { setDialog(null); setCrashMsg(null) }} />
               : dialog === 'videolab' ? <VideoLab wide />
                 : <div className="w-[480px] max-w-full ae-sheet">{panels[dialog]?.el}</div>}
         </FloatingWindow>
@@ -884,7 +903,7 @@ function About() {
   return (
     <div className="p-5 w-[380px] text-[12px] text-zinc-300 leading-5">
       <div className="text-[18px] font-semibold text-white tracking-wide">ANIME<span className="text-amber-400">STUDIO</span></div>
-      <p className="mt-2">Motion graphics &amp; anime video editor that runs in your browser — on desktop, iPhone, iPad and Android.</p>
+      <p className="mt-2">Motion graphics &amp; anime video editor for Windows. Version {APP_VERSION}.</p>
       <p className="mt-2 text-zinc-500">WebGL compositor · keyframes &amp; graph editor · track mattes · parenting · 3D camera · tracker · AI assistant · real MP4 export.</p>
     </div>
   )

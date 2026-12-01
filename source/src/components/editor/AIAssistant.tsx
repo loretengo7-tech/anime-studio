@@ -11,7 +11,7 @@ import { playbackEngine } from '@/lib/engine/playback'
 import { trackPoint } from '@/lib/engine/tracker'
 import { runAIEdit } from '@/lib/ai/aiClient'
 import { ProGate } from './AccountPanel'
-import { useAccount } from '@/lib/account/account'
+import { useAccount, planLabel } from '@/lib/account/account'
 import type { VideoClip } from '@/lib/engine/types'
 import { Send, Loader2, Sparkles, Check, X, Bot, CircleAlert, Settings2 } from 'lucide-react'
 
@@ -325,7 +325,7 @@ function ProviderStatusLine() {
   if (!plan) return null
   return (
     <div className="mx-3 mt-2 flex items-center gap-2 text-[10px] text-zinc-500">
-      <span className="glass-soft rounded px-2 py-1">{plan.isAdmin ? 'Owner · unlimited' : 'AnimeStudio Pro'}</span>
+      <span className="glass-soft rounded px-2 py-1">{planLabel(plan)}</span>
       {plan.limits && <span className="glass-soft rounded px-2 py-1">{Math.max(0, plan.limits.chat - plan.used.chat)}/{plan.limits.chat} messages left this month</span>}
     </div>
   )

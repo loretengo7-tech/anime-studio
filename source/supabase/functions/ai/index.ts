@@ -11,10 +11,14 @@ import Anthropic from 'npm:@anthropic-ai/sdk@1.14.0'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
 const MODEL = Deno.env.get('AI_MODEL') ?? 'claude-opus-5-5'
+// monthly AI quota per rank (owner: none). Env vars override the Pro defaults.
 const LIMITS = {
-  template: Number(Deno.env.get('PRO_TEMPLATES_PER_MONTH') ?? 60),
-  chat: Number(Deno.env.get('PRO_CHATS_PER_MONTH') ?? 600),
+  pro: { template: Number(Deno.env.get('PRO_TEMPLATES_PER_MONTH') ?? 30), chat: Number(Deno.env.get('PRO_CHATS_PER_MONTH') ?? 200) },
+  admin: { template: 100, chat: 500 },
+  beta: { template: 25, chat: 150 },
 }
+// burst guard: completed AI requests per user per minute
+const PER_MINUTE = Number(Deno.env.get('AI_REQUESTS_PER_MINUTE') ?? 10)
 const EFFORT = { template: 'medium', chat: 'low' } as const
 const MAX_TOKENS = { template: 32000, chat: 16000 }
 
@@ -31,15 +35,19 @@ function monthStart() { const d = new Date(); return new Date(Date.UTC(d.getUTCF
 
 async function account(userId: string) {
   const [{ data: profile }, { data: sub }, { data: usage }] = await Promise.all([
-    admin.from('profiles').select('is_admin, email').eq('id', userId).maybeSingle(),
+    admin.from('profiles').select('is_admin, email, role, role_expires_at').eq('id', userId).maybeSingle(),
     admin.from('subscriptions').select('status, plan, current_period_end').eq('user_id', userId).maybeSingle(),
     admin.from('ai_usage').select('kind').eq('user_id', userId).gte('created_at', monthStart()),
   ])
   const used = { template: 0, chat: 0 }
   for (const u of usage ?? []) used[u.kind as 'template' | 'chat']++
-  const isAdmin = !!profile?.is_admin
+  // rank: owner / admin / beta (beta expires); the old is_admin flag counts as admin
+  let role: 'owner' | 'admin' | 'beta' | null = profile?.role ?? (profile?.is_admin ? 'admin' : null)
+  if (role === 'beta' && profile?.role_expires_at && new Date(profile.role_expires_at) <= new Date()) role = null
+  const isAdmin = role === 'owner' || role === 'admin'
   const active = !!sub && (sub.status === 'active' || sub.status === 'trialing' || (sub.status === 'canceled' && !!sub.current_period_end && new Date(sub.current_period_end) > new Date()))
-  return { isAdmin, pro: isAdmin || active, status: sub?.status ?? 'none', periodEnd: sub?.current_period_end ?? null, used, limits: isAdmin ? null : LIMITS }
+  const limits = role === 'owner' ? null : role ? LIMITS[role] : LIMITS.pro
+  return { role, isAdmin, pro: !!role || active, status: sub?.status ?? 'none', periodEnd: sub?.current_period_end ?? null, used, limits }
 }
 
 Deno.serve(async req => {
@@ -63,6 +71,11 @@ Deno.serve(async req => {
   if (!acc.pro) return json(402, { error: 'subscription_required', message: 'AI is part of AnimeStudio Pro.' })
   if (acc.limits && acc.used[kind] >= acc.limits[kind]) {
     return json(429, { error: 'quota_reached', message: `You used your ${acc.limits[kind]} ${kind === 'template' ? 'templates' : 'AI messages'} for this month.` })
+  }
+
+  if (acc.role !== 'owner') {
+    const { count } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', new Date(Date.now() - 60_000).toISOString())
+    if ((count ?? 0) >= PER_MINUTE) return json(429, { error: 'rate_limited', message: 'Too many AI requests in a minute — wait a moment and try again.' })
   }
 
   // keep requests bounded (the model and limits are decided here, never by the client)
