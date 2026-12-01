@@ -30,6 +30,20 @@ export function ease(name: EasingName, t: number, handles?: Keyframe['handles'])
     case 'expoOut': return x === 1 ? 1 : 1 - Math.pow(2, -10 * x)
     case 'expoIn': return x === 0 ? 0 : Math.pow(2, 10 * x - 10)
     case 'circOut': return Math.sqrt(1 - Math.pow(x - 1, 2))
+    // "flow"-style: slow start, very fast middle, soft landing (great for zooms/whips)
+    case 'expoInOut': return x === 0 ? 0 : x === 1 ? 1 : x < 0.5 ? Math.pow(2, 20 * x - 10) / 2 : (2 - Math.pow(2, -20 * x + 10)) / 2
+    case 'easeInOutBack': {
+      const c2 = 1.70158 * 1.525
+      return x < 0.5 ? (Math.pow(2 * x, 2) * ((c2 + 1) * 2 * x - c2)) / 2 : (Math.pow(2 * x - 2, 2) * ((c2 + 1) * (x * 2 - 2) + c2) + 2) / 2
+    }
+    case 'easeOutBounce': {
+      const n1 = 7.5625, d1 = 2.75
+      let v = x
+      if (v < 1 / d1) return n1 * v * v
+      if (v < 2 / d1) { v -= 1.5 / d1; return n1 * v * v + 0.75 }
+      if (v < 2.5 / d1) { v -= 2.25 / d1; return n1 * v * v + 0.9375 }
+      v -= 2.625 / d1; return n1 * v * v + 0.984375
+    }
     case 'bezier': {
       if (!handles) return x
       // Cubic bezier with P0=(0,0) P3=(1,1), control points from handles (absolute in unit space)

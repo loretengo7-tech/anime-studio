@@ -19,7 +19,7 @@ import { evalProperty } from './keyframes'
 const kfSchema = z.object({
   time: z.number().min(0),
   value: z.number(),
-  easing: z.enum(['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut', 'easeOutBack', 'easeInBack', 'easeOutElastic', 'expoOut', 'expoIn', 'circOut', 'bezier']).optional(),
+  easing: z.enum(['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut', 'easeOutBack', 'easeInBack', 'easeOutElastic', 'expoOut', 'expoIn', 'circOut', 'bezier', 'expoInOut', 'easeInOutBack', 'easeOutBounce']).optional(),
 })
 
 const opSchemas: Record<string, z.ZodTypeAny> = {

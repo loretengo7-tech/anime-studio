@@ -17,7 +17,7 @@ const COLORS: Record<string, string> = {
   x: '#f59e0b', y: '#10b981', scale: '#38bdf8', rotation: '#a78bfa',
   opacity: '#f472b6', anchorX: '#94a3b8', anchorY: '#94a3b8', volume: '#34d399',
 }
-const EASINGS: EasingName[] = ['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut', 'easeOutBack', 'easeOutElastic', 'expoOut', 'circOut', 'bezier']
+const EASINGS: EasingName[] = ['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut', 'expoInOut', 'easeOutBack', 'easeInOutBack', 'easeOutElastic', 'easeOutBounce', 'expoOut', 'circOut', 'bezier']
 
 type Hit =
   | { kind: 'kf'; kfId: string; prop: string }

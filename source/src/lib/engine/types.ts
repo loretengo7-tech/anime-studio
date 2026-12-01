@@ -16,6 +16,7 @@ export type EasingName =
   | 'easeIn' | 'easeOut' | 'easeInOut'
   | 'easeOutBack' | 'easeInBack' | 'easeOutElastic'
   | 'expoOut' | 'expoIn' | 'circOut' | 'bezier'
+  | 'expoInOut' | 'easeInOutBack' | 'easeOutBounce'
 
 /** Per-property animation channels on a clip. */
 export type TransformProperty =

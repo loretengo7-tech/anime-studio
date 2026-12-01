@@ -12,6 +12,7 @@
  * Panels resize with the gutters and remember their layout; floating
  * windows (Composition Settings, Render Queue, Preferences…) open from menus.
  */
+import { SHAKE_PRESETS, applyShakePreset, type ShakePreset } from '@/lib/engine/shakes'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useEditorStore } from '@/lib/store/editorStore'
 import { useUIStore, type ToolId, type WorkspaceId, type RevealProp } from '@/lib/store/uiStore'
@@ -478,6 +479,18 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         { sep: true },
         { label: 'Previous Keyframe', sc: 'J', action: () => jumpKeyframe(-1) },
         { label: 'Next Keyframe', sc: 'K', action: () => jumpKeyframe(1) },
+        { sep: true },
+        ...(Object.entries(SHAKE_PRESETS) as [ShakePreset, { label: string; description: string }][]).map(([k, p]) => ({
+          label: `Shake ▸ ${p.label}`, disabled: !hasSel, action: () => {
+            if (!sel) return
+            let res: ReturnType<typeof applyShakePreset> | null = null
+            useEditorStore.getState().mutate(d => { const c = d.clips.find(x => x.id === sel.id); if (c) res = applyShakePreset(d, c, k, playbackEngine.currentTime) })
+            const r = res as ReturnType<typeof applyShakePreset> | null
+            if (r && r.ok) useEditorStore.getState().toast({ kind: 'success', title: `${p.label} shake`, detail: r.detail + ' · motion blur on' })
+            else if (r) useEditorStore.getState().toast({ kind: 'error', title: 'Shake not added', detail: r.error })
+          },
+        })),
+        { sep: true },
         { label: 'Add Expression ▸ wiggle(3, 25) on Position', disabled: !hasSel, action: () => { for (const c of selectedClips()) patchClip(c.id, x => { x.expressions = { ...(x.expressions ?? {}), position: 'wiggle(3, 25)' } }); if (sel) useUIStore.getState().setReveal({ props: 'animated', clipIds: selectedClips().map(c => c.id) }) } },
         { label: 'Copy Keyframes', sc: 'Ctrl+C', action: () => { const m = copySelection(); if (m) useEditorStore.getState().toast({ kind: 'info', title: m }) } },
         { label: 'Paste Keyframes at CTI', sc: 'Ctrl+V', action: () => { const m = pasteClipboard(); if (m) useEditorStore.getState().toast({ kind: 'info', title: m }) } },
