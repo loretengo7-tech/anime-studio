@@ -116,6 +116,17 @@ function AITemplatesInner() {
           {result.spec.summary && <div className="text-zinc-400 leading-4">{result.spec.summary}</div>}
           <div className="flex flex-wrap gap-1">{result.spec.style.map(s => <span key={s} className="text-[10px] px-1.5 py-0.5 rounded bg-violet-500/20 text-violet-200">{s}</span>)}</div>
           <div className="text-[11px] text-zinc-500">{result.spec.segments.length} slots · {result.analysis.flashes.length} flashes · {result.analysis.bpm ? `${result.analysis.bpm} BPM` : 'no beat'} · {result.analysis.duration.toFixed(1)}s</div>
+          {(result.analysis.motion?.filter(Boolean).length ?? 0) > 0 && (
+            <div className="text-[11px] text-emerald-300/90">Camera moves measured frame by frame in {result.analysis.motion!.filter(m => m && (m.travel > 6 || Math.abs(m.zoom) > 0.02 || m.shake > 1.5)).length} shots — rebuilt as real keyframes.</div>
+          )}
+          {result.spec.instructions?.length > 0 && (
+            <div className="rounded border border-white/10 p-2">
+              <div className="text-[11px] text-violet-200 font-semibold mb-1">Cómo armarlo</div>
+              <ol className="list-decimal pl-4 space-y-0.5 text-[11px] text-zinc-300 leading-4">
+                {result.spec.instructions.map((x, i) => <li key={i}>{x}</li>)}
+              </ol>
+            </div>
+          )}
           <div className="max-h-48 overflow-auto as-scroll space-y-0.5">
             {result.spec.segments.map((s, k) => {
               const seg = result.analysis.segments[k]

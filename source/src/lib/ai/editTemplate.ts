@@ -22,6 +22,7 @@ import { VELOCITY_PRESETS } from '@/lib/engine/speed'
 import { executeOperations } from '@/lib/engine/aiTools'
 import { detectBeats } from '@/lib/engine/audio'
 import { askClaude } from './aiClient'
+import { estimateMotion, shotMotion, decimate, type MotionSample, type ShotMotion } from './motionMeasure'
 
 // ================================================================ 1. analysis
 
@@ -39,6 +40,8 @@ export interface EditAnalysis {
   bpm: number
   segments: Segment[]
   frames: { seg: number; at: number; pos: 'start' | 'mid' | 'end'; jpeg: string }[] // base64 (no data: prefix)
+  /** Measured camera motion per shot (same order as segments); null when too short. */
+  motion?: (ShotMotion | null)[]
 }
 export interface AnalysisProgress { phase: string; progress: number }
 
@@ -65,7 +68,8 @@ export async function analyzeReference(asset: AssetMeta, onProgress: (p: Analysi
   const duration = Math.max(0.2, el.duration || asset.duration)
   const vw = el.videoWidth || asset.width, vh = el.videoHeight || asset.height
   // sampling: 12 samples/s up to ~900 samples
-  const rate = Math.max(3, Math.min(12, 900 / duration))
+  // 24 samples/s catches shakes up to ~12 Hz; long references get fewer samples
+  const rate = Math.max(3, Math.min(24, 900 / duration))
   const n = Math.max(2, Math.floor(duration * rate))
   const W = 64, H = Math.max(8, Math.round(64 * vh / Math.max(1, vw)))
   const small = document.createElement('canvas'); small.width = W; small.height = H
@@ -132,6 +136,19 @@ export async function analyzeReference(asset: AssetMeta, onProgress: (p: Analysi
     const br = ks.length ? ks.reduce((s, k) => s + bright[k], 0) / ks.length : bright[Math.min(n - 1, Math.floor(a * rate))]
     segments.push({ i: j, start: +a.toFixed(3), end: +b.toFixed(3), motion: +(motion * 100).toFixed(2), brightness: +br.toFixed(2) })
   }
+  // measured camera motion (global pan / zoom between consecutive samples)
+  onProgress({ phase: 'Measuring camera moves and shakes…', progress: 0.6 })
+  const samples: MotionSample[] = new Array(n)
+  for (let k = 1; k < n; k++) {
+    if (diff[k] >= thr) continue // a cut, not a camera move
+    samples[k] = estimateMotion(lum[k - 1], lum[k], W, H)
+    if (k % 40 === 0) { if (isCancelled()) throw new Error('Cancelled'); await new Promise(r => setTimeout(r, 0)) }
+  }
+  const pxScale = (Math.round(vw / 2) * 2) / W // analysis px → template comp px (comp = reference size)
+  const motion = segments.map(s => {
+    const k0 = Math.ceil(s.start * rate), k1 = Math.floor(s.end * rate) - 1
+    return k1 - k0 >= 3 ? shotMotion(samples, k0, k1, rate, pxScale) : null
+  })
   // frames for Claude: start/mid/end of each shot (≤ 40 images, 256 px wide JPEG)
   onProgress({ phase: 'Picking key frames…', progress: 0.62 })
   const fw = 256, fh = Math.max(16, Math.round(256 * vh / Math.max(1, vw)))
@@ -161,7 +178,7 @@ export async function analyzeReference(asset: AssetMeta, onProgress: (p: Analysi
   let beats: number[] = [], bpm = 0
   try { const r = await detectBeats(asset.url); beats = r.beats.map(b => +b.toFixed(3)); bpm = Math.round(r.bpm) } catch { /* no audio track */ }
   onProgress({ phase: 'Analysis done', progress: 1 })
-  return { assetId: asset.id, name: asset.name, duration: +duration.toFixed(3), fps: asset.fps || 30, width: vw, height: vh, cuts, flashes, beats, bpm, segments, frames }
+  return { assetId: asset.id, name: asset.name, duration: +duration.toFixed(3), fps: asset.fps || 30, width: vw, height: vh, cuts, flashes, beats, bpm, segments, frames, motion }
 }
 
 // ================================================================ 2. Claude
@@ -188,6 +205,7 @@ export const TemplateZ = z.object({
   name: z.string().default('AI Template'),
   summary: z.string().default(''),
   style: z.array(z.string()).default([]),
+  instructions: z.array(z.string()).default([]),
   segments: z.array(SegZ),
   global: z.object({ effects: z.array(EffectZ).default([]) }).default({ effects: [] }),
 })
@@ -215,6 +233,8 @@ Rules:
 - "role": one of intro, build, drop, impact, calm, outro.
 - "text": only if the frames show on-screen text (copy it); otherwise null.
 - "name": a short catchy template name; "summary": one sentence about the style; "style": 2-5 tags.
+- "measuredCamera" per shot is the REAL measured pan (travelPx), zoom (zoomChange, 0.1 = +10%) and shake (shakePx). The app rebuilds those moves exactly from the measurement; use them to understand the shot, and only set "camera"/"shake" for shots without a measurement.
+- "instructions": 3-8 short, practical steps (in the language of USER NOTES, Spanish if none) telling the user how to recreate this edit with the template: which kind of scenes to pick for which part, where the drop is, what to keep in sync with the beat.
 
 Camera types: ${CAMERA.join(', ')} (intensity 0.3-2).
 Shake: 0 (none) to 2 (violent).
@@ -226,7 +246,7 @@ export async function requestTemplate(a: EditAnalysis, userNotes: string, signal
   const measured = {
     duration: a.duration, fps: a.fps, size: `${a.width}x${a.height}`, bpm: a.bpm,
     beats: a.beats.slice(0, 400), cuts: a.cuts, flashes: a.flashes,
-    shots: a.segments.map(s => ({ i: s.i, start: s.start, end: s.end, length: +(s.end - s.start).toFixed(3), motion: s.motion, brightness: s.brightness })),
+    shots: a.segments.map((s, k) => ({ i: s.i, start: s.start, end: s.end, length: +(s.end - s.start).toFixed(3), motion: s.motion, brightness: s.brightness, measuredCamera: a.motion?.[k] ? { travelPx: a.motion[k]!.travel, zoomChange: a.motion[k]!.zoom, shakePx: a.motion[k]!.shake } : null })),
   }
   const content: Anthropic.ContentBlockParam[] = [{ type: 'text', text: `MEASURED STRUCTURE:\n${JSON.stringify(measured)}` }]
   for (const f of a.frames) {
@@ -234,7 +254,7 @@ export async function requestTemplate(a: EditAnalysis, userNotes: string, signal
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.jpeg } })
   }
   content.push({ type: 'text', text: `${userNotes.trim() ? `USER NOTES: ${userNotes.trim()}\n` : ''}Answer ONLY with JSON (no markdown) of this shape:
-{"name": string, "summary": string, "style": string[], "global": {"effects": [{"type": string, "params": {..}}]}, "segments": [{"i": number, "role": string, "slotHint": string, "camera": {"type": string, "intensity": number}, "shake": number, "velocity": {"preset": string, "intensity": number}, "flashIn": boolean, "effects": [{"type": string, "params": {..}}], "text": {"content": string, "animation": string} | null}]}` })
+{"name": string, "summary": string, "style": string[], "instructions": string[], "global": {"effects": [{"type": string, "params": {..}}]}, "segments": [{"i": number, "role": string, "slotHint": string, "camera": {"type": string, "intensity": number}, "shake": number, "velocity": {"preset": string, "intensity": number}, "flashIn": boolean, "effects": [{"type": string, "params": {..}}], "text": {"content": string, "animation": string} | null}]}` })
   const raw = await askClaude({ kind: 'template', system: SYSTEM + catalog(), messages: [{ role: 'user', content }], maxTokens: 32000, signal })
   const i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}')
   if (i0 < 0 || i1 <= i0) throw new Error('Claude did not return a template (no JSON in the answer).')
@@ -261,6 +281,7 @@ function sanitize(t: TemplateSpec, a: EditAnalysis): TemplateSpec {
   return {
     ...t,
     name: t.name.slice(0, 60) || 'AI Template',
+    instructions: t.instructions.slice(0, 8).map(x => x.slice(0, 200)),
     segments: a.segments.map(seg => {
       const s = byI.get(seg.i)
       return {
@@ -306,8 +327,24 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
       ...makeClipBase(tSlots.id, `Slot ${k + 1} · ${s.slotHint}`, seg.start, len), id, kind: 'solid', color: SLOT_COLORS[k % SLOT_COLORS.length], label: 8,
       templateSlot: { index: k, role: s.role, hint: s.slotHint, velocity: s.velocity.preset, velocityIntensity: s.velocity.intensity },
     } as Clip)
-    if (s.camera.type !== 'none') ops.push({ op: 'camera_move', clipId: id, type: s.camera.type, intensity: s.camera.intensity })
-    if (s.shake > 0.05) ops.push({ op: 'impact_shake', clipId: id, atTime: seg.start, intensity: s.shake, duration: Math.min(len, 0.25 + 0.2 * s.shake) })
+    const mm = a.motion?.[k]
+    const measured = !!mm && (mm.travel > 6 || Math.abs(mm.zoom) > 0.02 || mm.shake > 1.5)
+    if (measured && mm) {
+      // the real camera move of the reference, frame by frame (pan + zoom + shake)
+      const idx = decimate(mm.t, 240)
+      const kf = (vals: number[]) => idx.map(i => ({ time: Math.min(len, mm.t[i]), value: +vals[i].toFixed(3), easing: 'linear' as const }))
+      const sc = mm.scale.map(v => Math.max(0.2, v))
+      // a layer that moves needs to be a little bigger so the frame edges never show
+      const maxOff = Math.max(...mm.x.map(Math.abs), ...mm.y.map(Math.abs))
+      const cover = 1 + Math.min(0.4, (2 * maxOff) / Math.max(1, Math.min(W, H)))
+      ops.push({ op: 'add_keyframes', clipId: id, property: 'x', keyframes: kf(mm.x) })
+      ops.push({ op: 'add_keyframes', clipId: id, property: 'y', keyframes: kf(mm.y) })
+      ops.push({ op: 'add_keyframes', clipId: id, property: 'scale', keyframes: kf(sc.map(v => v * cover)) })
+      if (mm.shake > 1.5) ops.push({ op: 'motion_blur_from_motion', clipId: id })
+    } else {
+      if (s.camera.type !== 'none') ops.push({ op: 'camera_move', clipId: id, type: s.camera.type, intensity: s.camera.intensity })
+      if (s.shake > 0.05) ops.push({ op: 'impact_shake', clipId: id, atTime: seg.start, intensity: s.shake, duration: Math.min(len, 0.25 + 0.2 * s.shake) })
+    }
     for (const e of s.effects) ops.push({ op: 'apply_effect', clipId: id, effect: e.type, params: e.params })
     if (s.text?.content) ops.push({ op: 'add_text', text: s.text.content.slice(0, 80), start: seg.start, duration: len, animation: s.text.animation, trackId: tText.id })
   })

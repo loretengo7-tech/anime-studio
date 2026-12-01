@@ -138,6 +138,7 @@ export function Workspace() {
       lab: () => import('@/lib/engine/videolab'),
       effects: () => import('@/lib/engine/effects'),
       luts: () => import('@/lib/engine/lutLibrary'),
+      templates: () => import('@/lib/ai/editTemplate'),
       enhance: () => import('@/lib/engine/enhance'),
       interp: () => import('@/lib/engine/interpolation'),
       mediaManager,
