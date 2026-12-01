@@ -163,6 +163,11 @@ export function Workspace() {
       const s = useEditorStore.getState()
       if (s.saveState === 'dirty') s.saveLocal()
     }, 5000)
+    // closing the window / app: save the last edits right away (the interval may be up to 5 s behind)
+    const flush = () => { const s = useEditorStore.getState(); if (s.saveState === 'dirty') s.saveLocal() }
+    window.addEventListener('pagehide', flush)
+    window.addEventListener('beforeunload', flush)
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush() })
     // iOS audio unlock on first touch
     const unlock = () => {
       void import('@/lib/engine/audio').then(({ audioEngine }) => audioEngine.unlock())
