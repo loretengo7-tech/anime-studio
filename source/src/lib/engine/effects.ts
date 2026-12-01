@@ -7,6 +7,7 @@
  */
 import type { EffectDef } from './types'
 import { FX_PACK_DEFS } from './fxpack'
+import { setEffectParamDefaults } from './keyframes'
 
 export const EFFECT_DEFS: EffectDef[] = [
   // ------------------------------------------------ New (CapCut-style) — mirror / tile / key / tilt-shift / beat zoom
@@ -588,6 +589,7 @@ export const EFFECT_DEFS: EffectDef[] = [
 ]
 
 export const EFFECT_MAP: Record<string, EffectDef> = Object.fromEntries(EFFECT_DEFS.map(e => [e.type, e]))
+setEffectParamDefaults((type, param) => EFFECT_MAP[type]?.params.find(p => p.key === param)?.default)
 
 export const EFFECT_CATEGORIES = ['motion', 'lighting', 'distortion', 'color', 'anime', 'stylize', 'generate', 'perspective', 'time', 'audio'] as const
 
@@ -623,6 +625,7 @@ export function colorPresetEffects(key: string, intensity = 1): { type: string; 
   const add = (v?: number) => (v ?? 0) * k
   const mul = (v?: number) => 1 + ((v ?? 1) - 1) * k
   const out: { type: string; params: Record<string, number> }[] = []
+  const done = () => out.map(e => ({ type: e.type, params: { ...defaultParams(e.type), ...e.params } })) // every param present
   if (g.exposure) out.push({ type: 'exposure', params: { stops: add(g.exposure) } })
   if (g.contrast) out.push({ type: 'contrast', params: { amount: add(g.contrast) } })
   if (g.saturation) out.push({ type: 'saturation', params: { amount: add(g.saturation) } })
@@ -633,7 +636,7 @@ export function colorPresetEffects(key: string, intensity = 1): { type: string; 
   if (g.vignette) out.push({ type: 'vignette', params: { amount: Math.min(1, add(g.vignette)), softness: 0.5 } })
   if (g.bloom) out.push({ type: 'soft_bloom', params: { threshold: 0.62, intensity: add(g.bloom) } })
   if (g.grain) out.push({ type: 'film_grain', params: { amount: add(g.grain), size: 1.2 } })
-  return out
+  return done()
 }
 
 /** Effect types a color look writes (so re-applying a look replaces the previous one). */

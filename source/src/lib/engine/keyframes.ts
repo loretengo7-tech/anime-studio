@@ -138,13 +138,20 @@ export function evalPropertyRaw(clip: Clip, prop: TransformProperty | 'volume', 
 }
 
 /** Evaluate an effect parameter with optional keyframes. */
+/** Default value of an effect parameter (registered by effects.ts — avoids an import cycle). */
+let paramDefault: ((type: string, param: string) => number | undefined) | null = null
+export function setEffectParamDefaults(f: (type: string, param: string) => number | undefined) { paramDefault = f }
+
 export function evalEffectParam(effect: EffectInstance, param: string, time: number): number {
+  // a missing / broken value (old project, import, partial preset) falls back to the
+  // effect's default — a NaN uniform turns the whole layer black on some GPUs
+  const base = Number.isFinite(effect.params[param]) ? effect.params[param] : (paramDefault?.(effect.type, param) ?? 0)
   const kf = effect.paramKeyframes?.[param]
   if (kf && kf.length > 0) {
-    const v = evalKeyframeTrack({ property: param, keyframes: kf }, time, effect.params[param])
-    if (v !== undefined) return v
+    const v = evalKeyframeTrack({ property: param, keyframes: kf }, time, base)
+    if (v !== undefined && Number.isFinite(v)) return v
   }
-  return effect.params[param]
+  return base
 }
 
 /** True if the property has keyframes on the clip. */
