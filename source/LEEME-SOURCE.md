@@ -1,5 +1,29 @@
 # ANIME STUDIO — Código fuente completo
 
+## v26 — Revisión completa, arreglos y funciones de lanzamiento (solo PC)
+
+**Bugs arreglados**
+- **Motion Blur**: ahora sigue el movimiento de los padres (null) y el Camera Shake; antes solo funcionaba con keyframes propios de la capa. La acción de IA activa el blur de verdad (antes ponía un efecto vacío).
+- **Capas 3D deformadas**: la homografía se cargaba traspuesta y el ancla usaba otra convención que en 2D (la capa salía torcida y corrida medio cuadro).
+- **LUT (.cube)**: no se guardaba en el proyecto ni salía en el video exportado. Ahora vive en una biblioteca IndexedDB referenciada desde `composition.lut`, con intensidad.
+- **Looks de color**: a intensidad parcial, gamma/gain se escalaban hacia 0 en vez de hacia 1.
+- **Autoguardado**: guarda al cerrar/ocultar la ventana (antes podía perder hasta 5 s).
+
+**Nuevo**
+- Identidad propia: paleta violeta/rosa (misma distribución y atajos que After); sin marcas de terceros como nombres de funciones (Lumetri → Color Studio, Deep Glow → Super Glow, Twixtor → Smooth Slow-Mo).
+- Export: presets TikTok/Reels/YouTube (1080p/4K, 60 fps) + codificación final x264 estilo HandBrake en la app de PC; H.264 High profile.
+- Asistente **AnimeStudio**: saludo con sugerencias, límites (200 operaciones, cambios grandes como vista previa, solo temas de edición, texto del proyecto = datos).
+- Color: 8 looks estilo TikTok + slider de intensidad; LUT con intensidad.
+- Shakes: Animation › Shake (Impacto, Terremoto, Cámara en mano, Shake al beat) con motion blur. Easings nuevos: expoInOut (flow), easeInOutBack, easeOutBounce.
+- Cámara 3D: sigue a su null padre, cámara de dos nodos (punto de interés), canales rotationX/Y.
+- **Copiar estilo**: mide el movimiento real del edit cuadro por cuadro (paneo, zoom, temblor) y lo pone como keyframes en cada slot; la IA describe efectos/roles y da indicaciones paso a paso.
+- Reportar problema (Ayuda) con captura, info del sistema y últimos errores (sin tokens/emails); se abre solo ante el primer error.
+- Rangos owner/admin/beta en la app.
+
+**Seguridad (app de PC)**: renderer con sandbox, CSP, sin navegación fuera de la app, links solo https, permisos limitados, se quitó el proxy `as:http`, arreglado el chequeo de ruta del servidor `app://`.
+
+**Pendiente de publicar en Supabase (código en el repo, no aplicado)**: migración `20261202120000_roles_and_bug_reports.sql` y la función `ai` con cuotas por rango y límite por minuto.
+
 ## v25 — Cuentas y IA de pago (Pro) con Supabase
 
 - **Cuentas**: crear cuenta / iniciar sesión / recuperar contraseña (Supabase Auth) en
