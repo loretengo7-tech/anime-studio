@@ -14,7 +14,7 @@
 import { getLutSync } from './lutLibrary'
 import type { Precomp, PrecompClip } from './types'
 import type { Clip, ProjectDoc, VideoClip, TextClip, AdjustmentClip, ImageClip, SolidClip, ShapeClip, CameraClip, CameraSettings, Composition, BlendMode, EffectInstance, Mask, MaskPoint, TrackMatte } from './types'
-import { evalProperty, evalEffectParam, setExpressionFps } from './keyframes'
+import { evalProperty, evalEffectParam, setExpressionFps, evalKeyframeTrack } from './keyframes'
 import { evalMaskPoints } from './types'
 import { clipSourceTime } from './speed'
 import { EFFECT_MAP } from './effects'
@@ -1908,14 +1908,30 @@ export class Compositor {
         if (clip.kind !== 'camera') continue
         const cc = clip as CameraClip
         const lt = time - clip.start
+        // extra animatable channels (rotationX/Y, point of interest) live in clip.keyframes
+        const ch = (prop: string, base: number) => evalKeyframeTrack(clip.keyframes.find(k => k.property === prop), lt, base) ?? base
         activeCamSettings = cc.camera
+        let px = evalProperty(clip, 'x', lt) + cc.camera.positionX
+        let py = evalProperty(clip, 'y', lt) + cc.camera.positionY
+        let pz = evalProperty(clip, 'z', lt) + cc.camera.positionZ
+        let rx = ch('rotationX', cc.camera.rotationX)
+        let ry = ch('rotationY', cc.camera.rotationY)
+        let rz = cc.camera.rotationZ + evalProperty(clip, 'rotation', lt)
+        // two-node camera: aim at the point of interest (AE "Two-Node Camera")
+        const poi = cc.camera.pointOfInterest
+        if (poi?.enabled) {
+          const tx = ch('poiX', poi.x), ty = ch('poiY', poi.y), tz = ch('poiZ', poi.z)
+          const dx = tx - px, dy = ty - py, dz = tz - pz
+          if (Math.hypot(dx, dy, dz) > 1e-3) {
+            ry = (Math.atan2(dx, dz) * 180) / Math.PI
+            rx = (Math.atan2(-dy, Math.hypot(dx, dz)) * 180) / Math.PI
+          }
+        }
+        // parent chain (camera parented to a null — the classic AE rig)
+        const pw = this.parentChainWorld(doc, clip, time, px, py, pz)
+        px = pw.x; py = pw.y; pz = pw.z; rz += pw.rot; ry += pw.ry; rx += pw.rx
         activeCam = {
-          px: evalProperty(clip, 'x', lt) + cc.camera.positionX,
-          py: evalProperty(clip, 'y', lt) + cc.camera.positionY,
-          pz: evalProperty(clip, 'z', lt) + cc.camera.positionZ,
-          rx: cc.camera.rotationX,
-          ry: cc.camera.rotationY,
-          rz: cc.camera.rotationZ + evalProperty(clip, 'rotation', lt),
+          px, py, pz, rx, ry, rz,
           focalLength: cc.camera.focalLength,
           zoom: cc.camera.zoom * Math.max(0.05, evalProperty(clip, 'scale', lt)),
         }
@@ -2075,11 +2091,12 @@ export class Compositor {
         const z = evalProperty(clip, 'z', localTime)
         const fittedW = fitScale * (srcW || comp.width)
         const fittedH = fitScale * (srcH || comp.height)
-        // anchor offset, rotated into world axes (matches the 2D pivot semantics)
-        const adx = (srcW / 2 - ax) * fitScale
-        const ady = (srcH / 2 - ay) * fitScale
-        const shX = -(adx * Math.cos(rot) - ady * Math.sin(rot))
-        const shY = -(adx * Math.sin(rot) + ady * Math.cos(rot))
+        // anchor offset, rotated into world axes — same semantics as the 2D path
+        // (local = centered corner + anchor·fit; anchor 0 = layer center)
+        const adx = ax * fitScale
+        const ady = ay * fitScale
+        const shX = adx * Math.cos(rot) - ady * Math.sin(rot)
+        const shY = adx * Math.sin(rot) + ady * Math.cos(rot)
         const H = layerHomography({
           cx: x + shX, cy: y + shY, cz: z,
           w: fittedW, h: fittedH,
@@ -2088,7 +2105,9 @@ export class Compositor {
           compW: comp.width, compH: comp.height,
         })
         if (H) {
-          m = H
+          // squareToQuad returns row-major; GL (and every other mat3 here) is
+          // column-major → transpose, or the perspective lands in the wrong slots
+          m = [H[0], H[3], H[6], H[1], H[4], H[7], H[2], H[5], H[8]]
           // depth of field: approximate defocus by distance from the focal plane
           if (activeCam && activeCamSettings && activeCamSettings.depthOfField > 0) {
             const planeDist = Math.abs(Math.abs(z - activeCam.pz) - activeCamSettings.focusDistance)
@@ -2453,6 +2472,36 @@ export class Compositor {
     const subDoc: ProjectDoc = { ...doc, composition: pc.composition, tracks: pc.tracks, clips: pc.clips }
     sub.render(subDoc, provider, { time: localTime, bypassEffects: bypass })
     return cv
+  }
+
+  /**
+   * World position of a point given in a layer's parent space, walking the
+   * parent chain (position, z, scale, 2D rotation; parents' rotationX/Y
+   * keyframes orbit too). Used for cameras parented to nulls.
+   */
+  private parentChainWorld(doc: ProjectDoc, clip: Clip, compTime: number, x: number, y: number, z: number): { x: number; y: number; z: number; rot: number; rx: number; ry: number } {
+    let rot = 0, rx = 0, ry = 0
+    let cur = clip
+    const seen = new Set<string>([clip.id])
+    for (let i = 0; i < 8; i++) {
+      if (!cur.parentId || seen.has(cur.parentId)) break
+      const parent = doc.clips.find(c => c.id === cur.parentId)
+      if (!parent || parent.kind === 'audio') break
+      seen.add(parent.id)
+      const t = compTime - parent.start
+      const s = Math.abs(evalProperty(parent, 'scale', t)) || 1
+      const r = (evalProperty(parent, 'rotation', t) * Math.PI) / 180
+      const ch = (prop: string) => evalKeyframeTrack(parent.keyframes.find(k => k.property === prop), t, 0) ?? 0
+      const nx = (x * Math.cos(r) - y * Math.sin(r)) * s
+      const ny = (x * Math.sin(r) + y * Math.cos(r)) * s
+      x = evalProperty(parent, 'x', t) + nx
+      y = evalProperty(parent, 'y', t) + ny
+      z = evalProperty(parent, 'z', t) + z * s
+      rot += (r * 180) / Math.PI
+      rx += ch('rotationX'); ry += ch('rotationY')
+      cur = parent
+    }
+    return { x, y, z, rot, rx, ry }
   }
 
   /** Comp-space velocity (px/s) the parent chain adds to a layer, plus the chain's scale. */

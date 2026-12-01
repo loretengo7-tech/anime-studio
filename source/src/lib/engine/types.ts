@@ -350,6 +350,8 @@ export interface CameraSettings {
   depthOfField: number
   aperture: number
   focusDistance: number
+  /** Two-node camera: always aims at this comp-space point (keyframes: poiX/poiY/poiZ). */
+  pointOfInterest?: { enabled: boolean; x: number; y: number; z: number }
 }
 
 /** 3D camera layer driving all threeD-enabled layers under it. */

@@ -366,7 +366,25 @@ export function Inspector() {
               })}
             />
           ))}
-          <div className="text-[10px] text-zinc-500 mt-1">Animate the camera via keyframes on Position X/Y/Z (Transform section) or Orbit tool presets. DOF is an approximation.</div>
+          <label className="flex items-center gap-2 text-[11px] text-zinc-300 mt-2 mb-1">
+            <input type="checkbox" checked={!!(clip as CameraClip).camera.pointOfInterest?.enabled}
+              onChange={e => mutate(d => {
+                const c = d.clips.find(c => c.id === clip.id) as CameraClip | undefined
+                if (!c || c.kind !== 'camera') return
+                c.camera.pointOfInterest = { ...(c.camera.pointOfInterest ?? { x: 0, y: 0, z: 0 }), enabled: e.target.checked }
+              })} />
+            Two-node camera (aims at a Point of Interest)
+          </label>
+          {(clip as CameraClip).camera.pointOfInterest?.enabled && (['x', 'y', 'z'] as const).map(k => (
+            <SliderRow key={k} label={`Point of Interest ${k.toUpperCase()}`} unit="px"
+              value={(clip as CameraClip).camera.pointOfInterest![k]}
+              min={k === 'z' ? -doc.composition.height * 4 : -doc.composition.width * 2} max={k === 'z' ? doc.composition.height * 4 : doc.composition.width * 2} step={1}
+              onChange={v => mutate(d => {
+                const c = d.clips.find(c => c.id === clip.id) as CameraClip | undefined
+                if (c && c.kind === 'camera' && c.camera.pointOfInterest) c.camera.pointOfInterest[k] = v
+              })} />
+          ))}
+          <div className="text-[10px] text-zinc-500 mt-1">Parent the camera to a Null (Parent &amp; Link) to orbit, dolly or shake the whole rig. Animate Position X/Y/Z with keyframes. DOF is an approximation.</div>
         </>
       )}
 
