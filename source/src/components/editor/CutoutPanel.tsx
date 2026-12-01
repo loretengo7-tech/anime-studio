@@ -52,20 +52,20 @@ function RefineControls({ clipId }: { clipId: string }) {
       <label key={k} className="grid grid-cols-[1fr_auto] items-center gap-x-2 gap-y-0.5">
         <span className="text-zinc-400 truncate">{label}</span>
         <span className="text-zinc-300 as-mono text-[11px]">{fmt ? fmt(val(k)) : val(k).toFixed(p.step < 1 ? 2 : 0)}</span>
-        <input type="range" className="col-span-2 accent-[#2d8ceb]" min={p.min} max={p.max} step={p.step} value={val(k)} onChange={e => set({ [k]: Number(e.target.value) })} />
+        <input type="range" className="col-span-2 accent-[#8b5cf6]" min={p.min} max={p.max} step={p.step} value={val(k)} onChange={e => set({ [k]: Number(e.target.value) })} />
       </label>
     )
   }
   const seg = (k: string, opts: string[]) => (
     <div className="flex gap-1">
-      {opts.map((o, i) => <button key={o} className={`flex-1 h-6 text-[11px] rounded-[3px] border ${val(k) === i ? 'border-[#2d8ceb] bg-[#2d8ceb]/20 text-white' : 'border-[#3a3a3a] text-zinc-400 hover:text-zinc-200'}`} onClick={() => set({ [k]: i })}>{o}</button>)}
+      {opts.map((o, i) => <button key={o} className={`flex-1 h-6 text-[11px] rounded-[3px] border ${val(k) === i ? 'border-[#8b5cf6] bg-[#8b5cf6]/20 text-white' : 'border-[#3a3a3a] text-zinc-400 hover:text-zinc-200'}`} onClick={() => set({ [k]: i })}>{o}</button>)}
     </div>
   )
   return (
     <div className="space-y-2.5 border-t border-[#333] pt-3">
       <div className="flex items-center gap-1.5 text-zinc-200 font-medium"><SlidersHorizontal size={13} /> Refine (like a chroma key)</div>
       <div className="flex flex-wrap gap-1">
-        {PRESETS.map(p => <button key={p.name} title={p.tip} className="px-2 h-6 text-[11px] rounded-[3px] border border-[#3a3a3a] text-zinc-300 hover:border-[#2d8ceb] hover:text-white" onClick={() => set(p.v)}>{p.name}</button>)}
+        {PRESETS.map(p => <button key={p.name} title={p.tip} className="px-2 h-6 text-[11px] rounded-[3px] border border-[#3a3a3a] text-zinc-300 hover:border-[#8b5cf6] hover:text-white" onClick={() => set(p.v)}>{p.name}</button>)}
       </div>
       <div><div className="text-zinc-500 mb-1">View</div>{seg('view', ['Final', 'Matte', 'Status'])}</div>
       <div className="text-[10px] uppercase tracking-wider text-zinc-500 pt-1">Matte</div>

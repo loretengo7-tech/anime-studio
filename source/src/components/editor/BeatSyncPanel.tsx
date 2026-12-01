@@ -110,7 +110,7 @@ export function BeatSyncPanel() {
         {chk('zoom', 'Zoom punch', 'Scale pops and eases back — selected layers')}
         {chk('shake', 'Shake', 'Decaying camera shake — selected layers')}
         {chk('rgb', 'RGB split', 'Prism / Chromatic Aberration spike')}
-        {chk('glow', 'Glow pulse', 'Deep Glow exposure pulse')}
+        {chk('glow', 'Glow pulse', 'Super Glow exposure pulse')}
         {chk('cuts', 'Jump cuts', 'Split the selected layers at every hit (AMV cuts)')}
         {chk('markers', 'Markers', 'Green comp markers on the hits')}
       </div>

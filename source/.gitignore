@@ -1,2 +1,9 @@
 # local server-edition media uploads (never commit)
 db/
+# build output
+node_modules/
+.next/
+dist-static/
+tsconfig.tsbuildinfo
+desktop/app/
+desktop/dist/

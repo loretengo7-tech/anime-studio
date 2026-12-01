@@ -278,9 +278,9 @@ export function EffectsPresetsPanel() {
         {(!query || 'twixtor time warp slow motion rife'.includes(query)) && (
           <div className="flex items-center gap-1.5 pl-[22px] pr-2 h-[22px] text-zinc-200 hover:bg-[#2c2c2c] cursor-default"
             onDoubleClick={() => useEditorStore.getState().setPanel('speed')} onClick={() => useEditorStore.getState().setPanel('speed')}
-            title="Twixtor-style time warp: speed curves + real in-between frames (RIFE neural on desktop)">
+            title="Smooth slow-motion time warp: speed curves + real in-between frames (RIFE neural on desktop)">
             <span className="w-4 h-4 rounded-[3px] bg-amber-500/80 text-black text-[9px] font-bold flex items-center justify-center">TW</span>
-            <span className="flex-1 truncate">Time Warp (Twixtor-style)</span>
+            <span className="flex-1 truncate">Time Warp (Smooth Slow-Mo)</span>
             <span className="text-[10px] text-amber-400/80">RIFE</span>
           </div>
         )}

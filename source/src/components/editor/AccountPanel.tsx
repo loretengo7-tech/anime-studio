@@ -78,7 +78,7 @@ export function AccountPanel({ compact = false }: { compact?: boolean }) {
     <div className={`${compact ? '' : 'p-3'} space-y-2 text-[12px]`}>
       <div className="flex gap-1">
         {(['in', 'up'] as const).map(m => (
-          <button key={m} className={`flex-1 h-7 rounded-[3px] border text-[12px] ${mode === m ? 'border-[#2d8ceb] bg-[#2d8ceb]/20 text-white' : 'border-[#3a3a3a] text-zinc-400'}`} onClick={() => { setMode(m); setMsg(null) }}>
+          <button key={m} className={`flex-1 h-7 rounded-[3px] border text-[12px] ${mode === m ? 'border-[#8b5cf6] bg-[#8b5cf6]/20 text-white' : 'border-[#3a3a3a] text-zinc-400'}`} onClick={() => { setMode(m); setMsg(null) }}>
             {m === 'in' ? 'Sign in' : 'Create account'}
           </button>
         ))}

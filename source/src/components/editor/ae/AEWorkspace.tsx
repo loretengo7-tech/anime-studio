@@ -57,7 +57,7 @@ const DEFAULT_DOCKS: Docks = { leftW: 300, rightW: 300, timelineH: 300, leftTab:
 const RIGHT_TABS: { id: string; title: string; panel?: string }[] = [
   { id: 'effects', title: 'Effects & Presets' },
   { id: 'text', title: 'Character', panel: 'text' },
-  { id: 'color', title: 'Lumetri Color', panel: 'color' },
+  { id: 'color', title: 'Color Studio', panel: 'color' },
   { id: 'beatsync', title: 'Beat Sync', panel: 'beatsync' },
   { id: 'cutout', title: 'AI Cut-out', panel: 'cutout' },
   { id: 'audio', title: 'Audio', panel: 'audio' },
@@ -712,7 +712,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         </>
       )}
       {dropHint && (
-        <div className="absolute inset-0 z-[260] pointer-events-none flex items-center justify-center bg-[#2d8ceb]/10 border-2 border-dashed border-[#2d8ceb]">
+        <div className="absolute inset-0 z-[260] pointer-events-none flex items-center justify-center bg-[#8b5cf6]/10 border-2 border-dashed border-[#8b5cf6]">
           <div className="px-5 py-3 rounded-md bg-[#1f1f1f] border border-black text-[13px] text-zinc-100 shadow-xl">Drop to import and add to the composition</div>
         </div>
       )}
@@ -722,7 +722,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         {toasts.map(t => (
           <div key={t.id} onClick={() => dismissToast(t.id)}
             className="pointer-events-auto flex items-start gap-2 px-3 py-2 bg-[#2d2d2d] border border-black shadow-[0_6px_20px_rgba(0,0,0,0.5)] text-[12px] rounded-[3px]"
-            style={{ borderLeft: `3px solid ${t.kind === 'error' ? '#e05656' : t.kind === 'success' ? '#4aa44c' : t.kind === 'ai' ? '#8b6cf0' : '#2d8ceb'}` }}>
+            style={{ borderLeft: `3px solid ${t.kind === 'error' ? '#e05656' : t.kind === 'success' ? '#4aa44c' : t.kind === 'ai' ? '#8b6cf0' : '#8b5cf6'}` }}>
             {t.kind === 'error' ? <AlertTriangle size={14} className="text-red-400 mt-0.5 shrink-0" /> : t.kind === 'success' ? <CheckCircle2 size={14} className="text-emerald-400 mt-0.5 shrink-0" /> : <Sparkles size={14} className="text-amber-400 mt-0.5 shrink-0" />}
             <div className="min-w-0">
               <div className="text-zinc-100">{t.title}</div>
@@ -805,7 +805,7 @@ function Panel({ tabs, tab, onTab, children, className = '', style, active, onFo
               {tabs.map(t => (
                 <button key={t.id} className="ae-menu-item w-full" onClick={() => { onTab(t.id); setListOpen(false) }}
                   onContextMenu={onTabContext ? e => { e.preventDefault(); setListOpen(false); onTabContext(t.id, e.clientX, e.clientY) } : undefined}>
-                  <span className="w-4 text-[#2d8ceb]">{t.id === tab ? '✓' : ''}</span>
+                  <span className="w-4 text-[#8b5cf6]">{t.id === tab ? '✓' : ''}</span>
                   <span className="flex-1 text-left">{t.title}</span>
                 </button>
               ))}

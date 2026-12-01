@@ -122,7 +122,7 @@ function pickFiles(d: NeedDialog): Promise<PickedFile[] | null> {
     box.style.cssText = 'position:fixed;left:50%;top:18%;transform:translateX(-50%);z-index:9999;background:#262626;border:1px solid #000;border-radius:6px;box-shadow:0 18px 60px rgba(0,0,0,.7);padding:16px 18px;color:#ddd;font:12px Inter,system-ui,sans-serif;min-width:300px'
     box.innerHTML = `<div style="font-weight:600;color:#fff;margin-bottom:6px">The script needs ${d.kind === 'folder' ? 'a folder' : d.multi ? 'files' : 'a file'}</div><div style="color:#999;margin-bottom:12px">${d.filter ? String(d.filter).replace(/[<>&]/g, '') : 'Choose what to use, like After Effects\' dialog.'}</div>`
     const row = document.createElement('div'); row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end'
-    const ok = document.createElement('button'); ok.textContent = 'Choose…'; ok.style.cssText = 'background:#2d8ceb;color:#fff;border:0;border-radius:3px;padding:5px 14px'
+    const ok = document.createElement('button'); ok.textContent = 'Choose…'; ok.style.cssText = 'background:#8b5cf6;color:#fff;border:0;border-radius:3px;padding:5px 14px'
     const no = document.createElement('button'); no.textContent = 'Cancel'; no.style.cssText = 'background:#3a3a3a;color:#eee;border:0;border-radius:3px;padding:5px 14px'
     ok.onclick = () => { box.remove(); i.click() }
     no.onclick = () => { box.remove(); done = true; res(null) }

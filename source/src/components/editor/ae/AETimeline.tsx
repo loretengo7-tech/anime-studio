@@ -977,7 +977,7 @@ export function AETimeline() {
             )}
 
             {marquee && (
-              <div className="absolute pointer-events-none z-40 border border-[#2d8ceb] bg-[#2d8ceb]/15"
+              <div className="absolute pointer-events-none z-40 border border-[#8b5cf6] bg-[#8b5cf6]/15"
                 style={{ left: Math.min(marquee.x0, marquee.x1), top: Math.min(marquee.y0, marquee.y1) - RULER_H, width: Math.abs(marquee.x1 - marquee.x0), height: Math.abs(marquee.y1 - marquee.y0) }} />
             )}
             {/* drop indicator for layer reorder */}
@@ -1003,7 +1003,7 @@ export function AETimeline() {
             <button className="ae-menu-item" onClick={() => { removeMarkers(m => m.label === 'Beat' || m.color === '#3ccf55', 'Delete beat markers'); setMarkerMenu(null) }}>Delete All Beat Markers</button>
             <button className="ae-menu-item" onClick={() => { removeMarkers(() => true, 'Delete all markers'); setMarkerMenu(null) }}>Delete All Markers</button>
             <div className="ae-menu-sep" />
-            <button className="ae-menu-item" onClick={() => { const t = playbackEngine.currentTime; mutate(d => { d.markers.push({ id: uid('mk'), time: t, label: '', color: '#2d8ceb' }) }, 'Add marker'); setMarkerMenu(null) }}>Add Marker at CTI<span className="ae-sc">*</span></button>
+            <button className="ae-menu-item" onClick={() => { const t = playbackEngine.currentTime; mutate(d => { d.markers.push({ id: uid('mk'), time: t, label: '', color: '#8b5cf6' }) }, 'Add marker'); setMarkerMenu(null) }}>Add Marker at CTI<span className="ae-sc">*</span></button>
           </div>
         </>
       )}

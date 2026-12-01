@@ -25,7 +25,7 @@ const useJob = () => useSyncExternalStore(cb => { subs.add(cb); return () => sub
 const UPSCALES = [1, 1.5, 2, 4]
 const FPS_PRESETS = [48, 60, 120, 144, 240]
 const METHODS: { id: InterpMethod; label: string; note: string; desktop?: boolean; neural?: boolean }[] = [
-  { id: 'rife', label: 'RIFE 4.6 — neural network (AI)', note: 'The model Flowframes uses: best quality for anime and fast motion. Desktop app, GPU with Vulkan.', desktop: true, neural: true },
+  { id: 'rife', label: 'RIFE 4.6 — neural network (AI)', note: 'RIFE neural interpolation: best quality for anime and fast motion. Desktop app, GPU with Vulkan.', desktop: true, neural: true },
   { id: 'flow', label: 'Flow — GPU optical flow', note: 'Dense pyramidal optical flow, occlusion-aware warp. Any device.' },
   { id: 'mci', label: 'MCI — motion compensated (ffmpeg)', note: 'Block motion compensation with overlapped blocks, bidirectional search. Desktop app.', desktop: true },
   { id: 'blend', label: 'Blend — frame mixing', note: 'Cross-fades neighbours. Fast, ghosting on motion.' },
@@ -223,7 +223,7 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
           {/* Topaz-style model settings — always visible */}
           <div className="flex items-center mt-3 mb-1">
             <span className="text-zinc-300 text-[11.5px] font-medium flex-1">Model settings</span>
-            <button className="text-[10.5px] text-[#2d8ceb]" onClick={() => setCustom(c => ({ upscale: c.upscale }))}>Auto</button>
+            <button className="text-[10.5px] text-[#8b5cf6]" onClick={() => setCustom(c => ({ upscale: c.upscale }))}>Auto</button>
           </div>
           {([
             ['denoise', 'Reduce noise'],
@@ -311,7 +311,7 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
             <div className="w-full h-full flex flex-col">
               <img src={motion.frames[mIdx]} alt="Interpolated frame" className="flex-1 min-h-0 object-contain w-full" />
               <div className="flex gap-0.5 p-1 bg-black/60">
-                {motion.frames.map((f, i) => <img key={i} src={f} alt="" className="h-10 flex-1 object-cover" style={{ outline: i === mIdx ? '1px solid #2d8ceb' : 'none', opacity: i === 0 || i === motion.frames.length - 1 ? 1 : 0.85 }} />)}
+                {motion.frames.map((f, i) => <img key={i} src={f} alt="" className="h-10 flex-1 object-cover" style={{ outline: i === mIdx ? '1px solid #8b5cf6' : 'none', opacity: i === 0 || i === motion.frames.length - 1 ? 1 : 0.85 }} />)}
               </div>
               <div className="text-[10.5px] text-zinc-400 px-2 pb-1">First and last are real frames, the {motion.frames.length - 2} in the middle are generated ({motion.engine === 'gpu' ? 'GPU optical flow' : 'CPU flow'}).</div>
             </div>
@@ -327,7 +327,7 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
     <div className="vl-card mt-3">
       {j.running || j.progress > 0 || j.error ? (
         <div className="mb-2">
-          <div className="h-2 rounded bg-black/60 overflow-hidden"><div className="h-full bg-[#2d8ceb] transition-[width]" style={{ width: `${Math.round(j.progress * 100)}%` }} /></div>
+          <div className="h-2 rounded bg-black/60 overflow-hidden"><div className="h-full bg-[#8b5cf6] transition-[width]" style={{ width: `${Math.round(j.progress * 100)}%` }} /></div>
           <div className="flex text-[11px] mt-1 text-zinc-400 as-mono gap-3">
             <span className="flex-1 truncate">{j.error ? <span className="text-red-400">{j.error}</span> : j.doneName && !j.running ? <span className="text-emerald-400">✓ {j.doneName}</span> : j.message}</span>
             {j.running && <><span>{Math.round(j.progress * 100)}%</span><span>{j.fps ? `${j.fps.toFixed(1)} fps` : ''}</span><span>ETA {fmtT(j.eta)}</span></>}

@@ -14,7 +14,7 @@ export const VELOCITY_PRESETS: Record<string, { label: string; description: stri
   slow_build: { label: 'Slow Build', description: 'Progressive acceleration' },
   crash_zoom: { label: 'Crash Zoom Feel', description: 'Extreme fast → normal' },
   smooth_slow: { label: 'Smooth Slow Mo', description: 'Constant smooth slow motion' },
-  twixtor_slow: { label: 'Twixtor-style 20%', description: '20% speed with interpolation' },
+  twixtor_slow: { label: 'Smooth Slow-Mo 20%', description: '20% speed with interpolation' },
 }
 
 /**

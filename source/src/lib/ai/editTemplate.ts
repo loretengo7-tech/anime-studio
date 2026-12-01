@@ -293,7 +293,7 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
   doc.assets = [ref]
   doc.bpm = a.bpm
   doc.beats = a.beats
-  doc.markers = a.cuts.map(c => ({ id: uid('mk'), time: c, label: 'cut', color: '#2d8ceb' }))
+  doc.markers = a.cuts.map(c => ({ id: uid('mk'), time: c, label: 'cut', color: '#8b5cf6' }))
   // music of the reference (the edit's audio)
   doc.clips.push({ ...makeClipBase(tMusic.id, `${ref.name} (music)`, 0, a.duration), kind: 'audio', assetId: ref.id, inPoint: 0, fadeIn: 0, fadeOut: 0, volume: 1, label: defaultLabel('audio') } as Clip)
   // slots

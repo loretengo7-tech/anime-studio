@@ -640,7 +640,7 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
     for (const sel of d.clips.filter(c => selIds.includes(c.id) || c.id === useEditorStore.getState().selectedClipId))
     if (sel && sel.kind !== 'audio' && sel.kind !== 'camera' && sel.kind !== 'null' && t >= sel.start && t < sel.start + sel.duration) {
       const sz = sizeOf(sel)
-      ctx.strokeStyle = '#4f9ff0'
+      ctx.strokeStyle = '#a78bfa'
       ctx.lineWidth = 1
       if (sz && sel.kind !== 'text' && sel.kind !== 'shape' && sel.kind !== 'adjustment') {
         const poly = layerCornersNDC(d, sel, t, d.composition, sz[0], sz[1]).map(p => ndcToCss(p, w, h))
@@ -650,7 +650,7 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
         // 8 handles
         const pts: [number, number][] = []
         for (let i = 0; i < 4; i++) { const a = poly[i], b = poly[(i + 1) % 4]; pts.push(a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]) }
-        ctx.fillStyle = '#4f9ff0'
+        ctx.fillStyle = '#a78bfa'
         for (const [x, y] of pts) ctx.fillRect(x - 3, y - 3, 6, 6)
       }
       const ctr = layerCenterNDC(d, sel, t, d.composition)
@@ -669,7 +669,7 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
       ctx.fillText('Pen: click to add points · click the first point or press Enter to close · Esc cancels', 8, h - 8)
     }
     if (rubber) {
-      ctx.strokeStyle = '#4f9ff0'; ctx.setLineDash([3, 3])
+      ctx.strokeStyle = '#a78bfa'; ctx.setLineDash([3, 3])
       ctx.strokeRect(Math.min(rubber.x0, rubber.x1), Math.min(rubber.y0, rubber.y1), Math.abs(rubber.x1 - rubber.x0), Math.abs(rubber.y1 - rubber.y0))
       ctx.setLineDash([])
     }

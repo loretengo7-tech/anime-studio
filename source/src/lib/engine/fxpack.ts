@@ -64,7 +64,7 @@ const EFFECTS: PackEffect[] = [
   // ------------------------------------------------------------- glows
   {
     def: {
-      type: 'sx_deep_glow', name: 'Deep Glow', category: 'lighting', heavy: true,
+      type: 'sx_deep_glow', name: 'Super Glow', category: 'lighting', heavy: true,
       description: 'Physically-inspired multi-radius glow. Bright parts bloom far beyond the layer — the classic anime highlight.',
       params: [P('threshold', 'Threshold', 0, 1, 0.01, 0.55), P('radius', 'Radius', 1, 80, 1, 30), P('intensity', 'Exposure', 0, 6, 0.05, 1.6),
         P('hue', 'Tint Hue', 0, 360, 1, 275), P('tint', 'Tint Amount', 0, 1, 0.01, 0.35), P('chroma', 'Aberration', 0, 1, 0.01, 0.2)],
@@ -299,7 +299,7 @@ const EFFECTS: PackEffect[] = [
   {
     def: {
       type: 'sx_enhance', name: 'Detail Restore (Enhance)', category: 'color',
-      description: 'Live Topaz-style restore: edge-aware denoise + deblock, then line-directed sharpen and detail reinjection.',
+      description: 'Live AI-style restore: edge-aware denoise + deblock, then line-directed sharpen and detail reinjection.',
       params: [P('denoise', 'Denoise', 0, 1, 0.01, 0.35), P('deblock', 'Deblock', 0, 1, 0.01, 0.3), P('sharpen', 'Line sharpen', 0, 1, 0.01, 0.5), P('detail', 'Detail recon', 0, 1, 0.01, 0.3), P('linePreserve', 'Line protect', 0, 1, 0.01, 0.6)],
     },
     passes: [

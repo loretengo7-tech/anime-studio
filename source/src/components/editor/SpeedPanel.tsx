@@ -123,7 +123,7 @@ export function SpeedPanel() {
     const start = vc.inPoint
     const srcDur = vc.timeRemap ? vc.timeRemap.sourceDuration : vc.duration * (vc.speed || 1)
     setBaking(0)
-    const label = `Twixtor ${vc.name}`
+    const label = `Slow-Mo ${vc.name}`
     try {
       const file = await runVideoLab(asset, {
         enhance: null, targetFps: srcFps * F, slowmo: true, method: nt.rife ? 'rife' : 'flow', quality: 'quality', sceneDetect: true,
@@ -139,12 +139,12 @@ export function SpeedPanel() {
         if (c.timeRemap) c.timeRemap = { ...c.timeRemap, sourceDuration: c.timeRemap.sourceDuration * F }
         else c.speed = (c.speed || 1) * F
         c.muted = true // the slow-motion render has no audio
-      }, 'Twixtor bake')
+      }, 'Smooth Slow-Mo bake')
       upsertJob({ id: `twx-${vc.id}`, kind: 'interp', label, status: 'done', progress: 1 })
-      toast({ kind: 'success', title: `Twixtor bake done (${F}× frames, ${nt.rife ? 'RIFE neural' : 'GPU optical flow'})`, detail: 'Your speed curve is kept — the slow parts now have real in-between frames.' })
+      toast({ kind: 'success', title: `Smooth Slow-Mo bake done (${F}× frames, ${nt.rife ? 'RIFE neural' : 'GPU optical flow'})`, detail: 'Your speed curve is kept — the slow parts now have real in-between frames.' })
     } catch (e) {
       upsertJob({ id: `twx-${vc.id}`, kind: 'interp', label, status: 'error', progress: 0 })
-      toast({ kind: 'error', title: 'Twixtor bake failed', detail: e instanceof Error ? e.message : String(e) })
+      toast({ kind: 'error', title: 'Smooth Slow-Mo bake failed', detail: e instanceof Error ? e.message : String(e) })
     } finally { setBaking(null) }
   }
 
@@ -271,12 +271,12 @@ export function SpeedPanel() {
             <div className="mt-3 pt-3 border-t border-white/10">
               <div className="flex items-center gap-2">
                 <Film size={14} className="text-amber-400" />
-                <div className="flex-1 text-xs text-zinc-200">Twixtor bake — {nt.rife ? 'RIFE 4.6 neural network' : 'GPU optical flow'}</div>
+                <div className="flex-1 text-xs text-zinc-200">Smooth Slow-Mo bake — {nt.rife ? 'RIFE 4.6 neural network' : 'GPU optical flow'}</div>
                 <button className="text-[11px] px-3 py-1.5 rounded-lg font-medium gbtn gbtn-accent flex items-center gap-1" onClick={() => void bakeTwixtor()} disabled={baking !== null}>
                   {baking !== null && <Loader2 size={11} className="animate-spin" />}{baking !== null ? `${Math.round(baking * 100)}%` : 'Bake'}
                 </button>
               </div>
-              <p className="text-[10px] text-zinc-500 mt-1">Renders the clip with 2–8× real in-between frames (as many as your slowest speed needs) and keeps your speed curve — final-quality slow motion like Twixtor.{nt.rife ? '' : ' RIFE needs the desktop app.'}</p>
+              <p className="text-[10px] text-zinc-500 mt-1">Renders the clip with 2–8× real in-between frames (as many as your slowest speed needs) and keeps your speed curve — final-quality smooth slow motion.{nt.rife ? '' : ' RIFE needs the desktop app.'}</p>
             </div>
             <p className="text-[10px] text-zinc-600 mt-2">
               Real pyramidal Horn–Schunck optical flow (forward + backward) with occlusion checks and bidirectional GPU warping. Honest note: dramatically smoother than frame blending, but it is motion interpolation — not neural Twixtor/RIFE quality. No cloud model claims.

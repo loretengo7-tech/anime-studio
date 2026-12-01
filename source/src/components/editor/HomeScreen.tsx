@@ -113,10 +113,10 @@ export function HomeScreen({ onClose }: { onClose: () => void }) {
         {items.length === 0 && <div className="text-zinc-500 py-10">No saved projects yet — create one with New Project.</div>}
         <div className="grid gap-4" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' }}>
           {items.map(p => (
-            <div key={p.id} className="group rounded-[6px] bg-[#222] border border-black hover:border-[#2d8ceb] overflow-hidden cursor-pointer" onClick={() => void open(p.id)}>
+            <div key={p.id} className="group rounded-[6px] bg-[#222] border border-black hover:border-[#8b5cf6] overflow-hidden cursor-pointer" onClick={() => void open(p.id)}>
               <div className="aspect-video bg-black/70 flex items-center justify-center relative">
                 {p.thumb ? <img src={p.thumb} alt="" className="w-full h-full object-cover" /> : <Film size={28} className="text-zinc-600" />}
-                {p.id === current && <span className="absolute left-2 top-2 text-[10px] font-semibold bg-[#2d8ceb] text-white px-1.5 py-0.5 rounded">OPEN</span>}
+                {p.id === current && <span className="absolute left-2 top-2 text-[10px] font-semibold bg-[#8b5cf6] text-white px-1.5 py-0.5 rounded">OPEN</span>}
                 <div className="absolute right-1.5 top-1.5 hidden group-hover:flex gap-1" onClick={e => e.stopPropagation()}>
                   <button className="tb-btn !w-7 !h-7 bg-black/70" title="Rename" onClick={() => setRenaming(p.id)}><Pencil size={13} /></button>
                   <button className="tb-btn !w-7 !h-7 bg-black/70" title="Duplicate" onClick={() => void duplicateInLibrary(p.id)}><Copy size={13} /></button>
