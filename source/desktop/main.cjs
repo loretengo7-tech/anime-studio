@@ -492,6 +492,7 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  setupAutoUpdate()
   protocol.handle('app', req => {
     try { return serveApp(req) } catch (e) { log('protocol', req.url, e); return new Response(String(e), { status: 500 }) }
   })
@@ -521,6 +522,30 @@ const CSP = [
   "base-uri 'self'",
   "frame-ancestors 'none'",
 ].join('; ')
+
+// ---------- auto-update (installed version only; the portable .exe is updated by hand) ----------
+// Reads latest.yml from the newest GitHub Release; downloads in the background and asks to restart.
+function setupAutoUpdate() {
+  if (!app.isPackaged || process.env.AS_SMOKE || process.env.PORTABLE_EXECUTABLE_DIR) return
+  let autoUpdater
+  try { ({ autoUpdater } = require('electron-updater')) } catch (e) { log('updater missing', e); return }
+  autoUpdater.autoDownload = true
+  autoUpdater.autoInstallOnAppQuit = true
+  autoUpdater.on('error', e => log('update error', e && e.message))
+  autoUpdater.on('update-available', i => log('update available', i && i.version))
+  autoUpdater.on('update-downloaded', async info => {
+    const win = BrowserWindow.getAllWindows()[0]
+    const r = await dialog.showMessageBox(win, {
+      type: 'info', buttons: ['Reiniciar y actualizar', 'Más tarde'], defaultId: 0, cancelId: 1,
+      title: 'Actualización lista', message: `AnimeStudio ${info.version} está lista para instalar.`,
+      detail: 'Tu proyecto se guarda solo. Si eliges "Más tarde", se instala al cerrar la app.',
+    })
+    if (r.response === 0) setImmediate(() => autoUpdater.quitAndInstall(false, true))
+  })
+  const check = () => autoUpdater.checkForUpdates().catch(e => log('update check failed', e && e.message))
+  setTimeout(check, 8000)
+  setInterval(check, 4 * 60 * 60 * 1000) // every 4 h while open
+}
 
 function isSafeExternal(url) {
   try { const u = new URL(url); return u.protocol === 'https:' || u.protocol === 'mailto:' } catch { return false }

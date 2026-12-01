@@ -144,6 +144,8 @@ jobs:
           name: AnimeStudio-windows
           path: |
             source/desktop/dist/*.exe
+            source/desktop/dist/latest.yml
+            source/desktop/dist/*.blockmap
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -156,7 +158,8 @@ jobs:
             - `AnimeStudio-${{ steps.v.outputs.version }}-Setup.exe` → instalador (recomendado)
             - `AnimeStudio-${{ steps.v.outputs.version }}-portable.exe` → sin instalar, doble clic y listo
 
-            Diferencias con la web: GPU forzada, sin límites de pestaña, más RAM para el RAM Preview,
+            Se actualiza sola: la versión instalada busca actualizaciones al abrir y te avisa para reiniciar.
+            GPU forzada, sin límites de pestaña, más RAM para el RAM Preview,
             ffmpeg incluido (abre MKV/HEVC/AVI/ProRes y crea proxies rápidos automáticamente).
             Plug-ins OpenFX (.ofx.bundle — p. ej. las versiones OFX de Sapphire, RSMB, Neat Video): Plugins › OpenFX.
             IA neuronal incluida en el Video Lab: Real-ESRGAN (AnimeVideo v3 / x4plus Anime) y RIFE 4.6
@@ -166,4 +169,8 @@ jobs:
 
             Si algo no abre: el registro está en `%APPDATA%\AnimeStudio\logs\main.log`.
             Si la GPU falla, la app se reinicia sola en modo GPU seguro (o ejecútala con `--safe-gpu`).
-          files: source/desktop/dist/*.exe
+          # latest.yml + blockmap: what the installed app reads to update itself
+          files: |
+            source/desktop/dist/*.exe
+            source/desktop/dist/latest.yml
+            source/desktop/dist/*.blockmap

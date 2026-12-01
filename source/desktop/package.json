@@ -2,7 +2,7 @@
   "name": "animestudio-desktop",
   "productName": "AnimeStudio",
   "version": "0.26.0",
-  "description": "AnimeStudio \u2014 After Effects-style anime video editor (desktop build)",
+  "description": "AnimeStudio — After Effects-style anime video editor (desktop build)",
   "author": "Luis Caballero",
   "main": "main.cjs",
   "private": true,
@@ -12,6 +12,7 @@
     "dist:linux": "electron-builder --linux --x64 --publish never"
   },
   "dependencies": {
+    "electron-updater": "^6.3.9",
     "ffmpeg-static": "^5.2.0"
   },
   "devDependencies": {
@@ -87,6 +88,12 @@
         "filter": [
           "**/*"
         ]
+      }
+    ],
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/loretengo7-tech/anime-studio/releases/latest/download"
       }
     ]
   }
