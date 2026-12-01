@@ -12,7 +12,7 @@
 import { z } from 'zod'
 import type { AIOperation, ProjectDoc, Clip, VideoClip, TextClip, Keyframe } from './types'
 import { uid, makeClipBase } from './types'
-import { EFFECT_MAP, defaultParams, clampParam, COLOR_PRESETS } from './effects'
+import { EFFECT_MAP, defaultParams, clampParam, COLOR_PRESETS, colorPresetEffects, COLOR_LOOK_TYPES } from './effects'
 import { generateVelocityPreset, VELOCITY_PRESETS } from './speed'
 import { evalProperty } from './keyframes'
 
@@ -368,39 +368,10 @@ export function executeOperations(doc: ProjectDoc, ops: AIOperation[]): Executio
           const clip = findClip(d, op.clipId)
           if (!clip) { errors.push(`${op.op}: clip ${op.clipId} not found`); break }
           const preset = COLOR_PRESETS[op.preset]
-          const intensity = op.intensity ?? 1
-          // build one combined grading effect from preset values scaled by intensity
-          const grade: Record<string, number> = {}
-          for (const [k, v] of Object.entries(preset.grade)) {
-            if (k === 'vignette') {
-              const inst = {
-                id: uid('fx'), type: 'vignette', enabled: true,
-                params: { amount: Math.min(1, v * intensity), softness: 0.5 }, paramKeyframes: {},
-              }
-              clip.effects = clip.effects.filter(e => e.type !== 'vignette')
-              clip.effects.push(inst)
-              continue
-            }
-            grade[k] = v * intensity
+          clip.effects = clip.effects.filter(e => !COLOR_LOOK_TYPES.includes(e.type))
+          for (const fx of colorPresetEffects(op.preset, op.intensity ?? 1)) {
+            clip.effects.push({ id: uid('fx'), type: fx.type, enabled: true, params: fx.params, paramKeyframes: {} })
           }
-          const inst = {
-            id: uid('fx'), type: 'lift_gamma_gain', enabled: true,
-            params: {
-              lift: grade.lift ?? 0, gamma: grade.gamma ?? 1, gain: grade.gain ?? 1,
-            },
-            paramKeyframes: {},
-          }
-          clip.effects = clip.effects.filter(e => e.type !== 'lift_gamma_gain' || Object.keys(grade).some(k => k !== 'lift' && k !== 'gamma' && k !== 'gain'))
-          // add grading effects for the remaining keys
-          if (grade.exposure) {
-            clip.effects.push({ id: uid('fx'), type: 'exposure', enabled: true, params: { stops: grade.exposure }, paramKeyframes: {} })
-          }
-          if (grade.contrast) clip.effects.push({ id: uid('fx'), type: 'contrast', enabled: true, params: { amount: grade.contrast }, paramKeyframes: {} })
-          if (grade.saturation) clip.effects.push({ id: uid('fx'), type: 'saturation', enabled: true, params: { amount: grade.saturation }, paramKeyframes: {} })
-          if (grade.temperature) clip.effects.push({ id: uid('fx'), type: 'temperature', enabled: true, params: { value: grade.temperature }, paramKeyframes: {} })
-          if (grade.tint) clip.effects.push({ id: uid('fx'), type: 'tint', enabled: true, params: { value: grade.tint }, paramKeyframes: {} })
-          if (grade.vibrance) clip.effects.push({ id: uid('fx'), type: 'vibrance', enabled: true, params: { amount: grade.vibrance }, paramKeyframes: {} })
-          if (grade.lift || grade.gamma !== 1 || grade.gain !== 1) clip.effects.push(inst)
           applied.push(`Applied "${preset.label}" color grade to ${label(d, op.clipId)}`)
           break
         }

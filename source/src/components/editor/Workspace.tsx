@@ -137,6 +137,7 @@ export function Workspace() {
       ui: useUIStore,
       lab: () => import('@/lib/engine/videolab'),
       effects: () => import('@/lib/engine/effects'),
+      luts: () => import('@/lib/engine/lutLibrary'),
       enhance: () => import('@/lib/engine/enhance'),
       interp: () => import('@/lib/engine/interpolation'),
       mediaManager,

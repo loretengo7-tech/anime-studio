@@ -12,7 +12,8 @@ import { generateLocalProxy } from '@/lib/media/proxy'
 import { STATIC_MODE, localImportUpload, deleteLocalFile, restoreLocalAssets, listStoredMediaIds } from '@/lib/media/staticMode'
 import { downloadProjectFile, parseProject, PROJECT_EXT } from '@/lib/media/projectFile'
 import { playbackEngine } from '@/lib/engine/playback'
-import { EFFECT_DEFS, COLOR_PRESETS } from '@/lib/engine/effects'
+import { EFFECT_DEFS, COLOR_PRESETS, colorPresetEffects, COLOR_LOOK_TYPES } from '@/lib/engine/effects'
+import { putLut } from '@/lib/engine/lutLibrary'
 import { TEXT_ANIMATIONS } from '@/lib/engine/textRenderer'
 import { listInstalledPlugins, installPluginFromJSON, uninstallPlugin, getPluginEffectDefs, SAMPLE_PLUGINS } from '@/lib/engine/plugins'
 import { SectionTitle, Row, StatusChip, formatNum } from './ui-bits'
@@ -526,36 +527,28 @@ export function ColorPanel() {
   const toast = useEditorStore(s => s.toast)
   const clip = doc.clips.find(c => c.id === selectedClipId)
   const lutRef = useRef<HTMLInputElement>(null)
+  const [intensity, setIntensity] = useState(60)
+  const [lastLook, setLastLook] = useState<string | null>(null)
+  const lut = doc.composition.lut
 
-  const applyPreset = (key: string) => {
+  const applyPreset = (key: string, pct = intensity) => {
     if (!clip) { toast({ kind: 'error', title: 'Select a clip first' }); return }
-    const preset = COLOR_PRESETS[key]
     mutate(d => {
       const c = d.clips.find(c => c.id === clip.id)
       if (!c) return
-      const g = preset.grade
-      const setFx = (type: string, params: Record<string, number>) => {
-        c.effects = c.effects.filter(e => e.type !== type)
-        c.effects.push({ id: uid('fx'), type, enabled: true, params, paramKeyframes: {} })
-      }
-      if (g.exposure) setFx('exposure', { stops: g.exposure })
-      if (g.contrast) setFx('contrast', { amount: g.contrast })
-      if (g.saturation !== undefined) setFx('saturation', { amount: g.saturation })
-      if (g.temperature) setFx('temperature', { value: g.temperature })
-      if (g.tint) setFx('tint', { value: g.tint })
-      if (g.vibrance) setFx('vibrance', { amount: g.vibrance })
-      if (g.lift || g.gamma !== 1 || g.gain !== 1) setFx('lift_gamma_gain', { lift: g.lift ?? 0, gamma: g.gamma ?? 1, gain: g.gain ?? 1 })
-      if (g.vignette) setFx('vignette', { amount: g.vignette, softness: 0.5 })
+      c.effects = c.effects.filter(e => !COLOR_LOOK_TYPES.includes(e.type))
+      for (const fx of colorPresetEffects(key, pct / 100)) c.effects.push({ id: uid('fx'), type: fx.type, enabled: true, params: fx.params, paramKeyframes: {} })
     })
-    toast({ kind: 'success', title: `${preset.label} applied` })
+    setLastLook(key)
   }
 
   const loadLut = async (file: File) => {
     try {
       const text = await file.text()
-      const ok = playbackEngine.compositor.loadLUT(text)
-      if (ok) toast({ kind: 'success', title: `LUT loaded (${file.name})`, detail: 'Applied to the whole composition' })
-      else toast({ kind: 'error', title: 'Invalid .cube LUT' })
+      if (!/LUT_3D_SIZE\s+\d+/.test(text)) { toast({ kind: 'error', title: 'Invalid .cube LUT', detail: 'Only 3D .cube LUTs are supported' }); return }
+      const id = await putLut(text)
+      mutate(d => { d.composition.lut = { id, name: file.name.replace(/\.cube$/i, ''), intensity: 1 } })
+      toast({ kind: 'success', title: `LUT loaded (${file.name})`, detail: 'Saved with the project and included in exports' })
     } catch (e) {
       toast({ kind: 'error', title: 'LUT load failed', detail: e instanceof Error ? e.message : String(e) })
     }
@@ -563,25 +556,44 @@ export function ColorPanel() {
 
   return (
     <div className="p-3 pb-10">
-      <SectionTitle>Color grades {clip ? `→ ${clip.name}` : '(select a clip)'}</SectionTitle>
+      <SectionTitle>Looks {clip ? `→ ${clip.name}` : '(select a clip)'}</SectionTitle>
+      <Row label="Intensity">
+        <input type="range" min={0} max={100} value={intensity} className="flex-1"
+          onChange={e => { const v = +e.target.value; setIntensity(v); if (lastLook && clip) applyPreset(lastLook, v) }} />
+        <span className="w-9 text-right text-[11px] as-mono">{intensity}%</span>
+      </Row>
+      <div className="text-[10px] text-zinc-500 mb-2">Most editors use looks at 40–60%. Moving the slider updates the last look you applied.</div>
       <div className="grid grid-cols-2 gap-2">
         {Object.entries(COLOR_PRESETS).map(([key, p]) => (
-          <button key={key} className="text-left p-2.5 rounded-xl glass-soft active:bg-white/10" onClick={() => applyPreset(key)}>
+          <button key={key} className={`text-left p-2.5 rounded-xl glass-soft active:bg-white/10 ${lastLook === key ? 'ring-1 ring-violet-400' : ''}`} onClick={() => applyPreset(key)}>
             <div className="text-xs text-zinc-200 font-medium">{p.label}</div>
             <div className="flex gap-0.5 mt-1.5">
-              {[p.grade.temperature ?? 0, p.grade.saturation ?? 0, p.grade.contrast ?? 0].map((v, i) => (
+              {[p.grade.temperature ?? 0, p.grade.saturation ?? p.grade.vibrance ?? 0, p.grade.contrast ?? 0].map((v, i) => (
                 <div key={i} className="h-1.5 flex-1 rounded" style={{ background: v >= 0 ? `rgba(245,158,11,${0.3 + v * 2})` : `rgba(56,189,248,${0.3 + Math.abs(v) * 2})` }} />
               ))}
             </div>
-            <div className="text-[9px] text-zinc-600 mt-1">{Object.keys(p.grade).join(' · ')}</div>
           </button>
         ))}
       </div>
 
-      <SectionTitle>LUT (.cube)</SectionTitle>
-      <input ref={lutRef} type="file" accept=".cube,text/plain" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) loadLut(f) }} />
-      <button className="w-full py-2.5 rounded-xl gbtn text-zinc-300 text-sm" onClick={() => lutRef.current?.click()}>Import .cube LUT (applies to whole comp)</button>
-      <button className="w-full py-2 mt-2 rounded-xl gbtn text-red-400 text-xs" onClick={() => { playbackEngine.compositor.clearLUT(); toast({ kind: 'info', title: 'LUT cleared' }) }}>Clear LUT</button>
+      <SectionTitle>LUT (.cube) — whole composition</SectionTitle>
+      <input ref={lutRef} type="file" accept=".cube,text/plain" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void loadLut(f); e.target.value = '' }} />
+      {lut ? (
+        <>
+          <div className="text-[11px] text-zinc-300 mb-1.5">Active: <b>{lut.name}</b></div>
+          <Row label="LUT amount">
+            <input type="range" min={0} max={100} value={Math.round((lut.intensity ?? 1) * 100)} className="flex-1"
+              onChange={e => { const v = +e.target.value / 100; mutate(d => { if (d.composition.lut) d.composition.lut.intensity = v }) }} />
+            <span className="w-9 text-right text-[11px] as-mono">{Math.round((lut.intensity ?? 1) * 100)}%</span>
+          </Row>
+          <div className="flex gap-2 mt-1">
+            <button className="flex-1 py-2 rounded-xl gbtn text-zinc-300 text-xs" onClick={() => lutRef.current?.click()}>Replace…</button>
+            <button className="flex-1 py-2 rounded-xl gbtn text-red-400 text-xs" onClick={() => { mutate(d => { delete d.composition.lut }); toast({ kind: 'info', title: 'LUT removed' }) }}>Remove</button>
+          </div>
+        </>
+      ) : (
+        <button className="w-full py-2.5 rounded-xl gbtn text-zinc-300 text-sm" onClick={() => lutRef.current?.click()}>Import .cube LUT</button>
+      )}
     </div>
   )
 }

@@ -600,7 +600,44 @@ export const COLOR_PRESETS: Record<string, { label: string; grade: Record<string
   mono_noir: { label: 'Mono Noir', grade: { saturation: -1, contrast: 0.25, lift: -0.02, gain: 1.1 } },
   sunset_glow: { label: 'Sunset Glow', grade: { temperature: 0.3, saturation: 0.15, exposure: 0.08, lift: 0.02 } },
   cold_horror: { label: 'Cold Horror', grade: { temperature: -0.25, saturation: -0.25, contrast: 0.2, gamma: 0.92 } },
+  // ---- TikTok-style looks: lifted blacks, soft contrast, vibrance not saturation ----
+  soft_dream: { label: 'Soft Dream', grade: { lift: 0.05, contrast: -0.08, vibrance: 0.12, temperature: 0.05, tint: 0.04, bloom: 0.35, grain: 0.08 } },
+  night_drive: { label: 'Night Drive', grade: { lift: 0.03, contrast: 0.06, temperature: -0.18, tint: 0.08, vibrance: 0.1, gain: 1.04, bloom: 0.3, grain: 0.1 } },
+  sakura_fade: { label: 'Sakura Fade', grade: { lift: 0.06, contrast: -0.1, saturation: -0.08, tint: 0.1, temperature: 0.04, gamma: 1.04, grain: 0.06 } },
+  film_muted: { label: 'Film Muted', grade: { lift: 0.07, contrast: -0.04, saturation: -0.22, temperature: 0.06, gain: 0.97, grain: 0.16 } },
+  golden_soft: { label: 'Golden Hour Soft', grade: { lift: 0.04, temperature: 0.2, vibrance: 0.1, exposure: 0.05, contrast: -0.05, bloom: 0.4 } },
+  cyber_night: { label: 'Cyber Night', grade: { lift: 0.02, temperature: -0.22, tint: 0.14, vibrance: 0.18, contrast: 0.1, bloom: 0.45, grain: 0.06 } },
+  clean_pastel: { label: 'Clean Pastel', grade: { lift: 0.08, contrast: -0.12, saturation: -0.12, vibrance: 0.08, gamma: 1.06 } },
+  moody_teal: { label: 'Moody Teal', grade: { lift: 0.04, temperature: -0.1, tint: -0.04, saturation: -0.15, contrast: 0.08, gamma: 0.97, grain: 0.1, vignette: 0.25 } },
 }
+
+/**
+ * A color look → effect instances, scaled by intensity (0..1). Additive
+ * values scale toward 0, multiplicative ones (gamma, gain) toward 1, so 50%
+ * really means "half the look".
+ */
+export function colorPresetEffects(key: string, intensity = 1): { type: string; params: Record<string, number> }[] {
+  const g = COLOR_PRESETS[key]?.grade
+  if (!g) return []
+  const k = Math.max(0, Math.min(2, intensity))
+  const add = (v?: number) => (v ?? 0) * k
+  const mul = (v?: number) => 1 + ((v ?? 1) - 1) * k
+  const out: { type: string; params: Record<string, number> }[] = []
+  if (g.exposure) out.push({ type: 'exposure', params: { stops: add(g.exposure) } })
+  if (g.contrast) out.push({ type: 'contrast', params: { amount: add(g.contrast) } })
+  if (g.saturation) out.push({ type: 'saturation', params: { amount: add(g.saturation) } })
+  if (g.temperature) out.push({ type: 'temperature', params: { value: add(g.temperature) } })
+  if (g.tint) out.push({ type: 'tint', params: { value: add(g.tint) } })
+  if (g.vibrance) out.push({ type: 'vibrance', params: { amount: add(g.vibrance) } })
+  if (g.lift || (g.gamma ?? 1) !== 1 || (g.gain ?? 1) !== 1) out.push({ type: 'lift_gamma_gain', params: { lift: add(g.lift), gamma: mul(g.gamma), gain: mul(g.gain) } })
+  if (g.vignette) out.push({ type: 'vignette', params: { amount: Math.min(1, add(g.vignette)), softness: 0.5 } })
+  if (g.bloom) out.push({ type: 'soft_bloom', params: { threshold: 0.62, intensity: add(g.bloom) } })
+  if (g.grain) out.push({ type: 'film_grain', params: { amount: add(g.grain), size: 1.2 } })
+  return out
+}
+
+/** Effect types a color look writes (so re-applying a look replaces the previous one). */
+export const COLOR_LOOK_TYPES = ['exposure', 'contrast', 'saturation', 'temperature', 'tint', 'vibrance', 'lift_gamma_gain', 'vignette', 'soft_bloom', 'film_grain']
 
 /** Fixed effect defaults → params record. */
 export function defaultParams(type: string): Record<string, number> {

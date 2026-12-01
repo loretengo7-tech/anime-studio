@@ -11,6 +11,7 @@
  *  - Tiled .cube LUT support (works in WebGL1 / iOS Safari)
  */
 
+import { getLutSync } from './lutLibrary'
 import type { Precomp, PrecompClip } from './types'
 import type { Clip, ProjectDoc, VideoClip, TextClip, AdjustmentClip, ImageClip, SolidClip, ShapeClip, CameraClip, CameraSettings, Composition, BlendMode, EffectInstance, Mask, MaskPoint, TrackMatte } from './types'
 import { evalProperty, evalEffectParam, setExpressionFps } from './keyframes'
@@ -1020,6 +1021,7 @@ varying vec2 v_uv;
 uniform sampler2D u_tex;
 uniform float u_lutEnabled;
 uniform float u_lutSize;
+uniform float u_lutMix;
 uniform sampler2D u_lutTex;
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 vec3 applyLUT(vec3 c) {
@@ -1043,7 +1045,7 @@ vec3 applyLUT(vec3 c) {
 void main() {
   vec4 c = texture2D(u_tex, vec2(v_uv.x, 1.0 - v_uv.y));
   if (u_lutEnabled > 0.5 && u_lutSize > 1.5) {
-    c.rgb = applyLUT(clamp(c.rgb, 0.0, 1.0));
+    c.rgb = mix(c.rgb, applyLUT(clamp(c.rgb, 0.0, 1.0)), clamp(u_lutMix, 0.0, 1.0));
   }
   gl_FragColor = c;
 }
@@ -1626,7 +1628,22 @@ export class Compositor {
     return true
   }
 
+  /** Keep the comp LUT in step with the project (composition.lut → LUT library). */
+  private syncProjectLut(doc: ProjectDoc) {
+    const want = doc.composition.lut
+    this.lutMix = want ? Math.max(0, Math.min(1, want.intensity ?? 1)) : 1
+    const key = want ? want.id : null
+    if (key === this.lutKey) return
+    if (!key) { if (this.lutKey) this.clearLUT(); this.lutKey = null; return }
+    const cube = getLutSync(key)
+    if (!cube) return // loading from IndexedDB; the preview re-renders when it arrives
+    if (this.loadLUT(cube)) this.lutKey = key
+  }
+  private lutKey: string | null = null
+  private lutMix = 1
+
   clearLUT() {
+    this.lutKey = null
     this.compLutEnabled = false
     if (this.lutTex && this.gl) this.gl.deleteTexture(this.lutTex)
     this.lutTex = null
@@ -1827,6 +1844,7 @@ export class Compositor {
     const W = canvas.width, H = canvas.height
     const comp = doc.composition
     const rw = W, rh = H // render resolution equals canvas size set by caller
+    this.syncProjectLut(doc)
 
     // Visual draw order: tracks array is top→bottom; render bottom→top.
     const drawTracks = [...doc.tracks].reverse().filter(t => t.kind !== 'audio' && t.visible)
@@ -2237,6 +2255,7 @@ export class Compositor {
     gl.uniform1i(this.blitLoc('u_lutTex'), 1)
     gl.uniform1f(this.blitLoc('u_lutEnabled'), this.compLutEnabled && this.lutSize > 1 ? 1 : 0)
     gl.uniform1f(this.blitLoc('u_lutSize'), this.lutSize)
+    gl.uniform1f(this.blitLoc('u_lutMix'), this.lutMix)
     const ident = mat3Identity()
     gl.uniformMatrix3fv(this.blitLoc('u_matrix'), false, new Float32Array(ident))
     gl.uniform1f(this.blitLoc('u_flipY'), 0)

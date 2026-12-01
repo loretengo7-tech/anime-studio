@@ -394,6 +394,8 @@ export interface Composition {
   motionBlur?: boolean
   /** Shutter angle in degrees (AE default 180). */
   shutterAngle?: number
+  /** Comp-wide .cube LUT: the cube text lives in the LUT library (IndexedDB). */
+  lut?: { id: string; name: string; intensity: number }
 }
 
 export interface AssetMeta {
