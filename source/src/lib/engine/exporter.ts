@@ -150,7 +150,10 @@ async function exportPrecise(
   // H.264 level from the macroblock rate: 4.2 covers 1080p60; high fps (120–240) / 4K need 5.1–6.2
   const mbps = Math.ceil(width / 16) * Math.ceil(height / 16) * fps
   const level = mbps <= 245760 ? '2A' : mbps <= 589824 ? '33' : mbps <= 983040 ? '34' : '3E'
-  const avcConfig: VideoEncoderConfig = { codec: `avc1.4200${level}`, width, height, bitrate, framerate: fps }
+  // High profile first (better quality per bit), Baseline as the fallback
+  const avcHigh: VideoEncoderConfig = { codec: `avc1.6400${level}`, width, height, bitrate, framerate: fps }
+  const avcBase: VideoEncoderConfig = { codec: `avc1.4200${level}`, width, height, bitrate, framerate: fps }
+  const avcConfig: VideoEncoderConfig = (await VideoEncoder.isConfigSupported(avcHigh).catch(() => null))?.supported ? avcHigh : avcBase
   const vp9Config: VideoEncoderConfig = { codec: 'vp09.00.10.08', width, height, bitrate, framerate: fps }
   const [avcSupport, vp9Support] = await Promise.all([
     VideoEncoder.isConfigSupported(avcConfig).catch(() => null),

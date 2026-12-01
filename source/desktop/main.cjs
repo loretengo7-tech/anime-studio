@@ -133,6 +133,30 @@ ipcMain.handle('as:transcode', async (_e, { name, data, preset }) => {
       fs.rmSync(dir, { recursive: true, force: true })
     }
   }
+  // Platform final encode (HandBrake-style): H.264 High, CRF with a bitrate
+  // ceiling, 2 s GOP, 48 kHz AAC — what TikTok/YouTube re-encode most gently
+  const PLATFORM = {
+    tiktok: { crf: 16, max: '25M', buf: '50M', level: '4.2' },
+    tiktok4k: { crf: 17, max: '80M', buf: '160M', level: '5.2' },
+    youtube: { crf: 16, max: '24M', buf: '48M', level: '4.2' },
+    youtube4k: { crf: 17, max: '68M', buf: '136M', level: '5.2' },
+  }
+  if (PLATFORM[preset]) {
+    const q = PLATFORM[preset]
+    const outP = path.join(dir, safe.replace(/\.[^.]+$/, '') + '.final.mp4')
+    const argsP = ['-y', '-hide_banner', '-loglevel', 'error', '-i', input, '-map', '0:v:0', '-map', '0:a:0?',
+      '-c:v', 'libx264', '-preset', 'slow', '-profile:v', 'high', '-level:v', q.level, '-pix_fmt', 'yuv420p',
+      '-crf', String(q.crf), '-maxrate', q.max, '-bufsize', q.buf, '-g', '120', '-bf', '2',
+      '-color_primaries', 'bt709', '-color_trc', 'bt709', '-colorspace', 'bt709',
+      '-c:a', 'aac', '-b:a', '320k', '-ar', '48000', '-movflags', '+faststart', outP]
+    try {
+      await runFfmpeg(argsP)
+      const buf = fs.readFileSync(outP)
+      return { name: path.basename(outP), data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
   const args = preset === 'proxy'
     // proxy: ≤960 px, short GOP + fastdecode → instant scrubbing; frame rate preserved (up to 240)
     ? [...common, '-vf', "scale='min(960,iw)':-2", '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'fastdecode', '-g', '12', '-crf', '23', out]

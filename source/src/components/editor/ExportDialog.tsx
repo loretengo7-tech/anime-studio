@@ -20,6 +20,20 @@ const RES_PRESETS = [
   { label: '4K', w: 3840, h: 2160 },
 ]
 
+/** Platform presets: size, fps, bitrate and a light detail pass tuned so the
+ *  platform's own re-compression keeps the edit sharp. The long side follows
+ *  the comp orientation (vertical comp → vertical file). */
+const PLATFORM_PRESETS = {
+  tiktok: { label: 'TikTok / Reels / Shorts · 1080p 60fps', long: 1920, short: 1080, fps: 60, mbps: 20, enhance: 'sharpen' as EnhancePreset, final: 'tiktok' },
+  tiktok4k: { label: 'TikTok / Shorts · 4K 60fps', long: 3840, short: 2160, fps: 60, mbps: 60, enhance: 'sharpen' as EnhancePreset, final: 'tiktok4k' },
+  youtube: { label: 'YouTube · 1080p 60fps', long: 1920, short: 1080, fps: 60, mbps: 16, enhance: null, final: 'youtube' },
+  youtube4k: { label: 'YouTube · 4K 60fps', long: 3840, short: 2160, fps: 60, mbps: 50, enhance: null, final: 'youtube4k' },
+} as const
+type PlatformKey = keyof typeof PLATFORM_PRESETS
+
+type DesktopApi = { transcode: (name: string, data: ArrayBuffer, preset: string) => Promise<{ name: string; data: ArrayBuffer }> }
+const desktopApi = () => (typeof window !== 'undefined' ? (window as unknown as { animeStudioDesktop?: DesktopApi }).animeStudioDesktop : undefined)
+
 export function ExportDialog() {
   const doc = useEditorStore(s => s.doc)
   const toast = useEditorStore(s => s.toast)
@@ -33,6 +47,15 @@ export function ExportDialog() {
     enhancePreset: null,
     engine: 'auto',
   })
+  const [platform, setPlatform] = useState<PlatformKey | ''>('')
+  const [finalPass, setFinalPass] = useState(true)
+  const applyPlatform = (k: PlatformKey | '') => {
+    setPlatform(k)
+    if (!k) return
+    const p = PLATFORM_PRESETS[k]
+    const vertical = doc.composition.height > doc.composition.width
+    setSettings(s => ({ ...s, format: 'mp4', width: vertical ? p.short : p.long, height: vertical ? p.long : p.short, fps: p.fps, quality: 'ultra', bitrateMbps: p.mbps, enhancePreset: p.enhance, engine: 'precise' }))
+  }
   const [busy, setBusy] = useState(false)
   const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
@@ -48,7 +71,20 @@ export function ExportDialog() {
     // stop the preview loop: it shares the <video> elements with the exporter
     playbackEngine.setSuspended(true)
     try {
-      const res = await exportComposition(doc, settings, setProgress, () => cancelledRef.current)
+      let res = await exportComposition(doc, settings, setProgress, () => cancelledRef.current)
+      // HandBrake-style final encode (desktop ffmpeg/x264): High profile, 2-pass-like
+      // quality CRF with a bitrate ceiling the platforms accept without re-scaling
+      const api = desktopApi()
+      if (platform && finalPass && api && res.mimeType.includes('mp4')) {
+        setProgress({ phase: 'encode', progress: 0.97, message: 'Optimizing for ' + PLATFORM_PRESETS[platform].label.split(' ·')[0] + '…' })
+        try {
+          const out = await api.transcode(`${doc.name}.mp4`, await res.blob.arrayBuffer(), PLATFORM_PRESETS[platform].final)
+          const blob = new Blob([out.data], { type: 'video/mp4' })
+          res = { ...res, blob, sizeBytes: blob.size, engine: res.engine + ' + x264 platform encode', notes: [...res.notes, 'Final encode: H.264 High profile, tuned for ' + PLATFORM_PRESETS[platform].label] }
+        } catch (e) {
+          res = { ...res, notes: [...res.notes, 'Platform encode skipped: ' + (e instanceof Error ? e.message : String(e))] }
+        }
+      }
       setResult(res)
       // debug/testing handle: last export result inspectable from the console
       ;(window as unknown as Record<string, unknown>).__AS = {
@@ -91,6 +127,20 @@ export function ExportDialog() {
       <SectionTitle>Render & export</SectionTitle>
       <div className="text-[10px] text-zinc-500 mb-2 as-mono">{duration.toFixed(1)}s · {doc.clips.length} clips</div>
 
+      <Row label="Platform">
+        <select className="flex-1 text-xs ginput rounded px-2 py-1.5" value={platform} onChange={e => applyPlatform(e.target.value as PlatformKey | '')}>
+          <option value="">Custom</option>
+          {Object.entries(PLATFORM_PRESETS).map(([k, p]) => <option key={k} value={k}>{p.label}</option>)}
+        </select>
+      </Row>
+      {platform && (
+        <div className="text-[10px] text-zinc-500 -mt-1 mb-2 leading-snug">
+          {desktopApi()
+            ? <label className="flex items-center gap-1.5"><input type="checkbox" checked={finalPass} onChange={e => setFinalPass(e.target.checked)} /> Final x264 encode tuned for the platform (keeps quality after upload)</label>
+            : 'Tip: the desktop app adds a final x264 encode tuned for the platform.'}
+          <div className="mt-1">Upload from a computer or turn on "Upload HD" in the app so the platform keeps 1080p/4K.</div>
+        </div>
+      )}
       <Row label="Resolution">
         <select
           className="flex-1 text-xs ginput rounded px-2 py-1.5"
