@@ -520,3 +520,6 @@ input, textarea, select { font-size: 16px; }
 .sui-list { background: #1b1b1b; border: 1px solid #141414; border-radius: 3px; overflow: auto; }
 .sui-li { padding: 2px 6px; cursor: default; }
 .sui-li[data-on="1"] { background: #8b5cf6; color: #fff; }
+
+/* native controls follow the brand accent */
+input[type="checkbox"], input[type="radio"], input[type="range"], progress { accent-color: var(--ae-accent); }

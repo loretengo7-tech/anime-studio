@@ -7,3 +7,4 @@ dist-static/
 tsconfig.tsbuildinfo
 desktop/app/
 desktop/dist/
+desktop/node_modules/

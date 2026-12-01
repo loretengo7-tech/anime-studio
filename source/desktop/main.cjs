@@ -396,16 +396,8 @@ ipcMain.handle('as:ofx-open-dir', async () => {
 ipcMain.handle('as:ofx-render', async (_e, req) => ofx().render(req))
 app.on('will-quit', () => { if (ofxMgr) ofxMgr.quit() })
 
-// AI requests to a custom Anthropic-compatible endpoint: done here (Chromium network stack,
-// no CORS) because many gateways don't answer browser preflights. HTTPS only.
-ipcMain.handle('as:http', async (_e, { url, method, headers, body }) => {
-  const u = new URL(url)
-  if (u.protocol !== 'https:') throw new Error('Only https:// endpoints are allowed')
-  const res = await net.fetch(url, { method: method || 'GET', headers: headers || {}, body: body ?? undefined })
-  const h = {}
-  res.headers.forEach((v, k) => { h[k] = v })
-  return { status: res.status, headers: h, body: await res.text() }
-})
+// (The old generic 'as:http' proxy is gone: AI calls go through the server
+// gateway now, and a fetch-anything channel was the widest hole in the app.)
 ipcMain.handle('as:gpu', async () => JSON.stringify(await app.getGPUInfo('basic')))
 
 function createWindow() {
@@ -420,13 +412,19 @@ function createWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
-      sandbox: false,
+      nodeIntegration: false,
+      sandbox: true, // preload only uses contextBridge + ipcRenderer
+      webSecurity: true,
       backgroundThrottling: false,
       spellcheck: false,
     },
   })
   win.removeMenu() // free Ctrl+N / Ctrl+T / Ctrl+R… for the After Effects keymap
-  win.webContents.setWindowOpenHandler(({ url }) => { void shell.openExternal(url); return { action: 'deny' } })
+  // links open in the user's browser — https only, never file:/javascript:/custom schemes
+  win.webContents.setWindowOpenHandler(({ url }) => { if (isSafeExternal(url)) void shell.openExternal(url); return { action: 'deny' } })
+  // the window never navigates away from the app (a hijacked page can't replace it)
+  win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('app://animestudio/')) { e.preventDefault(); if (isSafeExternal(url)) void shell.openExternal(url) } })
+  win.webContents.on('will-attach-webview', e => e.preventDefault())
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools()
     if (input.type === 'keyDown' && input.key === 'F11') win.setFullScreen(!win.isFullScreen())
@@ -498,13 +496,35 @@ app.whenReady().then(async () => {
     try { return serveApp(req) } catch (e) { log('protocol', req.url, e); return new Response(String(e), { status: 500 }) }
   })
   // allow microphone/camera prompts used by some panels
-  session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(true))
+  // only what the editor uses: mic/camera (record panels), clipboard, fullscreen
+  const ALLOWED_PERMS = new Set(['media', 'clipboard-read', 'clipboard-sanitized-write', 'fullscreen', 'window-management'])
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(ALLOWED_PERMS.has(perm) && wc.getURL().startsWith('app://animestudio/')))
+  session.defaultSession.setPermissionCheckHandler((wc, perm) => ALLOWED_PERMS.has(perm) && !!wc && wc.getURL().startsWith('app://animestudio/'))
   // the web build's offline service worker must never run in the desktop app:
   // after an update it served the OLD cached index/chunks → blank window.
   try { await session.defaultSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] }) } catch (e) { log('clearStorage', e) }
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 }).catch(e => { log('whenReady', e); dialog.showErrorBox('AnimeStudio', String(e && e.stack || e)) })
+
+// eval stays allowed: expressions and .jsx scripts are evaluated in the page
+const CSP = [
+  "default-src 'self' app:",
+  "script-src 'self' app: 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:",
+  "worker-src 'self' app: blob:",
+  "style-src 'self' app: 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' app: data: blob: https://fonts.gstatic.com",
+  "img-src 'self' app: data: blob: https:",
+  "media-src 'self' app: data: blob: https:",
+  "connect-src 'self' app: data: blob: https: wss:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'none'",
+].join('; ')
+
+function isSafeExternal(url) {
+  try { const u = new URL(url); return u.protocol === 'https:' || u.protocol === 'mailto:' } catch { return false }
+}
 
 function serveApp(req) {
   {
@@ -514,11 +534,17 @@ function serveApp(req) {
     if (rel.endsWith('/')) rel += 'index.html'
     let file = path.normalize(path.join(APP_DIR, rel))
     const rootN = path.resolve(APP_DIR), fileN = path.resolve(file)
-    const inside = process.platform === 'win32' ? fileN.toLowerCase().startsWith(rootN.toLowerCase()) : fileN.startsWith(rootN)
+    const root = rootN.endsWith(path.sep) ? rootN : rootN + path.sep // "app" must not match "app-evil"
+    const inside = process.platform === 'win32' ? (fileN + path.sep).toLowerCase().startsWith(root.toLowerCase()) : (fileN + path.sep).startsWith(root)
     if (!inside) return new Response('forbidden', { status: 403 })
     if (!fs.existsSync(file) && fs.existsSync(file + '.html')) file += '.html'
     if (!fs.existsSync(file)) file = path.join(APP_DIR, 'index.html')
-    return net.fetch(pathToFileURL(file).toString())
+    if (!/\.html?$/i.test(file)) return net.fetch(pathToFileURL(file).toString())
+    // HTML gets a Content-Security-Policy: no remote scripts, no plugins, no framing
+    return net.fetch(pathToFileURL(file).toString()).then(async r => new Response(await r.arrayBuffer(), {
+      status: r.status,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP },
+    }))
   }
 }
 
