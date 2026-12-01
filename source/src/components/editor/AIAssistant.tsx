@@ -30,6 +30,21 @@ export function AIAssistant() {
   return <ProGate feature="The AI assistant"><AIAssistantInner /></ProGate>
 }
 
+/** One request can't apply more than this many operations. */
+const AI_MAX_OPS = 200
+const GREETING_PROMPTS = ['Shake en cada beat del drop', 'Ponele un look suave tipo TikTok', 'Zoom de impacto en el clip seleccionado']
+
+/** Changes big enough that the user must approve them first. */
+function bigChangeReason(doc: { clips: { id: string }[]; composition: { width: number; height: number; fps: number } }, ops: AIOperation[]): string | null {
+  const deletes = ops.filter(o => o.op === 'delete_clip').length
+  if (deletes >= 3) return `This deletes ${deletes} clips`
+  if (deletes > 0 && deletes >= doc.clips.length) return 'This deletes every clip'
+  const comp = ops.find(o => o.op === 'set_comp') as (AIOperation & { width?: number; height?: number; fps?: number }) | undefined
+  if (comp && ((comp.width && comp.width !== doc.composition.width) || (comp.height && comp.height !== doc.composition.height))) return 'This changes the composition size'
+  if (ops.length > 60) return `This makes ${ops.length} changes`
+  return null
+}
+
 function AIAssistantInner() {
   const doc = useEditorStore(s => s.doc)
   const mutate = useEditorStore(s => s.mutate)
@@ -125,35 +140,46 @@ function AIAssistantInner() {
 
     try {
       const json = await runAIEdit(message, mode, buildContext())
-      const reply: string = json.reply
-      const ops: AIOperation[] = Array.isArray(json.operations) ? json.operations : []
+      let reply: string = json.reply
+      let ops: AIOperation[] = Array.isArray(json.operations) ? json.operations : []
+      // ---- limits: size of one request + big changes need the user's OK ----
+      let runMode = mode
+      if (ops.length > AI_MAX_OPS) {
+        ops = ops.slice(0, AI_MAX_OPS)
+        reply += `\n\n(Applied the first ${AI_MAX_OPS} changes — ask again for the rest.)`
+      }
+      const big = bigChangeReason(doc, ops)
+      if (big && runMode === 'auto') {
+        runMode = 'preview'
+        reply += `\n\n⚠ ${big} — staged as a preview: approve it or discard it.`
+      }
 
       const aiMsg: AIMessage = {
         id: uid('ai'),
         role: 'assistant',
         content: reply || 'Done.',
         ops,
-        mode,
+        mode: runMode,
         createdAt: Date.now(),
         status: 'ok',
       }
       const userMsg: AIMessage = { id: optimisticId, role: 'user', content: message, createdAt: Date.now(), status: 'ok' }
-      const { applied, errors } = useEditorStore.getState().commitAIExchange(userMsg, aiMsg, ops, mode)
+      const { applied, errors } = useEditorStore.getState().commitAIExchange(userMsg, aiMsg, ops, runMode)
       appliedRef.current = applied
 
       // Report the true execution outcome honestly in the assistant message
-      if (errors.length > 0 || (mode === 'auto' && ops.length > 0 && applied.length === 0)) {
+      if (errors.length > 0 || (runMode === 'auto' && ops.length > 0 && applied.length === 0)) {
         const note = errors.length > 0
           ? `\n\n⚠ Honest status: ${errors.length} operation(s) could not be applied (${errors.slice(0, 2).join('; ')}). Nothing was faked — adjust the request or the project and try again.`
           : '\n\n⚠ Honest status: the generated operations did not match this project and nothing was applied.'
         useEditorStore.getState().updateAIMessage(aiMsg.id, { content: reply + note })
       }
 
-      if (mode === 'auto' && applied.length > 0) {
+      if (runMode === 'auto' && applied.length > 0) {
         toast({ kind: 'success', title: `AI applied ${applied.length} change${applied.length > 1 ? 's' : ''}`, detail: applied.slice(0, 3).join(' · ') })
         void runTrackingJobs(ops)
       }
-      if (mode === 'preview' && ops.length > 0) {
+      if (runMode === 'preview' && ops.length > 0) {
         toast({ kind: 'info', title: 'AI preview staged', detail: 'Scrub the timeline, then approve or discard' })
       }
       if (errors.length > 0) {
@@ -198,8 +224,14 @@ function AIAssistantInner() {
       <div ref={listRef} className="flex-1 min-h-0 overflow-y-auto as-scroll p-3 space-y-2.5">
         {doc.aiHistory.length === 0 && (
           <div className="text-xs text-zinc-500 py-4 leading-relaxed">
-            <div className="flex items-center gap-1.5 text-violet-400 mb-1"><Sparkles size={13} /> AI Editing Assistant</div>
-            Describe the edit you want. It reads your project (tracks, clips, selection, beats, playhead) and <b className="text-zinc-300">executes real operations</b> — effects, keyframes, speed ramps, text, transitions. Every change is undoable.
+            <div className="flex items-center gap-1.5 text-violet-300 mb-1.5 text-[13px] font-semibold"><Sparkles size={14} /> ¡Hola! Soy AnimeStudio ✨</div>
+            <div className="text-zinc-400">Tu asistente de edición. Puedo armar tu edit, aplicar efectos, shakes y keyframes, cambiar la composición o ajustar la velocidad. ¿Qué hacemos hoy?</div>
+            <div className="text-[10px] text-zinc-500 mt-1.5">Todo lo que hago se deshace con un solo Ctrl+Z. Los cambios grandes te los muestro antes de aplicarlos.</div>
+            <div className="flex flex-wrap gap-1.5 mt-2.5">
+              {GREETING_PROMPTS.map(g => (
+                <button key={g} className="text-[11px] px-2.5 py-1 rounded-full border border-violet-500/40 text-violet-200 hover:bg-violet-500/15" onClick={() => void send(g)}>{g}</button>
+              ))}
+            </div>
           </div>
         )}
         {doc.aiHistory.map(m => (
