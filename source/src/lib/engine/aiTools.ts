@@ -727,13 +727,11 @@ export function executeOperations(doc: ProjectDoc, ops: AIOperation[]): Executio
         case 'motion_blur_from_motion': {
           const clip = findClip(d, op.clipId)
           if (!clip) { errors.push(`${op.op}: clip ${op.clipId} not found`); break }
-          clip.effects = clip.effects.filter(e => e.type !== 'gaussian_blur')
-          // enable the compositor's motion-vector blur by adding a marker effect
-          clip.effects.push({
-            id: uid('fx'), type: 'directional_blur', enabled: true,
-            params: { amount: 0, angle: 0 },
-            paramKeyframes: {},
-          })
+          // real motion blur: the layer switch + the comp switch (the compositor
+          // blurs along the layer's movement, its parents' and its camera shake)
+          clip.motionBlur = true
+          d.composition.motionBlur = true
+          if (op.shutterScale && op.shutterScale > 0) d.composition.shutterAngle = Math.max(1, Math.min(720, Math.round(180 * op.shutterScale)))
           applied.push(`Enabled velocity-driven motion blur on ${label(d, op.clipId)}`)
           break
         }

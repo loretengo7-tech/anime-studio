@@ -165,6 +165,7 @@ uniform float u_gridSpacing, u_gridOpacity, u_gridGlow;
 // ---- time
 uniform float u_echoDecay, u_echoX, u_echoY;
 uniform float u_shakeIntensity, u_shakeFreq, u_shakeRot;
+uniform float u_shakeMB; // motion blur: shutter time (s) for the camera-shake jitter, 0 = off
 
 // ---- lighting extra
 uniform float u_bloomThresh, u_bloomIntensity;
@@ -269,6 +270,7 @@ void main() {
   vec2 uv = v_uv;
   vec2 res = u_compRes;
   vec2 px = 1.0 / res;
+  vec2 shakeMV = vec2(0.0); // camera-shake movement during the shutter (px), feeds the motion blur
   // adjustment layers sample the composite FBO through u_tex — mirror the
   // sample coordinates into screen orientation for that pass only
   if (u_srcFlip > 0.5) uv = vec2(uv.x, 1.0 - uv.y);
@@ -304,6 +306,13 @@ void main() {
       float cs = cos(ang), sn = sin(ang);
       uv = vec2(uv.x * cs - uv.y * sn, uv.x * sn + uv.y * cs) + 0.5;
       uv += vec2(sx, sy) * px;
+      if (u_shakeMB > 0.0) {
+        // where the jitter was half a shutter before/after → smear along that path
+        float h = u_shakeMB * 0.5 * max(u_shakeFreq, 0.1);
+        vec2 a = vec2(noise2(vec2(st - h, 3.7)), noise2(vec2(st - h + 17.3, 9.1)));
+        vec2 b = vec2(noise2(vec2(st + h, 3.7)), noise2(vec2(st + h + 17.3, 9.1)));
+        shakeMV = (b - a) * u_shakeIntensity; // = 2*intensity*(Δnoise)/2 → half-shutter displacement
+      }
     }
     // bulge / pinch
     if (abs(u_bulgeAmount) > 0.001) {
@@ -459,9 +468,10 @@ void main() {
   if (u_efEnabled > 0.5) {
     // combined directional/gaussian/motion blur — 12 taps
     float blurAmt = max(u_blurRadius, 0.0);
-    vec2 dir = u_blurDir + u_motionVec;
+    vec2 mvTot = u_motionVec + shakeMV;
+    vec2 dir = u_blurDir + mvTot;
     float dirLen = length(dir);
-    if (length(u_motionVec) > 0.5) {
+    if (length(mvTot) > 0.5) {
       // MOTION BLUR (shutter): 24 evenly spaced samples along the movement,
       // alpha-weighted so the layer's edges smear too (was 12 sparse taps →
       // visible copies of the layer instead of a blur)
@@ -1110,7 +1120,7 @@ export interface LayerUniforms {
   gridSpacing: number; gridOpacity: number; gridGlow: number
   // time
   echoDecay: number; echoX: number; echoY: number
-  shakeIntensity: number; shakeFreq: number; shakeRot: number
+  shakeIntensity: number; shakeFreq: number; shakeRot: number; shakeMB: number
   // lighting extra
   bloomThresh: number; bloomIntensity: number
   godIntensity: number; godX: number; godY: number; godRays: number
@@ -1174,7 +1184,7 @@ export function blankUniforms(): LayerUniforms {
     auroraIntensity: 0, auroraHue: 150, auroraSpeed: 0.8,
     gridSpacing: 32, gridOpacity: 0, gridGlow: 0.4,
     echoDecay: 0, echoX: -14, echoY: 0,
-    shakeIntensity: 0, shakeFreq: 12, shakeRot: 0.8,
+    shakeIntensity: 0, shakeFreq: 12, shakeRot: 0.8, shakeMB: 0,
     bloomThresh: 0.5, bloomIntensity: 0,
     godIntensity: 0, godX: -0.3, godY: 0.4, godRays: 10,
     rimIntensity: 0, rimHue: 40,
@@ -1980,8 +1990,12 @@ export class Compositor {
       u.motionVec = [0, 0]
       if (efOn && clip.motionBlur && comp.motionBlur !== false && !opts.mattePass) {
         const shutter = (comp.shutterAngle ?? 180) / 360 / Math.max(1, comp.fps)
-        const vx = this.propertyVelocityComp(clip, 'x', localTime)
-        const vy = this.propertyVelocityComp(clip, 'y', localTime)
+        u.shakeMB = shutter
+        // own movement + the movement inherited from parents (a null that moves
+        // or shakes its children blurs them too, like AE)
+        const pv = this.parentChainVelocity(doc, clip, time)
+        const vx = this.propertyVelocityComp(clip, 'x', localTime) * pv.scale + pv.vx
+        const vy = this.propertyVelocityComp(clip, 'y', localTime) * pv.scale + pv.vy
         const vs = this.propertyVelocityComp(clip, 'scale', localTime)
         const vr = this.propertyVelocityComp(clip, 'rotation', localTime)
         const sc = Math.max(0.01, Math.abs(evalProperty(clip, 'scale', localTime)))
@@ -2422,6 +2436,25 @@ export class Compositor {
     return cv
   }
 
+  /** Comp-space velocity (px/s) the parent chain adds to a layer, plus the chain's scale. */
+  private parentChainVelocity(doc: ProjectDoc, clip: Clip, compTime: number): { vx: number; vy: number; scale: number } {
+    let vx = 0, vy = 0, scale = 1
+    let cur = clip
+    const seen = new Set<string>([clip.id])
+    for (let i = 0; i < 8; i++) {
+      if (!cur.parentId || seen.has(cur.parentId)) break
+      const parent = doc.clips.find(c => c.id === cur.parentId)
+      if (!parent || parent.kind === 'audio') break
+      seen.add(parent.id)
+      const pLocal = compTime - parent.start
+      vx = vx * Math.abs(evalProperty(parent, 'scale', pLocal)) + this.propertyVelocityComp(parent, 'x', pLocal)
+      vy = vy * Math.abs(evalProperty(parent, 'scale', pLocal)) + this.propertyVelocityComp(parent, 'y', pLocal)
+      scale *= Math.abs(evalProperty(parent, 'scale', pLocal)) || 1
+      cur = parent
+    }
+    return { vx, vy, scale }
+  }
+
   private propertyVelocityComp(clip: Clip, prop: 'x' | 'y' | 'scale' | 'rotation', localTime: number): number {
     const dt = 1 / compFpsGlobal
     const track = clip.keyframes.find(k => k.property === prop)
@@ -2521,7 +2554,7 @@ export class Compositor {
     f('u_gridSpacing', u.gridSpacing); f('u_gridOpacity', u.gridOpacity); f('u_gridGlow', u.gridGlow)
     // time
     f('u_echoDecay', u.echoDecay); f('u_echoX', u.echoX); f('u_echoY', u.echoY)
-    f('u_shakeIntensity', u.shakeIntensity); f('u_shakeFreq', u.shakeFreq); f('u_shakeRot', u.shakeRot)
+    f('u_shakeIntensity', u.shakeIntensity); f('u_shakeFreq', u.shakeFreq); f('u_shakeRot', u.shakeRot); f('u_shakeMB', u.shakeMB)
     // lighting extra
     f('u_bloomThresh', u.bloomThresh); f('u_bloomIntensity', u.bloomIntensity)
     f('u_godIntensity', u.godIntensity); f('u_godX', u.godX); f('u_godY', u.godY); f('u_godRays', u.godRays)
