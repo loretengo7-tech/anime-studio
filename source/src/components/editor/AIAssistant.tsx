@@ -142,6 +142,9 @@ function AIAssistantInner() {
       const json = await runAIEdit(message, mode, buildContext())
       let reply: string = json.reply
       let ops: AIOperation[] = Array.isArray(json.operations) ? json.operations : []
+      // text-prompted roto / recolour runs async after the normal ops
+      const rotoOps = (ops as unknown as { op: string }[]).filter(o => o.op === 'roto_object') as unknown as import('@/lib/ai/roto').RotoAction[]
+      ops = ops.filter(o => (o as unknown as { op: string }).op !== 'roto_object')
       // ---- limits: size of one request + big changes need the user's OK ----
       let runMode = mode
       if (ops.length > AI_MAX_OPS) {
@@ -166,6 +169,19 @@ function AIAssistantInner() {
       const userMsg: AIMessage = { id: optimisticId, role: 'user', content: message, createdAt: Date.now(), status: 'ok' }
       const { applied, errors } = useEditorStore.getState().commitAIExchange(userMsg, aiMsg, ops, runMode)
       appliedRef.current = applied
+      if (rotoOps.length) {
+        void (async () => {
+          const { runRotoObject } = await import('@/lib/ai/roto')
+          for (const r of rotoOps) {
+            try {
+              const done = await runRotoObject(r, m => useEditorStore.getState().updateAIMessage(aiMsg.id, { content: (reply || 'Done.') + '\n\n⏳ ' + m }))
+              useEditorStore.getState().updateAIMessage(aiMsg.id, { content: (reply || 'Done.') + '\n\n✅ ' + done })
+            } catch (e) {
+              useEditorStore.getState().updateAIMessage(aiMsg.id, { content: (reply || 'Done.') + '\n\n⚠ Roto: ' + (e instanceof Error ? e.message : String(e)) })
+            }
+          }
+        })()
+      }
 
       // Report the true execution outcome honestly in the assistant message
       if (errors.length > 0 || (runMode === 'auto' && ops.length > 0 && applied.length === 0)) {

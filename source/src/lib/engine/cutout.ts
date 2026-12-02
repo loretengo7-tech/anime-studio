@@ -112,7 +112,7 @@ export function shareMatte(fromId: string, toId: string) {
  * Bake the cut-out for `clip`. `point` is normalised (0..1, y down) inside the
  * source frame at `atSourceTime`. The bake walks forward and backward from there.
  */
-export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number; y: number }, atSourceTime: number, onProgress: (p: number) => void, isCancelled: () => boolean, opts: { maxD?: number; merge?: boolean } = {}): Promise<number> {
+export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number; y: number }, atSourceTime: number, onProgress: (p: number) => void, isCancelled: () => boolean, opts: { maxD?: number; merge?: boolean; anchors?: { t: number; pts: { x: number; y: number }[] }[] } = {}): Promise<number> {
   const seg = await getSegmenter()
   const MAXD = opts.maxD ?? 512
   const prev = opts.merge ? mattes.get(clip.id) : undefined
@@ -151,15 +151,35 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
   const frames: Uint8Array[] = new Array(n)
   const startIdx = Math.max(0, Math.min(n - 1, Math.round((atSourceTime - srcStart) * fps)))
   let done = 0
+  // AI anchors (text-prompted roto): several points per keyframe re-anchor the tracking
+  const anchorAt = new Map<number, { x: number; y: number }[]>()
+  for (const a of opts.anchors ?? []) { const i = Math.round((a.t - srcStart) * fps); if (i >= 0 && i < n && a.pts.length) anchorAt.set(i, a.pts) }
   const walk = async (from: number, to: number, step: number) => {
     let pt = { ...point }
+    let extra: { x: number; y: number }[] = []
     for (let i = from; step > 0 ? i < to : i > to; i += step) {
       if (isCancelled()) throw new Error('Cancelled')
       await mediaManager.seek(el, srcStart + i / fps, { exact: true })
       ctx.drawImage(el, 0, 0, w, h)
-      const r = runOnce(seg, cv, pt, w, h)
+      const an = anchorAt.get(i)
+      if (an) { pt = an[0]; extra = an.slice(1) }
+      let r = runOnce(seg, cv, pt, w, h)
+      if (extra.length) {
+        // union of the masks around every anchor point (hair, weapon, cape…)
+        const u = r.mask
+        for (const q of extra) {
+          const rq = runOnce(seg, cv, q, w, h)
+          for (let k = 0; k < u.length; k++) if (rq.mask[k] > u[k]) u[k] = rq.mask[k]
+        }
+        r = { ...r, mask: u }
+      }
       frames[i] = r.mask
-      if (r.area > w * h * 0.002) pt = r.centroid // follow the character
+      if (r.area > w * h * 0.002) {
+        // move the extra points with the subject
+        const mx = r.centroid.x - pt.x, my = r.centroid.y - pt.y
+        extra = extra.map(q => ({ x: Math.min(0.999, Math.max(0.001, q.x + mx)), y: Math.min(0.999, Math.max(0.001, q.y + my)) }))
+        pt = r.centroid // follow the character
+      }
       done++
       onProgress(done / n)
     }
