@@ -338,6 +338,7 @@ export async function directReplace(
   const windowOf = new Map<number, number>()    // scene group → chosen in-point
   const usedWin = new Map<string, [number, number][]>()
   let pcCount = 0
+  const slowOf = new Map<string, number>()
   const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number }[] = []
 
   a.segments.forEach((seg, k) => {
@@ -348,7 +349,11 @@ export async function directReplace(
     const high = asset.kind === 'video' && (asset.fps || 0) >= HIGH_FPS
     const len = Math.max(1 / fps, seg.end - seg.start)
     const preset = s?.velocity?.preset ?? 'none'
-    const srcLen = Math.min(Math.max(0.05, (asset.duration || len) - 0.02), len * speedFactor(preset, high))
+    // 120 fps+: Twixtor slows the clip ×k inside its pre-comp (a 0.5 s clip becomes k×0.5 s), so the
+    // outer pre-comp can be Time-Remapped to last seconds — the editors' "precomp → twixtor → precomp" routine
+    const kSlow = high ? (slowOf.get(asset.id) ?? Math.min(10, Math.max(2, Math.ceil(len / Math.max(0.05, asset.duration || len))))) : 1
+    if (high) slowOf.set(asset.id, kSlow)
+    const srcLen = Math.min(Math.max(0.05, (asset.duration || len) - 0.02), (len * speedFactor(preset, false)) / kSlow)
 
     // ---- best moment (once per scene: repeated shots reuse it, like the template)
     let src0 = windowOf.get(g)
@@ -377,23 +382,34 @@ export async function directReplace(
     if (asset.kind === 'image') {
       layer = { ...base, kind: 'image', assetId: asset.id, label: defaultLabel('image') } as Clip
     } else if (high) {
-      // ---- Precomp N at the clip's fps, Twixtor inside (best quality, no Velocity)
+      // ---- Precomp N (Twixtor) at the clip's fps: the clip slowed ×k with Twixtor (best settings, no Velocity)
+      // ---- Precomp N: that pre-comp again (what the editor Time-Remaps), placed in the main timeline
       let pcId = precompOf.get(asset.id)
+      const D = Math.max(0.5, (asset.duration || len) * kSlow)
       if (!pcId) {
         pcCount++
-        pcId = uid('comp')
-        const inner = tr('video', asset.name, 64)
-        const tw: Effect = { id: uid('fx'), type: 'twixtor', enabled: true, params: { ...defaultParams('twixtor'), interp: 2, vectors: 3, smartBlend: 1, speed: 100, inputFps: 0 }, paramKeyframes: {} }
+        const twId = uid('comp'), outerId = uid('comp')
+        const inner = tr('video', asset.name, 64), mid = tr('video', `Precomp ${pcCount} (Twixtor)`, 64)
+        const tw: Effect = { id: uid('fx'), type: 'twixtor', enabled: true, params: { ...defaultParams('twixtor'), interp: 2, vectors: 3, smartBlend: 1, speed: +(100 / kSlow).toFixed(3), inputFps: 0 }, paramKeyframes: {} }
         pcs.push({
-          id: pcId, name: `Precomp ${pcCount}`,
-          composition: { width: W, height: H, fps: asset.fps, duration: Math.max(0.5, asset.duration), background: '#000000' },
+          id: twId, name: `Precomp ${pcCount} (Twixtor)`,
+          composition: { width: W, height: H, fps: asset.fps, duration: D, background: '#000000' },
           tracks: [inner],
-          clips: [{ ...makeClipBase(inner.id, asset.name, 0, Math.max(0.5, asset.duration)), kind: 'video', assetId: asset.id, inPoint: 0, tracking: null, trackingTarget: null, timeRemap: null, effects: [tw], label: defaultLabel('video') } as unknown as Clip],
+          clips: [{ ...makeClipBase(inner.id, asset.name, 0, D), kind: 'video', assetId: asset.id, inPoint: 0, tracking: null, trackingTarget: null, timeRemap: null, effects: [tw], label: defaultLabel('video') } as unknown as Clip],
         })
+        pcs.push({
+          id: outerId, name: `Precomp ${pcCount}`,
+          composition: { width: W, height: H, fps: asset.fps, duration: D, background: '#000000' },
+          tracks: [mid],
+          clips: [{ ...makeClipBase(mid.id, `Precomp ${pcCount} (Twixtor)`, 0, D), kind: 'precomp', precompId: twId, label: 15 } as Clip],
+        })
+        pcId = outerId
         precompOf.set(asset.id, pcId)
       }
       layer = { ...base, name: pcs.find(x => x.id === pcId)!.name, kind: 'precomp', precompId: pcId, label: 15 } as Clip
-      layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, s?.velocity?.intensity ?? 1, len, src0, srcLen, fps) }]
+      // Time Remap in the slowed time: the editor stretches / squeezes these keys to choose how long it lasts
+      const a0 = Math.min(D - 0.05, src0 * kSlow), aLen = Math.max(0.05, Math.min(D - a0, srcLen * kSlow))
+      layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, s?.velocity?.intensity ?? 1, len, a0, aLen, fps) }]
     } else {
       layer = { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
       layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, s?.velocity?.intensity ?? 1, len, src0, srcLen, fps) }]
