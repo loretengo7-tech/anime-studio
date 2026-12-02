@@ -1,0 +1,67 @@
+'use client'
+/**
+ * Top-right "Copy CC" (owner / admin only): detects the reference edit in the project
+ * (the template / music video) or asks for one, then matches the colour of the
+ * selected layers — or every clip layer when nothing is selected — automatically.
+ */
+import { useState } from 'react'
+import { Palette, Loader2 } from 'lucide-react'
+import { useAccount } from '@/lib/account/account'
+import { useEditorStore } from '@/lib/store/editorStore'
+import { playbackEngine } from '@/lib/engine/playback'
+import type { AssetMeta } from '@/lib/engine/types'
+import { copyColorToLayers } from '@/lib/ai/directReplace'
+import { importFiles } from './ae/aeActions'
+
+function detectReference(): AssetMeta | null {
+  const d = useEditorStore.getState().doc
+  // the edit used as template: a VIDEO asset that plays as the audio/music layer
+  for (const c of d.clips) {
+    if (c.kind !== 'audio') continue
+    const a = d.assets.find(x => x.id === (c as { assetId?: string }).assetId)
+    if (a?.kind === 'video') return a
+  }
+  return null
+}
+
+export function CopyCCButton() {
+  const role = useAccount(s => s.plan?.role)
+  const [busy, setBusy] = useState<string | null>(null)
+  if (role !== 'owner' && role !== 'admin') return null
+
+  const apply = async (ref: AssetMeta) => {
+    const s = useEditorStore.getState()
+    let ids = s.selectedClipIds.length ? s.selectedClipIds : s.selectedClipId ? [s.selectedClipId] : []
+    if (!ids.length) {
+      const refIds = new Set([ref.id])
+      ids = s.doc.clips.filter(c => (c.kind === 'video' || c.kind === 'image' || c.kind === 'precomp') && !refIds.has((c as { assetId?: string }).assetId ?? '')).map(c => c.id)
+    }
+    if (!ids.length) { s.toast({ kind: 'error', title: 'Copy CC', detail: 'No hay clips para igualar.' }); return }
+    try {
+      setBusy('Midiendo…')
+      const d = await copyColorToLayers(s.doc, ref, ids, 0.85, phase => setBusy(phase))
+      s.replaceDoc(d, true); playbackEngine.clearCache(); playbackEngine.seek(playbackEngine.currentTime)
+      s.toast({ kind: 'success', title: `Copy CC aplicado a ${ids.length} capa(s)`, detail: `Color copiado de “${ref.name}”. Ajustalo en Effect Controls.` })
+    } catch (e) {
+      s.toast({ kind: 'error', title: 'Copy CC falló', detail: e instanceof Error ? e.message : String(e) })
+    } finally { setBusy(null) }
+  }
+  const run = () => {
+    const ref = detectReference()
+    if (ref) { void apply(ref); return }
+    // no template in the project: pick the edit whose colour you want
+    const i = document.createElement('input'); i.type = 'file'; i.accept = 'video/*,.mkv,.mov,image/*'
+    i.onchange = async () => {
+      if (!i.files?.length) return
+      const [a] = await importFiles(i.files)
+      if (a) void apply(a)
+    }
+    i.click()
+  }
+  return (
+    <button className="gbtn h-[24px] px-2.5 text-[12px] mr-1.5 flex items-center gap-1 !text-pink-200 !border-pink-500/50" disabled={!!busy} onClick={run}
+      title="Copy CC (staff): copia el color del edit/template a tus clips seleccionados (o a todos)">
+      {busy ? <Loader2 size={13} className="animate-spin" /> : <Palette size={13} />} {busy ?? 'Copy CC'}
+    </button>
+  )
+}

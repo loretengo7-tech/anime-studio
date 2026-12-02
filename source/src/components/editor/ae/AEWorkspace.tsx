@@ -18,6 +18,7 @@ import { t as tr, LANGS, getLang, setLang, type Lang } from '@/lib/i18n'
 import { BugReportDialog } from '../BugReportDialog'
 import { AccountPanel } from '../AccountPanel'
 import { AccountButton } from '../AccountButton'
+import { CopyCCButton } from '../CopyCCButton'
 import { installErrorCapture, onCrash } from '@/lib/support/bugReport'
 import { APP_VERSION } from '@/lib/version'
 import { SHAKE_PRESETS, applyShakePreset, type ShakePreset } from '@/lib/engine/shakes'
@@ -657,6 +658,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
             <button key={w} className="ae-ws-btn" data-on={workspace === w ? '1' : '0'} onClick={() => applyWorkspace(w)}>{w[0].toUpperCase() + w.slice(1)}</button>
           ))}
         </div>
+        <CopyCCButton />
         <AccountButton onOpen={() => setDialog('account')} />
         <button className="gbtn h-[24px] px-3 text-[12px] mr-1.5 !text-violet-200 !border-violet-500/50" onClick={() => setDialog('videolab')} title="AI Video Lab: enhance / upscale / frame interpolation (up to 240 fps)"><Wand2 size={13} /> Video Lab</button>
         <button className="gbtn gbtn-accent h-[24px] px-3 text-[12px]" onClick={() => setDialog('export')} title="Add to Render Queue (Ctrl+M)"><Download size={13} /> Export</button>

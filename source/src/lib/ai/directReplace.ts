@@ -17,10 +17,11 @@ import { createDefaultProject, makeClipBase, uid, defaultLabel } from '@/lib/eng
 import { defaultParams } from '@/lib/engine/effects'
 import { generateVelocityPreset, sampleRemap } from '@/lib/engine/speed'
 import type { EditAnalysis, TemplateSpec } from './editTemplate'
+import { askClaude } from './aiClient'
 
 export const HIGH_FPS = 119.5
 
-export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number }
+export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean }
 export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; precomps: number; scenes: number }
 type Progress = (phase: string, p: number) => void
 
@@ -203,6 +204,74 @@ function remapKeys(preset: string, intensity: number, len: number, src0: number,
   return out
 }
 
+// ------------------------------------------------------------------ auto reframe
+function grabJpeg(v: HTMLVideoElement): { b64: string; px: Uint8ClampedArray; w: number; h: number } {
+  const k = Math.min(1, 512 / Math.max(v.videoWidth || 512, v.videoHeight || 288))
+  const c = document.createElement('canvas'); c.width = Math.max(16, Math.round((v.videoWidth || 512) * k)); c.height = Math.max(16, Math.round((v.videoHeight || 288) * k))
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  ctx.drawImage(v, 0, 0, c.width, c.height)
+  return { b64: c.toDataURL('image/jpeg', 0.8).split(',')[1], px: ctx.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height }
+}
+/** fallback without AI: centre of detail (edges) weighted toward the middle — anime characters carry most line detail */
+function saliencyCenter(px: Uint8ClampedArray, w: number, h: number): { x: number; y: number } {
+  let sx = 0, sy = 0, sw = 0
+  for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x += 2) {
+    const i = (y * w + x) * 4
+    const g = Math.abs(px[i + 1] - px[i + 5]) + Math.abs(px[i + 1] - px[i + 1 + w * 4])
+    const sat = Math.max(px[i], px[i + 1], px[i + 2]) - Math.min(px[i], px[i + 1], px[i + 2])
+    const bias = 1 - 0.6 * Math.abs(x / w - 0.5)
+    const wt = (g + sat * 0.3) * bias
+    sx += x * wt; sy += y * wt; sw += wt
+  }
+  return sw > 0 ? { x: sx / sw / w, y: sy / sw / h } : { x: 0.5, y: 0.5 }
+}
+/** where the character is in the chosen window of the clip: [{t (src s), x, y}] normalised 0..1 */
+async function locateCharacter(a: AssetMeta, t0: number, t1: number): Promise<{ t: number; x: number; y: number }[]> {
+  const v = await openVideo(a)
+  const times = [t0 + 0.02, (t0 + t1) / 2, Math.max(t0, t1 - 0.04)]
+  const shots: { t: number; b64: string; fb: { x: number; y: number } }[] = []
+  for (const t of times) { await seekTo(v, t); const g = grabJpeg(v); shots.push({ t, b64: g.b64, fb: saliencyCenter(g.px, g.w, g.h) }) }
+  v.removeAttribute('src'); v.load()
+  try {
+    const content = [
+      { type: 'text', text: `${shots.length} frames of one anime clip. For EACH frame give the bounding box of the main character (the person/character the shot is about; prefer the face/upper body if visible). Coordinates normalised 0..1 (x right, y down). JSON only: {"frames":[{"box":[x0,y0,x1,y1]}|{"box":null}]}` },
+      ...shots.map(s => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: s.b64 } })),
+    ]
+    const raw = await askClaude({ kind: 'chat', system: 'You are a precise visual locator for an auto-reframe tool. Output strict JSON only.', messages: [{ role: 'user', content: content as never }], maxTokens: 400 })
+    const m = raw.match(/\{[\s\S]*\}/)
+    const parsed = m ? JSON.parse(m[0]) as { frames?: { box?: number[] | null }[] } : null
+    return shots.map((s, i) => {
+      const b = parsed?.frames?.[i]?.box
+      if (Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) && b[2] > b[0] && b[3] > b[1]) {
+        // faces sit in the upper part of the box: aim a bit above the box centre
+        return { t: s.t, x: (b[0] + b[2]) / 2, y: b[1] + (b[3] - b[1]) * 0.4 }
+      }
+      return { t: s.t, ...s.fb }
+    })
+  } catch {
+    return shots.map(s => ({ t: s.t, ...s.fb }))
+  }
+}
+/** Cover-fill the comp and keep the character in frame (scale + x/y keys). */
+export function reframeLayer(layer: Clip, sw: number, sh: number, W: number, H: number, pts: { t: number; x: number; y: number }[], src0: number, srcLen: number, len: number) {
+  const contain = Math.min(W / sw, H / sh), cover = Math.max(W / sw, H / sh)
+  const sc = cover / contain
+  if (sc < 1.02) return
+  const cw = sw * cover, ch = sh * cover
+  const mx = Math.max(0, (cw - W) / 2), my = Math.max(0, (ch - H) / 2)
+  const cl = (v: number, m: number) => Math.max(-m, Math.min(m, v))
+  const X = pts.map(p => Math.round(cl((0.5 - p.x) * cw, mx)))
+  const Y = pts.map(p => Math.round(cl((p.y - 0.5) * ch, my)))
+  layer.scale = +sc.toFixed(4)
+  const moving = Math.max(...X) - Math.min(...X) > W * 0.06 || Math.max(...Y) - Math.min(...Y) > H * 0.06
+  if (!moving) { layer.x = Math.round(X.reduce((a, b) => a + b, 0) / X.length); layer.y = Math.round(Y.reduce((a, b) => a + b, 0) / Y.length); return }
+  // follow the character across the shot (source time → layer time, proportional)
+  const tl = (t: number) => Math.max(0, Math.min(len, ((t - src0) / Math.max(1e-3, srcLen)) * len))
+  layer.keyframes = [...layer.keyframes.filter(k => k.property !== 'x' && k.property !== 'y'),
+    { property: 'x', keyframes: pts.map((p, i) => ({ id: uid('kf'), time: +tl(p.t).toFixed(3), value: X[i], easing: 'easeInOut' as const })) },
+    { property: 'y', keyframes: pts.map((p, i) => ({ id: uid('kf'), time: +tl(p.t).toFixed(3), value: Y[i], easing: 'easeInOut' as const })) }]
+}
+
 // ------------------------------------------------------------------ main
 export async function directReplace(
   spec: TemplateSpec, a: EditAnalysis, ref: AssetMeta, clips: AssetMeta[], opts: DirectReplaceOptions, onProgress: Progress,
@@ -247,6 +316,7 @@ export async function directReplace(
   const windowOf = new Map<number, number>()    // scene group → chosen in-point
   const usedWin = new Map<string, [number, number][]>()
   let pcCount = 0
+  const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number }[] = []
 
   a.segments.forEach((seg, k) => {
     const s = spec.segments[k]
@@ -306,9 +376,22 @@ export async function directReplace(
       layer = { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
       layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, s?.velocity?.intensity ?? 1, len, src0, srcLen, fps) }]
     }
+    if (asset.kind === 'video' && asset.width > 0 && Math.abs(asset.width / asset.height - W / H) / (W / H) > 0.08) reframeJobs.push({ layer, asset, g, src0, srcLen, len })
     if (refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), refColor, opts.ccAmount ?? 1)]
     doc.clips.push(layer)
   })
+  // ---- auto reframe: vertical edit + horizontal clips (or the other way) → follow the character
+  if (opts.reframe !== false && reframeJobs.length) {
+    const found = new Map<string, { t: number; x: number; y: number }[]>() // scene+window → points (repeats reuse them)
+    for (let i = 0; i < reframeJobs.length; i++) {
+      const j = reframeJobs[i]
+      onProgress(`Detectando personajes (${i + 1}/${reframeJobs.length})…`, 0.9 + 0.09 * (i / reframeJobs.length))
+      const key = `${j.asset.id}:${j.src0}:${j.srcLen.toFixed(2)}`
+      let pts = found.get(key)
+      if (!pts) { pts = await locateCharacter(j.asset, j.src0, j.src0 + j.srcLen).catch(() => [{ t: j.src0, x: 0.5, y: 0.5 }]); found.set(key, pts) }
+      reframeLayer(j.layer, j.asset.width, j.asset.height, W, H, pts, j.src0, j.srcLen, j.len)
+    }
+  }
   onProgress('Listo', 1)
   return { doc, warnings, precomps: pcCount, scenes: nScenes }
 }

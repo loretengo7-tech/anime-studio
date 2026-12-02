@@ -121,7 +121,7 @@ function AITemplatesInner() {
   const directBox = (onGo: () => void) => (
     <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-2.5 space-y-1.5">
       <div className="text-emerald-200 font-semibold flex items-center gap-1.5"><Wand2 size={13} /> Reemplazo directo</div>
-      <div className="text-[11px] text-zinc-400 leading-4">Importá tus clips y listo: la IA elige el mejor momento de cada uno, copia las escenas repetidas del template y arma todo en el timeline. Clips de 120 fps o más → Precomp con Twixtor + Time Remap con la velocidad del template.</div>
+      <div className="text-[11px] text-zinc-400 leading-4">Importá tus clips y listo: la IA elige el mejor momento de cada uno, copia las escenas repetidas del template y arma todo en el timeline. Clips de 120 fps o más → Precomp con Twixtor + Time Remap con la velocidad del template. Si el formato es distinto (vertical ↔ horizontal) detecta al personaje y reencuadra el clip.</div>
       {staff && (
         <div className="rounded border border-violet-500/40 p-1.5 space-y-1">
           <label className="flex items-center gap-1.5 text-[11px] text-violet-200"><input type="checkbox" checked={cc} onChange={e => setCC(e.target.checked)} /> Copy CC (copiar el color del template) <span className="text-[9px] px-1 rounded bg-violet-500/30">STAFF</span></label>
@@ -203,14 +203,6 @@ function AITemplatesInner() {
           </div>
           {directBox(() => void direct(result.spec, result.analysis, result.ref))}
           <button className="gbtn w-full py-1.5 flex items-center justify-center gap-1.5" onClick={() => void create(result.spec, result.analysis, result.ref)}><Film size={14} /> Create template project (slots)</button>
-        </div>
-      )}
-      {staff && (
-        <div className="rounded-lg border border-violet-500/40 p-2.5 space-y-1.5">
-          <div className="text-violet-200 font-semibold text-[12px]">Copy CC <span className="text-[9px] px-1 rounded bg-violet-500/30">STAFF</span></div>
-          <div className="text-[11px] text-zinc-400 leading-4">Iguala el color de las capas seleccionadas al del video elegido arriba (exposición, contraste, saturación y tono). Queda como efectos editables.</div>
-          <label className="flex items-center gap-1.5 text-[10px] text-zinc-400">Intensidad <input type="range" min={0} max={1} step={0.05} value={ccAmt} onChange={e => setCcAmt(parseFloat(e.target.value))} className="flex-1" /> {Math.round(ccAmt * 100)}%</label>
-          <button className="gbtn w-full py-1.5" disabled={!ref || !!busy} onClick={() => void copyCCSelected()}>Copiar CC a capas seleccionadas</button>
         </div>
       )}
 
