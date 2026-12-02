@@ -12,6 +12,7 @@
  * Panels resize with the gutters and remember their layout; floating
  * windows (Composition Settings, Render Queue, Preferences…) open from menus.
  */
+import { remapKeyEvent } from '@/lib/ui/shortcuts'
 import { applyAppearance } from '@/lib/ui/appearance'
 import { t as tr, LANGS, getLang, setLang, type Lang } from '@/lib/i18n'
 import { BugReportDialog } from '../BugReportDialog'
@@ -259,6 +260,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
     const onKey = (e: KeyboardEvent) => {
       const tgt = e.target as HTMLElement | null
       if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable || tgt.tagName === 'SELECT')) return
+      if (remapKeyEvent(e)) return
       const s = useEditorStore.getState()
       const mod = e.ctrlKey || e.metaKey
       const k = e.key, code = e.code
@@ -298,8 +300,8 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         if (lower === 's') return run(() => { s.saveLocal(); s.toast({ kind: 'success', title: 'Project saved', detail: 'Saved on this device. Ctrl+Shift+S downloads a project file.' }) })
         if (lower === 'e' && sh) return run(() => { for (const id of ids()) patchClip(id, c => { c.effects = [] }) })
         if (lower === 'r' && al) return run(() => { for (const id of ids()) patchClip(id, c => { c.reverse = !c.reverse }) })
-        if (lower === 'h' && al && sh) return run(() => fitLayersToCompAxis('w'))
-        if (lower === 'g' && al && sh) return run(() => fitLayersToCompAxis('h'))
+        if ((lower === 'h' || code === 'KeyH') && al && sh) return run(() => fitLayersToCompAxis('w'))
+        if ((lower === 'g' || code === 'KeyG') && al && sh) return run(() => fitLayersToCompAxis('h'))
         if (lower === 'h' && al) return run(() => setSelectedKeyEasing('hold'))
         if (lower === 'f' && al) return run(() => fitLayersToComp())
         if (lower === 'b' && al) return run(() => workAreaToSelection())

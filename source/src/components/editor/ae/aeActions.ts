@@ -901,12 +901,28 @@ export function fitLayersToComp() {
 }
 
 /** Fit to Comp Width (Ctrl+Alt+Shift+H) / Height (Ctrl+Alt+Shift+G), keeping the aspect ratio. */
+/** native pixel size of a layer (footage / pre-comp size; comp size otherwise) */
+export function layerNativeSize(c: Clip): [number, number] {
+  const doc = st().doc
+  const { width: W, height: H } = doc.composition
+  if ('assetId' in c) { const a = doc.assets.find(x => x.id === (c as { assetId: string }).assetId); if (a && a.width > 0) return [a.width, a.height] }
+  if (c.kind === 'precomp') { const pc = doc.precomps?.find(p => p.id === c.precompId); if (pc) return [pc.composition.width, pc.composition.height] }
+  return [W, H]
+}
+
+/** Scale values at which the layer exactly fills the comp width / height (Shift magnet targets). */
+export function compFitScales(c: Clip): number[] {
+  const { width: W, height: H } = st().doc.composition
+  const [sw, sh] = layerNativeSize(c)
+  const fit = Math.min(W / sw, H / sh)
+  return [(W / sw) / fit, (H / sh) / fit, 1]
+}
+
 export function fitLayersToCompAxis(axis: 'w' | 'h') {
   const doc = st().doc
   const { width: W, height: H } = doc.composition
   for (const c of selectedClips()) {
-    const a = 'assetId' in c ? doc.assets.find(x => x.id === (c as { assetId: string }).assetId) : null
-    const sw = a?.width || W, sh = a?.height || H
+    const [sw, sh] = layerNativeSize(c)
     const fit = Math.min(W / sw, H / sh) // scale 1 = contain-fit
     const sc = axis === 'w' ? (W / sw) / fit : (H / sh) / fit
     patchClip(c.id, x => {

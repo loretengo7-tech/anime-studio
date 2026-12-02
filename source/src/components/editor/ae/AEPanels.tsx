@@ -1,4 +1,5 @@
 'use client'
+import { KeyboardEditor } from './KeyboardEditor'
 /**
  * ANIME STUDIO — AE-style panels: Project, Effects & Presets, Info, Preview,
  * Align, Composition Settings, Keyboard Shortcuts.
@@ -694,6 +695,9 @@ export const SHORTCUTS: [string, string][] = [
 ]
 
 export function ShortcutsPanel() {
+  return <KeyboardEditor />
+}
+export function ShortcutsReference() {
   return (
     <div className="p-3 text-[12px] w-[560px] max-w-full">
       {SHORTCUTS.map(([k, v]) => (

@@ -530,9 +530,11 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
     | { kind: 'move'; clipId: string; sx: number; sy: number; x0: number; y0: number; moved: boolean; others: { id: string; x0: number; y0: number }[] }
     | { kind: 'rotate'; clipId: string; cx: number; cy: number; a0: number; r0: number; moved: boolean }
     | { kind: 'anchor'; clipId: string; sx: number; sy: number; ax0: number; ay0: number; x0: number; y0: number; moved: boolean }
+    | { kind: 'scale'; clipId: string; sx: number; sy: number; cx: number; cy: number; d0: number; s0: number; moved: boolean }
     | { kind: 'pan'; sx: number; sy: number; px: number; py: number }
     | { kind: 'shape'; sx: number; sy: number }
   const aeDrag = useRef<AEDrag | null>(null)
+  const snapGuide = useRef<{ x?: number; y?: number } | null>(null)
   const pinch = useRef<{ pts: Map<number, { x: number; y: number }>; d0: number; z0: number } | null>(null)
   useEffect(() => { if (zoom === 'fit') setPan({ x: 0, y: 0 }) }, [zoom])
   useEffect(() => { if (tool !== 'pen') setPenPts([]) }, [tool])
@@ -567,6 +569,13 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
     if (c.kind === 'solid' || c.kind === 'adjustment' || c.kind === 'shape' || c.kind === 'text') return [d.composition.width, d.composition.height]
     if (c.kind === 'precomp') { const pc = d.precomps?.find(p => p.id === c.precompId); return pc ? [pc.composition.width, pc.composition.height] : null }
     return null
+  }
+  /** layer half-size in comp px at scale `s` (scale 1 = contain-fit, like the renderer) */
+  const halfSize = (c: Clip, s: number): [number, number] => {
+    const comp = useEditorStore.getState().doc.composition
+    const sz = sizeOf(c) ?? [comp.width, comp.height]
+    const fit = Math.min(comp.width / sz[0], comp.height / sz[1])
+    return [(sz[0] * fit * s) / 2, (sz[1] * fit * s) / 2]
   }
   const visualLayersTopFirst = () => {
     const d = useEditorStore.getState().doc
@@ -658,6 +667,13 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
         const [ax, ay] = ndcToCss([ctr.x, ctr.y], w, h)
         ctx.beginPath(); ctx.arc(ax, ay, 6, 0, Math.PI * 2); ctx.moveTo(ax - 10, ay); ctx.lineTo(ax + 10, ay); ctx.moveTo(ax, ay - 10); ctx.lineTo(ax, ay + 10); ctx.stroke()
       }
+    }
+    const sg = snapGuide.current
+    if (sg) {
+      ctx.strokeStyle = '#f2c94c'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.beginPath()
+      if (sg.x !== undefined) { const x = (sg.x / d.composition.width + 0.5) * w; ctx.moveTo(x, 0); ctx.lineTo(x, h) }
+      if (sg.y !== undefined) { const y = (0.5 - sg.y / d.composition.height) * h; ctx.moveTo(0, y); ctx.lineTo(w, y) }
+      ctx.stroke(); ctx.setLineDash([])
     }
     if (penPts.length) {
       ctx.strokeStyle = '#f2c94c'; ctx.fillStyle = '#f2c94c'; ctx.lineWidth = 1.5
@@ -759,8 +775,23 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
     }
     // selection / rotation / pan-behind: hit test topmost layer
     const s = useEditorStore.getState()
-    let target = hitLayer(cx, cy, w, h)
     const selClip = s.doc.clips.find(c => c.id === s.selectedClipId)
+    if (t === 'select' && selClip && !selClip.locked && !e.ctrlKey && !e.metaKey) {
+      const sz = sizeOf(selClip), tt = playbackEngine.currentTime
+      if (sz && selClip.kind !== 'text' && selClip.kind !== 'shape' && selClip.kind !== 'adjustment' && tt >= selClip.start && tt < selClip.start + selClip.duration) {
+        const poly = layerCornersNDC(s.doc, selClip, tt, comp, sz[0], sz[1]).map(p => ndcToCss(p, w, h))
+        const hs: [number, number][] = []
+        for (let i = 0; i < 4; i++) { const a = poly[i], b = poly[(i + 1) % 4]; hs.push(a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]) }
+        if (hs.some(([x, y]) => Math.hypot(x - cx, y - cy) < 9)) {
+          const ctr = layerCenterNDC(s.doc, selClip, tt, comp)
+          const [ccx, ccy] = ctr ? ndcToCss([ctr.x, ctr.y], w, h) : [w / 2, h / 2]
+          e.currentTarget.setPointerCapture?.(e.pointerId)
+          aeDrag.current = { kind: 'scale', clipId: selClip.id, sx: cx, sy: cy, cx: ccx, cy: ccy, d0: Math.max(1, Math.hypot(cx - ccx, cy - ccy)), s0: evalProperty(selClip, 'scale', tt - selClip.start), moved: false }
+          return true
+        }
+      }
+    }
+    let target = hitLayer(cx, cy, w, h)
     if ((t === 'rotate' || t === 'anchor') && selClip) target = selClip
     if (!target) { if (t === 'select') s.select(null); return true }
     if (target.locked) return true
@@ -815,7 +846,18 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
       if (!c) return
       if (d.kind === 'move') {
         let nx = d.x0 + (cx - d.sx) * kx, ny = d.y0 - (cy - d.sy) * ky
-        if (e.shiftKey) { if (Math.abs(nx - d.x0) > Math.abs(ny - d.y0)) ny = d.y0; else nx = d.x0 }
+        snapGuide.current = null
+        if (e.shiftKey) {
+          // AE-style magnet: centre and edges snap to the comp centre / edges
+          const [hw, hh] = halfSize(c, evalProperty(c, 'scale', playbackEngine.currentTime - c.start))
+          const tol = 10 * kx, W2 = comp.width / 2, H2 = comp.height / 2
+          const best = (v: number, cands: [number, number][]) => { let r: [number, number] | null = null; for (const [target, guide] of cands) if (Math.abs(v - target) < tol && (!r || Math.abs(v - target) < Math.abs(v - r[0]))) r = [target, guide]; return r }
+          const bx = best(nx, [[0, 0], [-W2 + hw, -W2], [W2 - hw, W2], [-W2 - hw, -W2], [W2 + hw, W2]])
+          const by = best(ny, [[0, 0], [-H2 + hh, -H2], [H2 - hh, H2], [-H2 - hh, -H2], [H2 + hh, H2]])
+          if (bx) nx = bx[0]
+          if (by) ny = by[0]
+          if (bx || by) snapGuide.current = { x: bx?.[1], y: by?.[1] }
+        }
         writePropIn(doc2, c, 'x', Math.round(nx))
         writePropIn(doc2, c, 'y', Math.round(ny))
         for (const o of d.others) {
@@ -824,6 +866,18 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
           writePropIn(doc2, oc, 'x', Math.round(o.x0 + (nx - d.x0)))
           writePropIn(doc2, oc, 'y', Math.round(o.y0 + (ny - d.y0)))
         }
+      } else if (d.kind === 'scale') {
+        let sc = d.s0 * Math.hypot(cx - d.cx, cy - d.cy) / d.d0
+        snapGuide.current = null
+        if (e.shiftKey) {
+          // magnet: layer edges snap to the comp width / height (and 100%)
+          const [hw, hh] = halfSize(c, 1)
+          const cands = [comp.width / 2 / hw, comp.height / 2 / hh, 1]
+          let bestC = -1
+          for (const v of cands) if (Math.abs(sc - v) / v < 0.04 && (bestC < 0 || Math.abs(sc - v) < Math.abs(sc - bestC))) bestC = v
+          if (bestC > 0) { sc = bestC; snapGuide.current = Math.abs(bestC - cands[0]) < 1e-6 ? { x: comp.width / 2 } : Math.abs(bestC - cands[1]) < 1e-6 ? { y: comp.height / 2 } : null }
+        }
+        writePropIn(doc2, c, 'scale', Math.max(0.001, Math.round(sc * 10000) / 10000))
       } else if (d.kind === 'rotate') {
         let r = d.r0 - ((Math.atan2(cy - d.cy, cx - d.cx) - d.a0) * 180) / Math.PI
         if (e.shiftKey) r = Math.round(r / 45) * 45
@@ -845,6 +899,7 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
     if (pinch.current && pinch.current.pts.size === 0) pinch.current = null
     const d = aeDrag.current
     aeDrag.current = null
+    if (snapGuide.current) { snapGuide.current = null; drawRef.current() }
     if (!d || !doc) return
     if (d.kind === 'shape') {
       const r = rubber

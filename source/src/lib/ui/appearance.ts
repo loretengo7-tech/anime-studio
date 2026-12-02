@@ -1,6 +1,11 @@
 'use client'
 /** User-customizable app look: accent, palette, background image + panel opacity. */
-export type Appearance = { accent: string; palette: string; bgImage: string | null; panelOpacity: number; blur: number }
+export type Appearance = {
+  accent: string; palette: string; bgImage: string | null; panelOpacity: number; blur: number
+  /** background is a video stored in IndexedDB (bgImage = "idb:video") */
+  bgKind?: 'image' | 'video'
+  bgX?: number; bgY?: number; bgScale?: number; bgRotate?: number; bgOpacity?: number; bgFit?: 'cover' | 'contain' | 'fill'; bgDim?: number
+}
 export const PALETTES: Record<string, { name: string; bg: string; panel: string; panel2: string; panel3: string; inset: string }> = {
   default: { name: 'Noche violeta', bg: '#18161d', panel: '#211e27', panel2: '#28252f', panel3: '#312d3a', inset: '#16141a' },
   sakura: { name: 'Sakura', bg: '#1d1519', panel: '#271c22', panel2: '#30232a', panel3: '#3b2b34', inset: '#170f13' },
@@ -11,7 +16,8 @@ export const PALETTES: Record<string, { name: string; bg: string; panel: string;
 }
 export const ACCENTS = ['#8b5cf6', '#ec4899', '#ef4444', '#f59e0b', '#22c55e', '#06b6d4', '#3b82f6', '#e5e7eb']
 const KEY = 'as-appearance-v1'
-const DEF: Appearance = { accent: '#8b5cf6', palette: 'default', bgImage: null, panelOpacity: 0.82, blur: 0 }
+export const DEF_APPEARANCE: Appearance = { accent: '#8b5cf6', palette: 'default', bgImage: null, panelOpacity: 0.82, blur: 0, bgKind: 'image', bgX: 0, bgY: 0, bgScale: 1, bgRotate: 0, bgOpacity: 1, bgFit: 'cover', bgDim: 0 }
+const DEF = DEF_APPEARANCE
 
 export function loadAppearance(): Appearance {
   try { const r = localStorage.getItem(KEY); if (r) return { ...DEF, ...JSON.parse(r) } } catch { /* ignore */ }
@@ -41,17 +47,58 @@ export function applyAppearance(a: Appearance = loadAppearance()) {
   r.setProperty('--ae-panel-2', rgba(p.panel2, op))
   r.setProperty('--ae-panel-3', rgba(p.panel3, Math.min(1, op + 0.1)))
   r.setProperty('--ae-inset', rgba(p.inset, Math.min(1, op + 0.1)))
-  let layer = document.getElementById('as-bg-layer')
+  let layer = document.getElementById('as-bg-layer') as HTMLDivElement | null
   if (a.bgImage) {
     if (!layer) {
       layer = document.createElement('div'); layer.id = 'as-bg-layer'
-      Object.assign(layer.style, { position: 'fixed', inset: '0', zIndex: '-1', backgroundSize: 'cover', backgroundPosition: 'center', pointerEvents: 'none' })
+      Object.assign(layer.style, { position: 'fixed', inset: '0', zIndex: '-1', overflow: 'hidden', pointerEvents: 'none' })
       document.body.prepend(layer)
     }
-    layer.style.backgroundImage = `url("${a.bgImage}")`
-    layer.style.filter = a.blur ? `blur(${a.blur}px)` : ''
+    const isVideo = a.bgKind === 'video'
+    let media = layer.firstElementChild as HTMLImageElement | HTMLVideoElement | null
+    if (!media || (isVideo ? media.tagName !== 'VIDEO' : media.tagName !== 'IMG')) {
+      layer.innerHTML = ''
+      if (isVideo) {
+        const v = document.createElement('video')
+        v.muted = true; v.loop = true; v.autoplay = true; v.playsInline = true
+        media = v
+        void loadBgVideoUrl().then(u => { if (u) { v.src = u; void v.play().catch(() => {}) } })
+      } else media = document.createElement('img')
+      layer.appendChild(media)
+    }
+    if (!isVideo && (media as HTMLImageElement).src !== a.bgImage) (media as HTMLImageElement).src = a.bgImage
+    Object.assign(media.style, {
+      position: 'absolute', inset: '0', width: '100%', height: '100%', objectFit: a.bgFit ?? 'cover',
+      transform: `translate(${a.bgX ?? 0}%, ${a.bgY ?? 0}%) scale(${a.bgScale ?? 1}) rotate(${a.bgRotate ?? 0}deg)`,
+      opacity: String(a.bgOpacity ?? 1), filter: [a.blur ? `blur(${a.blur}px)` : '', a.bgDim ? `brightness(${1 - a.bgDim})` : ''].join(' ').trim(),
+    })
     document.body.style.background = p.bg
   } else { layer?.remove(); document.body.style.background = '' }
+}
+
+// ---- background video (too big for localStorage → IndexedDB)
+const VDB = 'as-appearance-media'
+function vdb(): Promise<IDBDatabase> {
+  return new Promise((res, rej) => { const r = indexedDB.open(VDB, 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) })
+}
+let bgVideoUrl: string | null = null
+export async function saveBgVideo(file: File): Promise<void> {
+  if (file.size > 400 * 1024 * 1024) throw new Error('El video es muy pesado (máx. 400 MB)')
+  const db = await vdb()
+  await new Promise<void>((res, rej) => { const tx = db.transaction('m', 'readwrite'); tx.objectStore('m').put(file, 'video'); tx.oncomplete = () => res(); tx.onerror = () => rej(tx.error) })
+  if (bgVideoUrl) URL.revokeObjectURL(bgVideoUrl)
+  bgVideoUrl = null
+  document.getElementById('as-bg-layer')?.remove()
+}
+async function loadBgVideoUrl(): Promise<string | null> {
+  if (bgVideoUrl) return bgVideoUrl
+  try {
+    const db = await vdb()
+    const blob = await new Promise<Blob | null>(res => { const r = db.transaction('m').objectStore('m').get('video'); r.onsuccess = () => res((r.result as Blob) ?? null); r.onerror = () => res(null) })
+    if (!blob) return null
+    bgVideoUrl = URL.createObjectURL(blob)
+    return bgVideoUrl
+  } catch { return null }
 }
 /** Downscale an uploaded image so it fits in localStorage. */
 export async function fileToBg(file: File): Promise<string> {

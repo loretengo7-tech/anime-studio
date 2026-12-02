@@ -23,6 +23,7 @@ import { Timeline as TrackTimeline } from '../Timeline'
 import {
   layerOrder, TRANSFORM_PROPS, isPropAnimated, toggleStopwatch, toggleKeyAtCTI, jumpKeyframe,
   liveBegin, liveApply, liveEnd, writePropIn, tcAE, parseTime, moveLayerTo, addAssetLayer, openComp, addCompLayer,
+  compFitScales,
 } from './aeActions'
 import { applyEffectToClip } from './AEPanels'
 import { LayerContextMenu } from './LayerContextMenu'
@@ -426,16 +427,32 @@ export function AETimeline() {
 
   // ---- ruler scrub ----
   const scrubbing = useRef(false)
+  // AE: Shift while dragging the CTI snaps to markers, keyframes, layer in/out points and the work area
+  const ctiTime = (e: React.PointerEvent) => {
+    const t = xToTime(e.clientX)
+    let best = Math.round(t * fps) / fps
+    if (e.shiftKey) {
+      const targets = [0, duration, playbackEngine.state.inPoint, playbackEngine.state.outPoint, ...doc.markers.map(m => m.time)]
+      for (const c of doc.clips) {
+        targets.push(c.start, c.start + c.duration)
+        for (const k of c.keyframes) for (const kf of k.keyframes) targets.push(c.start + kf.time)
+        for (const fx of c.effects) for (const arr of Object.values(fx.paramKeyframes ?? {})) for (const kf of arr) targets.push(c.start + kf.time)
+      }
+      let bd = 10 / pps
+      for (const g of targets) { if (typeof g !== 'number' || !Number.isFinite(g)) continue; const dd = Math.abs(g - t); if (dd < bd) { bd = dd; best = g } }
+    }
+    return Math.max(0, Math.min(duration, best))
+  }
   const onRulerDown = (e: React.PointerEvent) => {
     if (previewActive) return
     ;(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId)
     scrubbing.current = true
     playbackEngine.pause()
-    playbackEngine.seek(Math.round(xToTime(e.clientX) * fps) / fps)
+    playbackEngine.seek(ctiTime(e))
   }
   const onRulerMove = (e: React.PointerEvent) => {
     if (!scrubbing.current) return
-    playbackEngine.seek(Math.min(duration, Math.round(xToTime(e.clientX) * fps) / fps))
+    playbackEngine.seek(ctiTime(e))
   }
   const onRulerUp = () => { scrubbing.current = false }
 
@@ -996,7 +1013,7 @@ export function AETimeline() {
             {/* CTI line */}
             {!graphMode && (
               <div className="absolute top-0 bottom-0 pointer-events-none z-10" style={{ left: LW }}>
-                <div ref={ctiRef} className="absolute top-0 bottom-0 w-px" style={{ background: 'var(--ae-cti)', minHeight: 2000 }} />
+                <div ref={ctiRef} className="absolute top-0 bottom-0 w-px" style={{ background: 'var(--ae-cti)' }} />
               </div>
             )}
           </div>
@@ -1145,12 +1162,12 @@ function PropCells({ row, fps, pad, onStopwatch, onToggleKey, onJump, onLive }: 
   useEffect(() => playbackEngine.subscribeThrottled(setT, 90), [])
   const lt = Math.max(0, Math.min(clip.duration, t - clip.start))
   let animated = false, onKey = false
-  const values: { v: number; min: number; max: number; step: number; unit?: string }[] = []
+  const values: { v: number; min: number; max: number; step: number; unit?: string; snaps?: number[] }[] = []
   const tol = 1 / (fps * 2)
   if (p.type === 'transform') {
     animated = p.parts.some(x => isPropAnimated(clip, x.p))
     onKey = p.parts.some(x => clip.keyframes.find(k => k.property === x.p)?.keyframes.some(kf => Math.abs(kf.time - lt) < tol))
-    for (const x of p.parts) values.push({ v: evalProperty(clip, x.p, lt) * x.mul, min: x.min, max: x.max, step: x.step, unit: x.unit })
+    for (const x of p.parts) values.push({ v: evalProperty(clip, x.p, lt) * x.mul, min: x.min, max: x.max, step: x.step, unit: x.unit, snaps: x.p === 'scale' ? compFitScales(clip).map(v => v * x.mul) : undefined })
   } else if (p.type === 'effect') {
     const fx = clip.effects.find(e => e.id === p.fxId)
     const kfs = fx?.paramKeyframes?.[p.param] ?? []
@@ -1186,7 +1203,7 @@ function PropCells({ row, fps, pad, onStopwatch, onToggleKey, onJump, onLive }: 
         <span className="ml-3 flex items-center gap-1.5" onPointerDown={stop}>
           {values.map((v, i) => (
             <span key={i} className="flex items-center">
-              <ScrubValue value={v.v} min={v.min} max={v.max} step={v.step} onLive={(ph, nv) => onLive(ph, i, nv)} expr={p.type === 'transform' && clip.expressions?.[p.key] !== undefined} />
+              <ScrubValue value={v.v} min={v.min} max={v.max} step={v.step} onLive={(ph, nv) => onLive(ph, i, nv)} snaps={v.snaps} expr={p.type === 'transform' && clip.expressions?.[p.key] !== undefined} />
               {v.unit && <span className="text-zinc-500 text-[11px] ml-px">{v.unit}</span>}
               {i < values.length - 1 && <span className="text-zinc-500">,</span>}
             </span>
@@ -1198,8 +1215,8 @@ function PropCells({ row, fps, pad, onStopwatch, onToggleKey, onJump, onLive }: 
 }
 
 /** AE blue scrubbable value: drag horizontally to change, click to type. */
-function ScrubValue({ value, min, max, step, onLive, expr }: {
-  value: number; min: number; max: number; step: number; expr?: boolean
+function ScrubValue({ value, min, max, step, onLive, expr, snaps }: {
+  value: number; min: number; max: number; step: number; expr?: boolean; snaps?: number[]
   onLive: (phase: 'begin' | 'move' | 'end', v: number) => void
 }) {
   const [edit, setEdit] = useState(false)
@@ -1230,8 +1247,11 @@ function ScrubValue({ value, min, max, step, onLive, expr }: {
         const dx = e.clientX - d.x
         if (!d.moved && Math.abs(dx) < 3) return
         if (!d.moved) { d.moved = true; onLive('begin', 0) }
-        const mul = e.shiftKey ? 10 : e.ctrlKey || e.metaKey ? 0.1 : 1
-        onLive('move', clamp(d.v + dx * step * mul * (step >= 1 ? 1 : 2)))
+        const mul = e.shiftKey && !snaps ? 10 : e.ctrlKey || e.metaKey ? 0.1 : 1
+        let nv = clamp(d.v + dx * step * mul * (step >= 1 ? 1 : 2))
+        // Shift = magnet to comp-fit width / height / 100% (Scale)
+        if (e.shiftKey && snaps) for (const sv of snaps) if (Math.abs(nv - sv) <= Math.max(2, Math.abs(sv) * 0.04)) { nv = sv; break }
+        onLive('move', nv)
       }}
       onPointerUp={() => { const d = drag.current; drag.current = null; if (d?.moved) onLive('end', 0); else setEdit(true) }}
       onDoubleClick={e => { e.stopPropagation(); drag.current = null; setEdit(true) }}
