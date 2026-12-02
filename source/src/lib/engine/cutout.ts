@@ -112,8 +112,11 @@ export function shareMatte(fromId: string, toId: string) {
  * Bake the cut-out for `clip`. `point` is normalised (0..1, y down) inside the
  * source frame at `atSourceTime`. The bake walks forward and backward from there.
  */
-export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number; y: number }, atSourceTime: number, onProgress: (p: number) => void, isCancelled: () => boolean, opts: { maxD?: number; merge?: boolean; anchors?: { t: number; pts: { x: number; y: number }[] }[] } = {}): Promise<number> {
-  const seg = await getSegmenter()
+export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number; y: number }, atSourceTime: number, onProgress: (p: number) => void, isCancelled: () => boolean, opts: { maxD?: number; merge?: boolean; anchors?: { t: number; pts: { x: number; y: number }[]; neg?: { x: number; y: number }[]; box?: [number, number, number, number] | null }[]; onStatus?: (m: string) => void } = {}): Promise<number> {
+  // SAM 2 first (much cleaner edges, multi-point + box prompts); MediaPipe as fallback
+  let sam: typeof import('./sam2') | null = null
+  try { sam = await import('./sam2'); opts.onStatus?.('Cargando SAM 2…'); await sam.loadSam2(p => opts.onStatus?.(`Descargando SAM 2… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('SAM2 unavailable, using MediaPipe', e); sam = null }
+  const seg = sam ? null as never : await getSegmenter()
   const MAXD = opts.maxD ?? 512
   const prev = opts.merge ? mattes.get(clip.id) : undefined
   const mergeInto = (m: Matte): Matte => {
@@ -127,7 +130,8 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
     if (!src) throw new Error('Image not loaded yet')
     const { w, h, cv, ctx } = frameCanvas(src.width, src.height, MAXD)
     ctx.drawImage(src, 0, 0, w, h)
-    const m = runOnce(seg, cv, point, w, h)
+    const a0 = opts.anchors?.[0]
+    const m = sam ? await sam.sam2Segment(cv, { pos: a0?.pts.length ? a0.pts : [point], neg: a0?.neg, box: a0?.box ?? null }) : runOnce(seg, cv, point, w, h)
     const matte: Matte = mergeInto({ w, h, fps: 1, srcStart: 0, frames: [m.mask] })
     blended.delete(clip.id); bakeGen++
     mattes.set(clip.id, matte); void persist(clip.id, matte)
@@ -154,7 +158,36 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
   // AI anchors (text-prompted roto): several points per keyframe re-anchor the tracking
   const anchorAt = new Map<number, { x: number; y: number }[]>()
   for (const a of opts.anchors ?? []) { const i = Math.round((a.t - srcStart) * fps); if (i >= 0 && i < n && a.pts.length) anchorAt.set(i, a.pts) }
+  const anchorFull = new Map<number, NonNullable<typeof opts.anchors>[number]>()
+  for (const a of opts.anchors ?? []) { const i = Math.round((a.t - srcStart) * fps); if (i >= 0 && i < n) anchorFull.set(i, a) }
+  const expand = (b: [number, number, number, number], k: number): [number, number, number, number] => { const bw = b[2] - b[0], bh = b[3] - b[1]; return [Math.max(0, b[0] - bw * k), Math.max(0, b[1] - bh * k), Math.min(1, b[2] + bw * k), Math.min(1, b[3] + bh * k)] }
+  const walkSam = async (from: number, to: number, step: number) => {
+    // propagate the prompt frame to frame: tracked points + previous mask's box, re-anchored on AI keyframes
+    let pos = [{ ...point }]
+    let neg: { x: number; y: number }[] = []
+    let box: [number, number, number, number] | null = null
+    for (let i = from; step > 0 ? i < to : i > to; i += step) {
+      if (isCancelled()) throw new Error('Cancelled')
+      await mediaManager.seek(el, srcStart + i / fps, { exact: true })
+      ctx.drawImage(el, 0, 0, w, h)
+      const an = anchorFull.get(i)
+      if (an && an.pts.length) { pos = an.pts; neg = an.neg ?? []; box = an.box ?? box }
+      const r = await sam!.sam2Segment(cv, { pos, neg, box: box ? expand(box, 0.12) : null })
+      frames[i] = r.mask
+      if (r.centroid && r.box && r.area > w * h * 0.001) {
+        const prevC = pos[0]
+        const mx = r.centroid.x - prevC.x, my = r.centroid.y - prevC.y
+        const cl = (v: number) => Math.min(0.999, Math.max(0.001, v))
+        pos = [r.centroid, ...pos.slice(1).map(q => ({ x: cl(q.x + mx), y: cl(q.y + my) }))]
+        neg = neg.map(q => ({ x: cl(q.x + mx), y: cl(q.y + my) }))
+        box = r.box
+      }
+      done++
+      onProgress(done / n)
+    }
+  }
   const walk = async (from: number, to: number, step: number) => {
+    if (sam) return walkSam(from, to, step)
     let pt = { ...point }
     let extra: { x: number; y: number }[] = []
     for (let i = from; step > 0 ? i < to : i > to; i += step) {

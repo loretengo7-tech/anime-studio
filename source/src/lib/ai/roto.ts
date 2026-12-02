@@ -45,14 +45,25 @@ async function grabFrames(clip: Clip, times: number[]): Promise<{ t: number; b64
   return out
 }
 
-async function locate(frames: { t: number; b64: string }[], target: string): Promise<{ t: number; pts: Pt[] }[]> {
-  const content: unknown[] = [{ type: 'text', text: `Target to rotoscope: "${target}". For EACH of the ${frames.length} frames (in order) return 1-5 points ON the target (normalized 0..1, x right, y down): first point on the biggest solid part of it (torso/centre), then points on separate parts that must be included (hair, weapon, arm, cape). Never put a point on the background or on another object/person. If the target is not visible in a frame return an empty list for it. Answer ONLY JSON: {"frames":[[{"x":0.5,"y":0.4}],...]}` }]
+type Anchor = { t: number; pts: Pt[]; neg: Pt[]; box: [number, number, number, number] | null }
+async function locate(frames: { t: number; b64: string }[], target: string): Promise<Anchor[]> {
+  const content: unknown[] = [{ type: 'text', text: `Target to rotoscope: "${target}". For EACH of the ${frames.length} frames (in order) give (normalized 0..1, x right, y down):
+- "box": tight bounding box [x1,y1,x2,y2] around the WHOLE target (include hair, weapon, cape that belong to it),
+- "pos": 1-5 points ON the target: first on its biggest solid part, then on separate parts that must be included (hair tips, weapon, hand),
+- "neg": 0-4 points on things right next to it that must NOT be included (other characters, background objects touching it).
+If the target is not visible in a frame use {"box":null,"pos":[],"neg":[]}. Answer ONLY JSON: {"frames":[{"box":[0.3,0.1,0.7,0.95],"pos":[{"x":0.5,"y":0.5}],"neg":[]}, ...]}` }]
   frames.forEach((f, i) => { content.push({ type: 'text', text: `Frame ${i + 1}` }); content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.b64 } }) })
   const raw = await askClaude({ kind: 'chat', system: 'You are a precise visual locator for a video rotoscoping tool. Output strict JSON only.', messages: [{ role: 'user', content: content as never }], maxTokens: 2000 })
   const m = raw.match(/\{[\s\S]*\}/)
   if (!m) throw new Error('The AI could not locate the target')
-  const parsed = JSON.parse(m[0]) as { frames: Pt[][] }
-  return frames.map((f, i) => ({ t: f.t, pts: (parsed.frames?.[i] ?? []).filter(p => Number.isFinite(p?.x) && Number.isFinite(p?.y)).map(p => ({ x: Math.min(0.99, Math.max(0.01, p.x)), y: Math.min(0.99, Math.max(0.01, p.y)) })) }))
+  const parsed = JSON.parse(m[0]) as { frames: { box?: number[] | null; pos?: Pt[]; neg?: Pt[] }[] }
+  const cl = (v: number) => Math.min(0.99, Math.max(0.01, v))
+  const ptsOf = (a?: Pt[]) => (a ?? []).filter(p => Number.isFinite(p?.x) && Number.isFinite(p?.y)).map(p => ({ x: cl(p.x), y: cl(p.y) }))
+  return frames.map((f, i) => {
+    const fr = parsed.frames?.[i] ?? {}
+    const b = Array.isArray(fr.box) && fr.box.length === 4 && fr.box.every(Number.isFinite) ? fr.box.map(cl) as [number, number, number, number] : null
+    return { t: f.t, pts: ptsOf(fr.pos), neg: ptsOf(fr.neg), box: b && b[2] > b[0] && b[3] > b[1] ? b : null }
+  })
 }
 
 export type RotoAction = { clipId: string; target: string; mode?: 'cutout' | 'recolor' | 'matte'; recolor?: Record<string, number> }
@@ -73,7 +84,7 @@ export async function runRotoObject(a: RotoAction, onProgress: (msg: string) => 
   const anchors = (await locate(frames, a.target)).filter(x => x.pts.length)
   if (!anchors.length) throw new Error(`No encontré "${a.target}" en este clip`)
   const first = anchors[0]
-  const n = await bakeCutout(s.doc, clip, first.pts[0], first.t, p => onProgress(`Recortando… ${Math.round(p * 100)}%`), () => false, { anchors, maxD: 640 })
+  const n = await bakeCutout(s.doc, clip, first.pts[0], first.t, p => onProgress(`Recortando… ${Math.round(p * 100)}%`), () => false, { anchors, maxD: 768, onStatus: onProgress })
   const mode = a.mode ?? 'cutout'
   if (mode !== 'matte') {
     useEditorStore.getState().mutate(d => {
