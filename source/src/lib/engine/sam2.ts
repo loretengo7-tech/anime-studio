@@ -5,6 +5,7 @@
  * downloads once from Hugging Face and stays in the browser cache.
  */
 type Prompt = { pos: { x: number; y: number }[]; neg?: { x: number; y: number }[]; box?: [number, number, number, number] | null }
+let forceCpu = false // set when the GPU can't run the model (e.g. storage-buffer limit)
 let loadP: Promise<{ model: any; processor: any; RawImage: any }> | null = null // eslint-disable-line @typescript-eslint/no-explicit-any
 import { loadWithFallback } from './mlload'
 const ID = 'onnx-community/sam2.1-hiera-tiny-ONNX'
@@ -22,7 +23,9 @@ export function loadSam2(onProgress?: (p: number) => void) {
       const progress_callback = (e: { status?: string; file?: string; progress?: number }) => {
         if (e.status === 'progress' && e.file) { files.set(e.file, (e.progress ?? 0) / 100); onProgress?.([...files.values()].reduce((a, b) => a + b, 0) / Math.max(2, files.size)) }
       }
-      const model = await loadWithFallback(cfg => tf.Sam2Model.from_pretrained(ID, { ...cfg, progress_callback } as never),
+      const model = forceCpu
+        ? await tf.Sam2Model.from_pretrained(ID, { device: 'wasm', dtype: { vision_encoder: 'quantized', prompt_encoder_mask_decoder: 'fp32' }, progress_callback } as never)
+        : await loadWithFallback(cfg => tf.Sam2Model.from_pretrained(ID, { ...cfg, progress_callback } as never),
         { vision_encoder: 'fp16', prompt_encoder_mask_decoder: 'fp32' }, { vision_encoder: 'fp32', prompt_encoder_mask_decoder: 'fp32' }, { vision_encoder: 'quantized', prompt_encoder_mask_decoder: 'fp32' })
       const processor = await tf.AutoProcessor.from_pretrained(ID)
       return { model, processor, RawImage: tf.RawImage }
@@ -34,6 +37,14 @@ export function loadSam2(onProgress?: (p: number) => void) {
 
 /** Segment one frame. Coordinates normalized 0..1. Returns a w×h 0-255 mask + its centroid/bbox. */
 export async function sam2Segment(cv: HTMLCanvasElement, pr: Prompt) {
+  try { return await sam2SegmentOnce(cv, pr) } catch (e) {
+    if (forceCpu) throw e
+    console.warn('SAM2 GPU run failed → CPU', e)
+    forceCpu = true; loadP = null
+    return await sam2SegmentOnce(cv, pr)
+  }
+}
+async function sam2SegmentOnce(cv: HTMLCanvasElement, pr: Prompt) {
   const { model, processor, RawImage } = await loadSam2()
   const W = cv.width, H = cv.height
   const img = RawImage.fromCanvas(cv)

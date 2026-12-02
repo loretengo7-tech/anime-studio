@@ -3,6 +3,7 @@
  * BiRefNet-lite (MIT) — high-resolution AI matting, frame by frame.
  * Soft alpha with hair-level detail. WebGPU fp16 (~115 MB) or WASM fp32 (~224 MB, slow).
  */
+let forceCpu = false // set when the GPU can't run the model (e.g. storage-buffer limit)
 let loadP: Promise<{ model: any; processor: any; RawImage: any; input: string; output: string }> | null = null // eslint-disable-line @typescript-eslint/no-explicit-any
 import { loadWithFallback } from './mlload'
 const ID = 'onnx-community/BiRefNet_lite-ONNX'
@@ -20,7 +21,9 @@ export function loadBiRefNet(onProgress?: (p: number) => void) {
       const progress_callback = (e: { status?: string; file?: string; progress?: number }) => {
         if (e.status === 'progress' && e.file) { files.set(e.file, (e.progress ?? 0) / 100); onProgress?.([...files.values()].reduce((a, b) => a + b, 0) / Math.max(1, files.size)) }
       }
-      const model = await loadWithFallback(cfg => tf.AutoModel.from_pretrained(ID, { ...cfg, progress_callback } as never), 'fp16', 'fp32', 'fp32')
+      const model = forceCpu
+        ? await tf.AutoModel.from_pretrained(ID, { device: 'wasm', dtype: 'fp32', progress_callback } as never)
+        : await loadWithFallback(cfg => tf.AutoModel.from_pretrained(ID, { ...cfg, progress_callback } as never), 'fp16', 'fp32', 'fp32')
       const processor = await tf.AutoProcessor.from_pretrained(ID)
       const sess = (model as unknown as { sessions: Record<string, { inputNames: string[]; outputNames: string[] }> }).sessions
       const s0 = Object.values(sess)[0]
@@ -33,6 +36,14 @@ export function loadBiRefNet(onProgress?: (p: number) => void) {
 
 /** Soft alpha (0-255) at the canvas size. */
 export async function birefnetMatte(cv: HTMLCanvasElement): Promise<Uint8Array> {
+  try { return await birefnetMatteOnce(cv) } catch (e) {
+    if (forceCpu) throw e
+    console.warn('BiRefNet GPU run failed → CPU', e)
+    forceCpu = true; loadP = null
+    return await birefnetMatteOnce(cv)
+  }
+}
+async function birefnetMatteOnce(cv: HTMLCanvasElement): Promise<Uint8Array> {
   const { model, processor, RawImage, input, output } = await loadBiRefNet()
   const { pixel_values } = await processor(RawImage.fromCanvas(cv))
   const out = await model({ [input]: pixel_values })
