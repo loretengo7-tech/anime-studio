@@ -280,7 +280,7 @@ export function EffectsPresetsPanel() {
             onDoubleClick={() => useEditorStore.getState().setPanel('speed')} onClick={() => useEditorStore.getState().setPanel('speed')}
             title="Smooth slow-motion time warp: speed curves + real in-between frames (RIFE neural on desktop)">
             <span className="w-4 h-4 rounded-[3px] bg-amber-500/80 text-black text-[9px] font-bold flex items-center justify-center">TW</span>
-            <span className="flex-1 truncate">Time Warp (Smooth Slow-Mo)</span>
+            <span className="flex-1 truncate">Twixtor-style Time Warp (Slow-Mo)</span>
             <span className="text-[10px] text-amber-400/80">RIFE</span>
           </div>
         )}

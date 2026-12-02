@@ -1,4 +1,5 @@
 'use client'
+import { createPortal } from 'react-dom'
 /** After Effects-style right-click menu for layers (and "New ▸" on empty timeline space). */
 import { useEditorStore } from '@/lib/store/editorStore'
 import { playbackEngine } from '@/lib/engine/playback'
@@ -49,16 +50,17 @@ export function LayerContextMenu({ x, y, clipId, onClose }: { x: number; y: numb
       { label: tr('Delete'), sc: 'Del', run: deleteSelectedLayers },
     )
   }
-  return (
+  return createPortal(
     <>
       <div className="fixed inset-0 z-[300]" onPointerDown={onClose} onContextMenu={e => { e.preventDefault(); onClose() }} />
       <div className="ae-menu z-[301] max-h-[80vh] overflow-auto as-scroll" style={{ position: 'fixed', left: Math.min(x, window.innerWidth - 260), minWidth: 240, ...(y > window.innerHeight / 2 ? { bottom: Math.max(8, window.innerHeight - y) } : { top: y }) }}>
         {items.map((it, i) => it === 'sep' ? <div key={i} className="ae-menu-sep" />
           : 'head' in it ? <div key={i} className="px-[26px] pt-1 pb-0.5 text-[10px] uppercase tracking-wider text-zinc-500">{it.head}</div>
-          : <button key={i} className="ae-menu-item" data-disabled={it.off ? '1' : '0'} onClick={() => { if (it.off) return; onClose(); it.run() }}>
+          : <button key={i} className="ae-menu-item" data-disabled={it.off ? '1' : '0'} onPointerDown={e => { e.stopPropagation(); e.preventDefault(); if (e.button !== 0 || it.off) return; const run = it.run; onClose(); setTimeout(() => { try { run() } catch (err) { console.error(err) } }, 0) }}>
               <span>{it.on ? '✓ ' : ''}{it.label}</span>{it.sc && <span className="ae-sc">{it.sc}</span>}
             </button>)}
       </div>
-    </>
+    </>,
+    document.body,
   )
 }
