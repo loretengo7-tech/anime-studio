@@ -259,7 +259,9 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
     window.addEventListener('as-scene3d-ready', onScene3d)
     const onKey = (e: KeyboardEvent) => {
       const tgt = e.target as HTMLElement | null
-      if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable || tgt.tagName === 'SELECT')) return
+      const nonText = tgt?.tagName === 'INPUT' && ['range', 'checkbox', 'radio', 'color', 'button'].includes((tgt as HTMLInputElement).type)
+      if (tgt && !nonText && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable || tgt.tagName === 'SELECT')) return
+      if (nonText && !(e.ctrlKey || e.metaKey)) return // arrows etc. keep driving the slider
       if (remapKeyEvent(e)) return
       const s = useEditorStore.getState()
       const mod = e.ctrlKey || e.metaKey

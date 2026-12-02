@@ -102,7 +102,7 @@ export function Inspector() {
           case 'volume': if (c.kind === 'audio') c.volume = value; break
         }
       }
-    })
+    }, `~prop:${clip.id}:${property}`)
   }
 
   const toggleKeyframe = (property: string, value: number) => {
@@ -661,7 +661,7 @@ function TextSection({ clip }: { clip: TextClip }) {
     mutate(d => {
       const c = d.clips.find(c => c.id === clip.id) as TextClip | undefined
       if (c && c.kind === 'text') Object.assign(c.text, patch)
-    })
+    }, `~text:${clip.id}:${Object.keys(patch).join(',')}`)
   }
   const grad = t.gradient ?? { enabled: false, color2: '#ff6b9d', angle: 0 }
   const onUploadFont = async (file: File) => {

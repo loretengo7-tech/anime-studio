@@ -166,6 +166,7 @@ function persistUI(panel: EditorStore['activePanel']) {
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null
 
+let lastMut: { label?: string; at: number } = { at: 0 }
 export const useEditorStore = create<EditorStore>((set, get) => {
   const initial = loadLocal() ?? createDefaultProject('Untitled AMV')
   const ui = loadUI()
@@ -201,14 +202,18 @@ export const useEditorStore = create<EditorStore>((set, get) => {
     setMaskEditing: (clipId) => set({ maskEditing: clipId }),
     setTrackOverlay: (overlay) => set({ trackOverlay: overlay }),
 
-    mutate: (fn, _label) => {
+    mutate: (fn, label) => {
       const { doc, past } = get()
       const next = JSON.parse(JSON.stringify(doc)) as ProjectDoc
       fn(next)
       next.updatedAt = Date.now()
+      // slider drags send many edits with the same label: keep them as ONE undo step
+      const now = Date.now()
+      const merge = !!label && label.startsWith('~') && label === lastMut.label && now - lastMut.at < 700 && past.length > 0
+      lastMut = { label, at: now }
       set({
         doc: next,
-        past: [...past.slice(-MAX_UNDO), doc],
+        past: merge ? past : [...past.slice(-MAX_UNDO), doc],
         future: [],
       })
       scheduleSave()
