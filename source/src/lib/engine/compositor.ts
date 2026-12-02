@@ -2439,6 +2439,13 @@ export class Compositor {
     const gl = this.gl!
     const srcPP = this.pp[this.ppIndex]
     const dstPP = this.pp[1 - this.ppIndex]
+    // multi-pass effects (blurs, Sapphire/BCC, Studio FX) run on the composite below first —
+    // they were skipped on adjustment layers, so only the simple colour effects showed
+    let fxTex: WebGLTexture | null = null
+    if (efOn && FxChain.wants(clip.effects)) {
+      this.fx ??= new FxChain(gl as WebGLRenderingContext)
+      fxTex = this.fx.apply(srcPP.tex, rw, rh, Math.max(rw, rh) * 1.25, clip.effects, localTime, time, {})
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, dstPP.fbo)
     gl.viewport(0, 0, rw, rh)
     gl.useProgram(this.prog)
@@ -2450,7 +2457,7 @@ export class Compositor {
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 16, 0)
     gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 16, 8)
     gl.activeTexture(gl.TEXTURE0)
-    gl.bindTexture(gl.TEXTURE_2D, srcPP.tex)
+    gl.bindTexture(gl.TEXTURE_2D, fxTex ?? srcPP.tex)
     gl.uniform1i(this.loc('u_tex'), 0)
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, srcPP.tex)

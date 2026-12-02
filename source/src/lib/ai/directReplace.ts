@@ -18,6 +18,8 @@ import { defaultParams } from '@/lib/engine/effects'
 import { generateVelocityPreset, sampleRemap } from '@/lib/engine/speed'
 import type { EditAnalysis, TemplateSpec } from './editTemplate'
 import { askClaude } from './aiClient'
+import { executeOperations } from '@/lib/engine/aiTools'
+import type { AIOperation } from '@/lib/engine/types'
 
 export const HIGH_FPS = 119.5
 
@@ -317,7 +319,7 @@ export async function directReplace(
 
   // ---- doc
   onProgress('Armando el timeline…', 0.9)
-  const doc = createDefaultProject(`${spec.name} · Reemplazo directo`)
+  let doc = createDefaultProject(`${spec.name} · Reemplazo directo`)
   const W = Math.max(16, Math.round(a.width / 2) * 2), H = Math.max(16, Math.round(a.height / 2) * 2)
   const fps = Math.round(a.fps) || 30
   doc.composition = { width: W, height: H, fps, duration: a.duration, background: '#000000' }
@@ -340,6 +342,7 @@ export async function directReplace(
   let pcCount = 0
   const slowOf = new Map<string, number>()
   const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number }[] = []
+  const camOps: AIOperation[] = []
 
   a.segments.forEach((seg, k) => {
     const s = spec.segments[k]
@@ -416,7 +419,15 @@ export async function directReplace(
     }
     reframeJobs.push({ layer, asset, g, src0, srcLen, len }) // any resolution: decided below from the REAL frame size
     if (refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), refColor, opts.ccAmount ?? 1)]
+    // the template's music is the only audio: clip sound (stretched by the remap) muddies it
+    layer.muted = true
     doc.clips.push(layer)
+    // the template's camera moves / shakes / zooms on this shot
+    const mm = (a as { motion?: ({ shake: number; zoom: number } | null)[] }).motion?.[k]
+    const cam = s?.camera?.type && s.camera.type !== 'none' ? s.camera.type : mm && Math.abs(mm.zoom) > 0.02 ? (mm.zoom > 0 ? 'zoom_in' : 'zoom_out') : null
+    if (cam) camOps.push({ op: 'camera_move', clipId: layer.id, type: cam, intensity: s?.camera?.intensity ?? Math.min(2, 0.5 + Math.abs(mm?.zoom ?? 0) * 5) } as AIOperation)
+    const shake = Math.max(s?.shake ?? 0, mm && mm.shake > 1.5 ? Math.min(1.5, mm.shake / 6) : 0)
+    if (shake > 0.05) camOps.push({ op: 'impact_shake', clipId: layer.id, atTime: seg.start, intensity: shake, duration: Math.min(len, 0.25 + 0.2 * shake) } as AIOperation)
   })
   // ---- auto reframe: vertical edit + horizontal clips (or the other way) → follow the character
   if (opts.reframe !== false && reframeJobs.length) {
@@ -432,6 +443,7 @@ export async function directReplace(
       reframeLayer(j.layer, sw, sh, W, H, pts, j.src0, j.srcLen, j.len)
     }
   }
+  if (camOps.length) { try { const r = executeOperations(doc, camOps); doc = r.doc; if (r.errors.length) warnings.push(...r.errors.slice(0, 3)) } catch (e) { warnings.push('Movimientos de cámara: ' + (e as Error).message) } }
   onProgress('Listo', 1)
   return { doc, warnings, precomps: pcCount, scenes: nScenes }
 }
