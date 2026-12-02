@@ -3,9 +3,9 @@
  * BiRefNet-lite (MIT) — high-resolution AI matting, frame by frame.
  * Soft alpha with hair-level detail. WebGPU fp16 (~115 MB) or WASM fp32 (~224 MB, slow).
  */
-let forceCpu = false // set when the GPU can't run the model (e.g. storage-buffer limit)
+let forceCpu = typeof window !== 'undefined' && gpuBlocked() // set when the GPU can't run the model (e.g. storage-buffer limit)
 let loadP: Promise<{ model: any; processor: any; RawImage: any; input: string; output: string }> | null = null // eslint-disable-line @typescript-eslint/no-explicit-any
-import { loadWithFallback } from './mlload'
+import { loadWithFallback, gpuBlocked, blockGpu } from './mlload'
 const ID = 'onnx-community/BiRefNet_lite-ONNX'
 const BP = process.env.NEXT_PUBLIC_BASE_PATH || ''
 
@@ -39,7 +39,7 @@ export async function birefnetMatte(cv: HTMLCanvasElement): Promise<Uint8Array> 
   try { return await birefnetMatteOnce(cv) } catch (e) {
     if (forceCpu) throw e
     console.warn('BiRefNet GPU run failed → CPU', e)
-    forceCpu = true; loadP = null
+    forceCpu = true; loadP = null; blockGpu()
     return await birefnetMatteOnce(cv)
   }
 }

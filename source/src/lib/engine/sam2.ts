@@ -5,9 +5,9 @@
  * downloads once from Hugging Face and stays in the browser cache.
  */
 type Prompt = { pos: { x: number; y: number }[]; neg?: { x: number; y: number }[]; box?: [number, number, number, number] | null }
-let forceCpu = false // set when the GPU can't run the model (e.g. storage-buffer limit)
+let forceCpu = typeof window !== 'undefined' && gpuBlocked() // set when the GPU can't run the model (e.g. storage-buffer limit)
 let loadP: Promise<{ model: any; processor: any; RawImage: any }> | null = null // eslint-disable-line @typescript-eslint/no-explicit-any
-import { loadWithFallback } from './mlload'
+import { loadWithFallback, gpuBlocked, blockGpu } from './mlload'
 const ID = 'onnx-community/sam2.1-hiera-tiny-ONNX'
 const BP = process.env.NEXT_PUBLIC_BASE_PATH || ''
 
@@ -40,7 +40,7 @@ export async function sam2Segment(cv: HTMLCanvasElement, pr: Prompt) {
   try { return await sam2SegmentOnce(cv, pr) } catch (e) {
     if (forceCpu) throw e
     console.warn('SAM2 GPU run failed → CPU', e)
-    forceCpu = true; loadP = null
+    forceCpu = true; loadP = null; blockGpu()
     return await sam2SegmentOnce(cv, pr)
   }
 }
