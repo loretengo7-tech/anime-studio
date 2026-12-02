@@ -252,6 +252,28 @@ async function locateCharacter(a: AssetMeta, t0: number, t1: number): Promise<{ 
     return shots.map(s => ({ t: s.t, ...s.fb }))
   }
 }
+const sizeCache = new Map<string, [number, number]>()
+/** real pixel size of a clip (metadata can be missing or rotated, e.g. phone videos) */
+async function realSize(a: AssetMeta): Promise<[number, number]> {
+  const c = sizeCache.get(a.id); if (c) return c
+  let r: [number, number] = [a.width || 0, a.height || 0]
+  try {
+    if (a.kind === 'image') {
+      const im = new Image(); im.crossOrigin = 'anonymous'; im.src = srcOf(a); await im.decode(); r = [im.naturalWidth, im.naturalHeight]
+    } else {
+      const v = await openVideo(a); if (v.videoWidth) r = [v.videoWidth, v.videoHeight]; v.removeAttribute('src'); v.load()
+    }
+  } catch { /* keep metadata */ }
+  sizeCache.set(a.id, r)
+  return r
+}
+async function locateInImage(a: AssetMeta): Promise<{ t: number; x: number; y: number }[]> {
+  const im = new Image(); im.crossOrigin = 'anonymous'; im.src = srcOf(a); await im.decode()
+  const k = Math.min(1, 512 / Math.max(im.naturalWidth, im.naturalHeight))
+  const c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k)
+  const ctx = c.getContext('2d', { willReadFrequently: true })!; ctx.drawImage(im, 0, 0, c.width, c.height)
+  return [{ t: 0, ...saliencyCenter(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height) }]
+}
 /** Cover-fill the comp and keep the character in frame (scale + x/y keys). */
 export function reframeLayer(layer: Clip, sw: number, sh: number, W: number, H: number, pts: { t: number; x: number; y: number }[], src0: number, srcLen: number, len: number) {
   const contain = Math.min(W / sw, H / sh), cover = Math.max(W / sw, H / sh)
@@ -376,7 +398,7 @@ export async function directReplace(
       layer = { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
       layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, s?.velocity?.intensity ?? 1, len, src0, srcLen, fps) }]
     }
-    if (asset.kind === 'video' && asset.width > 0 && Math.abs(asset.width / asset.height - W / H) / (W / H) > 0.08) reframeJobs.push({ layer, asset, g, src0, srcLen, len })
+    reframeJobs.push({ layer, asset, g, src0, srcLen, len }) // any resolution: decided below from the REAL frame size
     if (refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), refColor, opts.ccAmount ?? 1)]
     doc.clips.push(layer)
   })
@@ -385,11 +407,13 @@ export async function directReplace(
     const found = new Map<string, { t: number; x: number; y: number }[]>() // scene+window → points (repeats reuse them)
     for (let i = 0; i < reframeJobs.length; i++) {
       const j = reframeJobs[i]
+      const [sw, sh] = await realSize(j.asset)
+      if (!sw || !sh || Math.abs(sw / sh - W / H) / (W / H) < 0.03) continue // same shape: it already fills the frame
       onProgress(`Detectando personajes (${i + 1}/${reframeJobs.length})…`, 0.9 + 0.09 * (i / reframeJobs.length))
       const key = `${j.asset.id}:${j.src0}:${j.srcLen.toFixed(2)}`
       let pts = found.get(key)
-      if (!pts) { pts = await locateCharacter(j.asset, j.src0, j.src0 + j.srcLen).catch(() => [{ t: j.src0, x: 0.5, y: 0.5 }]); found.set(key, pts) }
-      reframeLayer(j.layer, j.asset.width, j.asset.height, W, H, pts, j.src0, j.srcLen, j.len)
+      if (!pts) { pts = await (j.asset.kind === 'image' ? locateInImage(j.asset) : locateCharacter(j.asset, j.src0, j.src0 + j.srcLen)).catch(() => [{ t: j.src0, x: 0.5, y: 0.5 }]); found.set(key, pts) }
+      reframeLayer(j.layer, sw, sh, W, H, pts, j.src0, j.srcLen, j.len)
     }
   }
   onProgress('Listo', 1)
