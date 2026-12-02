@@ -16,6 +16,17 @@ import { mediaManager } from '@/lib/media/mediaManager'
 import { playbackEngine } from '@/lib/engine/playback'
 import { Wand2, Loader2, Upload, Shuffle, Eraser, Sparkles, Trash2, Film , Square } from 'lucide-react'
 
+/** Measured camera of one shot, in words (what the editor will rebuild). */
+function describeMotion(m: { shake: number; travel: number; zoom: number }, energy: number): string {
+  const out: string[] = []
+  if (m.shake > 6) out.push(`shake fuerte (${m.shake.toFixed(0)} px)`)
+  else if (m.shake > 1.5) out.push(`shake suave (${m.shake.toFixed(1)} px)`)
+  if (Math.abs(m.zoom) > 0.02) out.push(`zoom ${m.zoom > 0 ? 'in' : 'out'} ${Math.round(Math.abs(m.zoom) * 100)}%`)
+  if (m.travel > 6) out.push(`paneo ${Math.round(m.travel)} px`)
+  if (energy > 8) out.push('acción rápida')
+  return out.length ? out.join(' · ') : 'cámara quieta'
+}
+
 export function AITemplatesPanel() {
   return <ProGate feature="AI Templates"><AITemplatesInner /></ProGate>
 }
@@ -133,7 +144,10 @@ function AITemplatesInner() {
               return (
                 <div key={k} className="text-[11px] text-zinc-300 flex gap-1.5">
                   <span className="text-zinc-500 as-mono w-10 shrink-0">{seg.start.toFixed(2)}</span>
-                  <span className="truncate"><b className="text-zinc-200">{s.role}</b> · {s.slotHint}{s.camera.type !== 'none' ? ` · ${s.camera.type}` : ''}{s.shake > 0.05 ? ' · shake' : ''}{s.velocity.preset !== 'none' ? ` · ${s.velocity.preset}` : ''}{s.flashIn ? ' · flash' : ''}{s.effects.length ? ` · ${s.effects.map(e => e.type).join(', ')}` : ''}</span>
+                  <span className="min-w-0">
+                  <span className="block truncate"><b className="text-zinc-200">{s.role}</b> · {s.slotHint}{s.camera.type !== 'none' ? ` · ${s.camera.type}` : ''}{s.shake > 0.05 ? ' · shake' : ''}{s.velocity.preset !== 'none' ? ` · ${s.velocity.preset}` : ''}{s.flashIn ? ' · flash' : ''}{s.effects.length ? ` · ${s.effects.map(e => e.type).join(', ')}` : ''}</span>
+                  {result.analysis.motion?.[k] && <span className="block text-[10px] text-emerald-300/80">{describeMotion(result.analysis.motion[k]!, seg.motion)}</span>}
+                  </span>
                 </div>
               )
             })}

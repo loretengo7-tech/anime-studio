@@ -402,6 +402,36 @@ app.on('will-quit', () => { if (ofxMgr) ofxMgr.quit() })
 
 // (The old generic 'as:http' proxy is gone: AI calls go through the server
 // gateway now, and a fetch-anything channel was the widest hole in the app.)
+// After Effects import: find footage by its saved path, else by file name in the .aep's folder
+// tree (max 4 levels, 20k entries). Media files only, max 8 GB — never arbitrary files.
+const MEDIA_EXT = /\.(mp4|mov|m4v|mkv|webm|avi|mxf|mts|m2ts|wmv|flv|gif|png|jpe?g|webp|bmp|tiff?|psd|exr|wav|mp3|aac|m4a|flac|ogg|aif|aiff)$/i
+ipcMain.handle('as:find-media', async (_e, { path: wanted, projectFile }) => {
+  const name = path.basename(String(wanted || '').replace(/\\/g, '/'))
+  if (!name || !MEDIA_EXT.test(name)) return null
+  const ok = p => { try { const st = fs.statSync(p); return st.isFile() && st.size < 8e9 } catch { return false } }
+  let hit = ok(String(wanted)) && MEDIA_EXT.test(String(wanted)) ? String(wanted) : null
+  if (!hit && projectFile && ok(projectFile)) {
+    const root = path.dirname(String(projectFile))
+    let seen = 0
+    const walk = (dir, depth) => {
+      if (hit || depth > 4 || seen > 20000) return
+      let ents = []
+      try { ents = fs.readdirSync(dir, { withFileTypes: true }) } catch { return }
+      for (const d of ents) {
+        if (hit) return
+        seen++
+        const p = path.join(dir, d.name)
+        if (d.isFile() && d.name.toLowerCase() === name.toLowerCase()) hit = p
+        else if (d.isDirectory() && !d.name.startsWith('.') && d.name !== 'node_modules') walk(p, depth + 1)
+      }
+    }
+    walk(root, 0)
+  }
+  if (!hit) return null
+  const buf = fs.readFileSync(hit)
+  log('aep relink', name, '←', hit)
+  return { name: path.basename(hit), data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) }
+})
 ipcMain.handle('as:gpu', async () => JSON.stringify(await app.getGPUInfo('basic')))
 
 function createWindow() {

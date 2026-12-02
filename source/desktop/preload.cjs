@@ -1,8 +1,10 @@
-const { contextBridge, ipcRenderer } = require('electron')
+const { contextBridge, ipcRenderer, webUtils } = require('electron')
 contextBridge.exposeInMainWorld('animeStudioDesktop', {
   platform: process.platform,
   transcode: (name, data, preset) => ipcRenderer.invoke('as:transcode', { name, data, preset }),
   gpuInfo: () => ipcRenderer.invoke('as:gpu'),
+  findMedia: req => ipcRenderer.invoke('as:find-media', req),
+  pathForFile: f => { try { return webUtils.getPathForFile(f) } catch { return '' } },
   videolab: (name, data, opts) => ipcRenderer.invoke('as:videolab', { name, data, opts }),
   cancelLab: () => ipcRenderer.invoke('as:videolab-cancel'),
   aiTools: () => ipcRenderer.invoke('as:ai-tools'),

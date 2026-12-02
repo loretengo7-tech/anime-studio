@@ -12,7 +12,10 @@
  * Panels resize with the gutters and remember their layout; floating
  * windows (Composition Settings, Render Queue, Preferences…) open from menus.
  */
+import { t as tr, LANGS, getLang, setLang, type Lang } from '@/lib/i18n'
 import { BugReportDialog } from '../BugReportDialog'
+import { AccountPanel } from '../AccountPanel'
+import { AccountButton } from '../AccountButton'
 import { installErrorCapture, onCrash } from '@/lib/support/bugReport'
 import { APP_VERSION } from '@/lib/version'
 import { SHAKE_PRESETS, applyShakePreset, type ShakePreset } from '@/lib/engine/shakes'
@@ -81,6 +84,7 @@ const DIALOGS: Record<string, string> = {
   status: 'Feature Status', shortcuts: 'Keyboard Shortcuts', graph: 'Graph Editor', about: 'About ANIME STUDIO',
   videolab: 'AI Video Lab — Enhance · Upscale · Frame Interpolation',
   bug: 'Report a Problem',
+  account: 'Account',
 }
 
 export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
@@ -108,7 +112,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
     const p = extList.find(e => e.id === extId)?.panels.find(x => x.id === panelId)
     return p ? { id: `ext:${k}`, title: p.name, extId, panelId } : null
   }).filter(Boolean) as { id: string; title: string; extId: string; panelId: string }[]
-  const allRightTabsFull = [...RIGHT_TABS.map(t => ({ id: t.id, title: t.title })), ...extTabs.map(t => ({ id: t.id, title: t.title }))]
+  const allRightTabsFull = [...RIGHT_TABS.map(t => ({ id: t.id, title: tr(t.title) })), ...extTabs.map(t => ({ id: t.id, title: t.title }))]
 
   const tool = useUIStore(s => s.tool)
   const setTool = useUIStore(s => s.setTool)
@@ -560,6 +564,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
       label: 'Help', items: [
         { label: 'Keyboard Shortcuts', sc: '?', action: () => setDialog('shortcuts') },
         { label: 'Feature Status', action: () => setDialog('status') },
+        { label: 'Language', sub: (Object.entries(LANGS) as [Lang, string][]).map(([k, n]) => ({ label: (getLang() === k ? '✓ ' : '') + n, action: () => setLang(k) })) },
         { label: 'Report a Problem…', action: () => setDialog('bug') },
         { sep: true },
         { label: 'About ANIME STUDIO', action: () => setDialog('about') },
@@ -635,6 +640,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
             <button key={w} className="ae-ws-btn" data-on={workspace === w ? '1' : '0'} onClick={() => applyWorkspace(w)}>{w[0].toUpperCase() + w.slice(1)}</button>
           ))}
         </div>
+        <AccountButton onOpen={() => setDialog('account')} />
         <button className="gbtn h-[24px] px-3 text-[12px] mr-1.5 !text-violet-200 !border-violet-500/50" onClick={() => setDialog('videolab')} title="AI Video Lab: enhance / upscale / frame interpolation (up to 240 fps)"><Wand2 size={13} /> Video Lab</button>
         <button className="gbtn gbtn-accent h-[24px] px-3 text-[12px]" onClick={() => setDialog('export')} title="Add to Render Queue (Ctrl+M)"><Download size={13} /> Export</button>
       </div>
@@ -724,6 +730,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
           {dialog === 'comp' ? <CompSettingsDialog onClose={() => setDialog(null)} />
             : dialog === 'shortcuts' ? <ShortcutsPanel />
               : dialog === 'about' ? <About />
+              : dialog === 'account' ? <div className="w-[380px] max-w-full"><AccountPanel /></div>
               : dialog === 'bug' ? <BugReportDialog crash={crashMsg} onClose={() => { setDialog(null); setCrashMsg(null) }} />
               : dialog === 'videolab' ? <VideoLab wide />
                 : <div className="w-[480px] max-w-full ae-sheet">{panels[dialog]?.el}</div>}
@@ -947,7 +954,7 @@ function MenuBar({ menus, right }: { menus: Menu[]; right?: ReactNode }) {
           <button className="ae-menu-btn" data-open={open === i ? '1' : '0'}
             onPointerDown={e => { e.preventDefault(); setOpen(open === i ? null : i); setSub(null) }}
             onPointerEnter={() => { if (open !== null && open !== i) { setOpen(i); setSub(null) } }}>
-            {m.label}
+            {tr(m.label)}
           </button>
           {open === i && (
             <div className="ae-menu left-0 top-[26px] max-h-[80vh] overflow-y-auto as-scroll">
@@ -959,14 +966,14 @@ function MenuBar({ menus, right }: { menus: Menu[]; right?: ReactNode }) {
                     <button className="ae-menu-item" data-disabled={it.disabled ? '1' : '0'}
                       onClick={e => { if (it.disabled || it.sub) { if (it.sub) { setSub(j); placeSub(e.currentTarget) } return } close(); it.action?.() }}>
                       {it.checked && <span className="ae-check">✓</span>}
-                      <span>{it.label}</span>
+                      <span>{tr(it.label)}</span>
                       {it.sc && <span className="ae-sc">{it.sc}</span>}
                       {it.sub && <span className="ae-sc">▸</span>}
                     </button>
                     {it.sub && sub === j && subPos && (
                       <div className="ae-menu overflow-y-auto as-scroll" style={{ position: 'fixed', left: subPos.left, top: subPos.top, maxHeight: subPos.maxH, minWidth: 220, zIndex: 400 }}>
                         {it.sub.map((s, k) => (
-                          <button key={k} className="ae-menu-item" data-disabled={s.disabled ? '1' : '0'} onClick={() => { if (s.disabled) return; close(); s.action() }}>{s.label}</button>
+                          <button key={k} className="ae-menu-item" data-disabled={s.disabled ? '1' : '0'} onClick={() => { if (s.disabled) return; close(); s.action() }}>{tr(s.label)}</button>
                         ))}
                       </div>
                     )}

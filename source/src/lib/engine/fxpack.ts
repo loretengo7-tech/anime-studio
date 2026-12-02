@@ -252,6 +252,75 @@ const EFFECTS: PackEffect[] = [
       col+=(hash(uv*u_res+u_time*60.0)-0.5)*u_p_noise*0.25; col+=(1.0-band)*0.08*u_p_amount;
       gl_FragColor=vec4(mix(c.rgb,col,u_p_amount),c.a); }` }],
   },
+  // ------------------------------------------------------------- AnimeStudio originals (v26)
+  {
+    def: {
+      type: 'sx_focus_lines', name: 'Focus Lines (Anime)', category: 'anime',
+      description: 'Radial manga speed lines that rush toward a point — the classic anime impact frame.',
+      params: [P('amount', 'Amount', 0, 1, 0.01, 0.8), P('density', 'Density', 20, 400, 1, 160), P('inner', 'Clear Center', 0, 0.9, 0.01, 0.35), P('cx', 'Center X', -1, 1, 0.01, 0), P('cy', 'Center Y', -1, 1, 0.01, 0), P('speed', 'Flicker', 0, 30, 0.5, 12)],
+    },
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_density, u_p_inner, u_p_cx, u_p_cy, u_p_speed;
+      void main(){ vec4 c=T(u_orig,v_uv); vec2 d=v_uv-vec2(0.5+u_p_cx*0.5,0.5-u_p_cy*0.5); d.x*=u_res.x/u_res.y;
+      float a=atan(d.y,d.x)/6.28318+0.5; float k=floor(a*u_p_density); float rnd=hash(vec2(k,floor(u_time*u_p_speed)));
+      float w=step(0.55,rnd)*smoothstep(u_p_inner,u_p_inner+0.35+rnd*0.3,length(d));
+      gl_FragColor=vec4(mix(c.rgb,vec3(1.0),w*u_p_amount),max(c.a,w*u_p_amount)); }` }],
+  },
+  {
+    def: {
+      type: 'sx_impact_frame', name: 'Impact Frame', category: 'anime',
+      description: 'High-contrast black & white (or inverted) flash frame used on big hits.',
+      params: [P('amount', 'Amount', 0, 1, 0.01, 1), P('threshold', 'Threshold', 0, 1, 0.01, 0.5), P('invert', 'Invert', 0, 1, 1, 1), P('softness', 'Softness', 0, 0.3, 0.01, 0.04)],
+    },
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_threshold, u_p_invert, u_p_softness;
+      void main(){ vec4 c=T(u_orig,v_uv); float l=smoothstep(u_p_threshold-u_p_softness,u_p_threshold+u_p_softness,luma(c.rgb));
+      l=mix(l,1.0-l,u_p_invert); gl_FragColor=vec4(mix(c.rgb,vec3(l),u_p_amount),c.a); }` }],
+  },
+  {
+    def: {
+      type: 'sx_rgb_shake', name: 'RGB Shake', category: 'stylize',
+      description: 'Animated RGB channel split that jitters — punchy on beats and shakes.',
+      params: [P('amount', 'Offset (px)', 0, 60, 0.5, 12), P('speed', 'Speed', 0, 40, 0.5, 14), P('angle', 'Angle', 0, 360, 1, 0)],
+    },
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_speed, u_p_angle;
+      void main(){ float t=floor(u_time*u_p_speed); float j=(hash(vec2(t,1.7))-0.5)*2.0; float a=radians(u_p_angle)+j;
+      vec2 o=vec2(cos(a),sin(a))*u_p_amount*(0.5+abs(j))/u_res; vec4 c=T(u_orig,v_uv);
+      gl_FragColor=vec4(T(u_orig,v_uv+o).r,c.g,T(u_orig,v_uv-o).b,c.a); }` }],
+  },
+  {
+    def: {
+      type: 'sx_cel_shade', name: 'Cel Shade', category: 'anime',
+      description: 'Flat anime color bands with dark ink outlines.',
+      params: [P('levels', 'Color Bands', 2, 12, 1, 5), P('lines', 'Outline', 0, 1, 0.01, 0.7), P('width', 'Line Width', 0.5, 4, 0.1, 1.2)],
+    },
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_levels, u_p_lines, u_p_width;
+      void main(){ vec4 c=T(u_orig,v_uv); vec3 q=floor(c.rgb*u_p_levels+0.5)/u_p_levels; vec2 px=u_p_width/u_res;
+      float gx=luma(T(u_orig,v_uv+vec2(px.x,0.0)).rgb)-luma(T(u_orig,v_uv-vec2(px.x,0.0)).rgb);
+      float gy=luma(T(u_orig,v_uv+vec2(0.0,px.y)).rgb)-luma(T(u_orig,v_uv-vec2(0.0,px.y)).rgb);
+      float e=smoothstep(0.08,0.25,length(vec2(gx,gy))); gl_FragColor=vec4(q*(1.0-e*u_p_lines),c.a); }` }],
+  },
+  {
+    def: {
+      type: 'sx_manga_tone', name: 'Manga Screentone', category: 'anime',
+      description: 'Black & white manga page: halftone dots in the shadows and ink lines.',
+      params: [P('amount', 'Amount', 0, 1, 0.01, 1), P('dots', 'Dot Size', 2, 20, 0.5, 6), P('contrast', 'Contrast', 0, 1, 0.01, 0.5)],
+    },
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_dots, u_p_contrast;
+      void main(){ vec4 c=T(u_orig,v_uv); float l=luma(c.rgb); l=clamp((l-0.5)*(1.0+u_p_contrast*2.0)+0.5,0.0,1.0);
+      vec2 p=v_uv*u_res/u_p_dots; mat2 r=mat2(0.707,-0.707,0.707,0.707); p=r*p; vec2 f=fract(p)-0.5;
+      float dotv=step(length(f), sqrt(1.0-l)*0.6); float m=l>0.85?1.0:(l<0.15?0.0:1.0-dotv);
+      gl_FragColor=vec4(mix(c.rgb,vec3(m),u_p_amount),c.a); }` }],
+  },
+  {
+    def: {
+      type: 'sx_pixel_sort', name: 'Pixel Sort Glitch', category: 'stylize',
+      description: 'Streaks bright pixels down the frame like a pixel-sorting glitch.',
+      params: [P('amount', 'Amount', 0, 1, 0.01, 0.7), P('threshold', 'Threshold', 0, 1, 0.01, 0.6), P('length', 'Length', 0, 0.5, 0.005, 0.15), P('angle', 'Angle', 0, 360, 1, 90)],
+    },
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_threshold, u_p_length, u_p_angle;
+      void main(){ vec4 c=T(u_orig,v_uv); vec2 dir=vec2(cos(radians(u_p_angle)),-sin(radians(u_p_angle)))*u_p_length; vec3 best=c.rgb; float bl=luma(c.rgb);
+      for(int i=1;i<=16;i++){ vec3 s=T(u_orig,v_uv-dir*float(i)/16.0).rgb; float l=luma(s); if(l>u_p_threshold && l>bl){ best=s; bl=l; } }
+      gl_FragColor=vec4(mix(c.rgb,best,u_p_amount),c.a); }` }],
+  },
   {
     def: {
       type: 'sx_film', name: 'Film Look', category: 'color',

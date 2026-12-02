@@ -14,6 +14,11 @@ export const MATCH_TO_TYPE: Record<string, string> = {
   'ADBE Geometry2': 'tilt_2d', 'ADBE Vignette': 'vignette', 'ADBE Channel Mixer': 'color_balance', 'ADBE Tritone': 'duotone',
   'CC Radial Fast Blur': 'zoom_blur', 'CC Lens': 'fisheye', 'CC Kaleida': 'kaleido', 'CC Light Rays': 'godrays', 'CC Rainfall': 'rain_overlay',
   'CC Star Burst': 'starfield', 'CC Particle World': 'particles', 'CC Particle Systems II': 'particles', 'CC Vignette': 'vignette',
-  'S_Glow': 'glow', 'S_Shake': 'camera_shake', 'S_BlurMoCurves': 'directional_blur', 'Deep Glow': 'glow', 'PEDG': 'glow',
+  'S_Glow': 'glow', 'S_Shake': 'camera_shake', 'S_BlurMoCurves': 'directional_blur', 'Deep Glow': 'sx_deep_glow', 'PEDG': 'sx_deep_glow',
   'RSMB': 'directional_blur', 'RSMB Pro': 'directional_blur',
+  'ADBE Directional Blur': 'directional_blur', 'CC Force Motion Blur': 'directional_blur', 'ADBE Pixel Motion Blur': 'directional_blur', 'CC Wide Time': 'motion_echo',
+  'ADBE Shift Channels': 'rgb_split', 'ADBE Black&White': 'saturation', 'ADBE Change Color': 'hue_shift', 'CC Toner': 'duotone', 'ADBE Lightning 2': 'lightning',
+  'ADBE Halftone': 'halftone', 'CC Vector Blur': 'directional_blur', 'Twitch': 'glitch', 'VC Color Vibrance': 'vibrance', 'S_Glint': 'sx_light_rays',
+  'S_LensFlare': 'sx_lens_flare', 'S_Shake2': 'camera_shake', 'S_Glitch': 'sx_glitch', 'S_FilmEffect': 'sx_film', 'S_Kaleido': 'kaleido',
+  'Optical Flares': 'sx_lens_flare', 'Saber': 'sx_edge_glow', 'ADBE Wiggler': 'camera_shake', 'ADBE Fast Box Blur': 'gaussian_blur',
 }

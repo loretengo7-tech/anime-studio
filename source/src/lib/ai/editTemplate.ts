@@ -265,6 +265,18 @@ export async function requestTemplate(a: EditAnalysis, userNotes: string, signal
   return sanitize(r.data, a)
 }
 
+/** Plain-language notes about what was measured (shakes, zooms, flashes, tempo). */
+function measuredNotes(a: EditAnalysis): string[] {
+  const out: string[] = []
+  const sh = (a.motion ?? []).map((m, i) => (m && m.shake > 1.5 ? `${a.segments[i].start.toFixed(1)}s (${m.shake > 6 ? 'fuerte' : 'suave'})` : '')).filter(Boolean)
+  if (sh.length) out.push(`Shakes medidos en: ${sh.slice(0, 10).join(', ')}${sh.length > 10 ? '…' : ''} — ya están como keyframes con motion blur.`)
+  const zo = (a.motion ?? []).map((m, i) => (m && Math.abs(m.zoom) > 0.02 ? `${a.segments[i].start.toFixed(1)}s (${m.zoom > 0 ? '+' : ''}${Math.round(m.zoom * 100)}%)` : '')).filter(Boolean)
+  if (zo.length) out.push(`Zooms en: ${zo.slice(0, 10).join(', ')}.`)
+  if (a.flashes.length) out.push(`${a.flashes.length} flashes blancos (en la pista Flashes).`)
+  if (a.bpm) out.push(`Música a ${a.bpm} BPM, ${a.cuts.length} cortes: ${a.cuts.length && a.beats.length ? 'los cortes caen sobre el beat' : 'revisá que los cortes caigan en el beat'}.`)
+  return out
+}
+
 /** Keep only valid shots / effects / presets and clamp every value. */
 function sanitize(t: TemplateSpec, a: EditAnalysis): TemplateSpec {
   const fx = (list: { type: string; params?: Record<string, number> }[]) => list
@@ -281,7 +293,10 @@ function sanitize(t: TemplateSpec, a: EditAnalysis): TemplateSpec {
   return {
     ...t,
     name: t.name.slice(0, 60) || 'AI Template',
-    instructions: t.instructions.slice(0, 8).map(x => x.slice(0, 200)),
+    instructions: [
+      ...t.instructions.slice(0, 8).map(x => x.slice(0, 200)),
+      ...measuredNotes(a),
+    ],
     segments: a.segments.map(seg => {
       const s = byI.get(seg.i)
       return {

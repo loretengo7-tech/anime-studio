@@ -25,6 +25,7 @@ import {
   liveBegin, liveApply, liveEnd, writePropIn, tcAE, parseTime, moveLayerTo, addAssetLayer, openComp, addCompLayer,
 } from './aeActions'
 import { applyEffectToClip } from './AEPanels'
+import { LayerContextMenu } from './LayerContextMenu'
 import { exprErrors, EXPRESSION_PRESETS } from '@/lib/engine/expressions'
 import {
   Eye, EyeOff, Volume2, Lock, ChevronRight, ChevronDown, Search, Box, Timer, LineChart,
@@ -173,6 +174,7 @@ export function AETimeline() {
   const [dropLine, setDropLine] = useState<number | null>(null)
 
   const [selMarker, setSelMarker] = useState<string | null>(null)
+  const [layerMenu, setLayerMenu] = useState<{ x: number; y: number; clipId: string | null } | null>(null)
   const [markerMenu, setMarkerMenu] = useState<{ x: number; y: number; id: string | null } | null>(null)
   const markerDrag = useRef<{ id: string; x0: number; t0: number; moved: boolean } | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -826,8 +828,8 @@ export function AETimeline() {
             )}
           </div>
 
-          {/* rows */}
-          <div className="relative">
+          {/* rows (right-click: layer menu on a layer, "New" menu on empty space) */}
+          <div className="relative min-h-[120px]" onContextMenu={e => { e.preventDefault(); setLayerMenu({ x: e.clientX, y: e.clientY, clipId: null }) }}>
             {rows.map((r, i) => {
               const isLayer = r.kind === 'layer'
               const sel = r.clip.id === selectedClipId || selectedClipIds.includes(r.clip.id)
@@ -839,6 +841,11 @@ export function AETimeline() {
                     className={`sticky left-0 z-20 shrink-0 ${isLayer ? 'aet-row' : 'aet-prop'}`}
                     style={{ width: LW }}
                     data-sel={isLayer && sel ? '1' : '0'}
+                    onContextMenu={e => {
+                      e.preventDefault(); e.stopPropagation()
+                      if (!sel) useEditorStore.getState().select(r.clip.id)
+                      setLayerMenu({ x: e.clientX, y: e.clientY, clipId: r.clip.id })
+                    }}
                     onPointerDown={e => {
                       if (e.ctrlKey || e.metaKey) { toggleSelect(r.clip.id); return }
                       if (e.shiftKey && r.kind === 'layer') {
@@ -995,6 +1002,7 @@ export function AETimeline() {
       </div>
 
 
+      {layerMenu && <LayerContextMenu {...layerMenu} onClose={() => setLayerMenu(null)} />}
       {markerMenu && (
         <>
           <div className="fixed inset-0 z-[300]" onPointerDown={() => setMarkerMenu(null)} onContextMenu={e => { e.preventDefault(); setMarkerMenu(null) }} />

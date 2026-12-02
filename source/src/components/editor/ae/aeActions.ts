@@ -182,7 +182,10 @@ export async function openSpecialFile(f: File) {
       const [{ importAfterEffectsProject }, { openProjectDoc }] = await Promise.all([import('@/lib/media/aepImport'), import('@/components/editor/HomeScreen')])
       const doc = await importAfterEffectsProject(f)
       await openProjectDoc(doc)
-      const off = doc.assets.filter(a => a.missingPath).length
+      // desktop app: find the footage the .aep used (its saved path, or the project's folder tree)
+      const relinked = await autoRelinkFootage(f)
+      const off = st().doc.assets.filter(a => a.missingPath).length
+      if (relinked) toast({ kind: 'success', title: `Found ${relinked} clip${relinked > 1 ? 's' : ''} of the project on this PC` })
       toast({ kind: 'success', title: `Opened After Effects project "${doc.name}"`, detail: `${doc.clips.length} layers${doc.precomps?.length ? ` · ${doc.precomps.length} pre-comps` : ''}${off ? ` · ${off} footage item${off > 1 ? 's' : ''} offline — import the files to relink them by name` : ''}` })
     } else if (/\.aeproject$/i.test(f.name)) {
       const [{ parseProject }, { openProjectDoc }] = await Promise.all([import('@/lib/media/projectFile'), import('@/components/editor/HomeScreen')])
@@ -195,6 +198,24 @@ export async function openSpecialFile(f: File) {
   } catch (e) {
     toast({ kind: 'error', title: `Could not open ${f.name}`, detail: e instanceof Error ? e.message : String(e) })
   }
+}
+
+type FindApi = { findMedia?: (req: { path: string; projectFile: string }) => Promise<{ name: string; data: ArrayBuffer } | null>; pathForFile?: (f: File) => string }
+/** Import every offline After Effects footage item the desktop app can find on disk. Returns how many. */
+async function autoRelinkFootage(aep: File): Promise<number> {
+  const api = (window as unknown as { animeStudioDesktop?: FindApi }).animeStudioDesktop
+  if (!api?.findMedia) return 0
+  const projectFile = api.pathForFile?.(aep) ?? ''
+  const missing = st().doc.assets.filter(a => a.missingPath)
+  const files: File[] = []
+  for (const a of missing) {
+    try {
+      const r = await api.findMedia({ path: a.missingPath!, projectFile })
+      if (r) files.push(new File([r.data], r.name))
+    } catch { /* not found — stays offline */ }
+  }
+  if (files.length) await importFiles(files)
+  return files.length
 }
 
 export function pickAndImport(influx = false) {
