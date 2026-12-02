@@ -16,7 +16,7 @@ import type { Precomp, PrecompClip } from './types'
 import type { Clip, ProjectDoc, VideoClip, TextClip, AdjustmentClip, ImageClip, SolidClip, ShapeClip, CameraClip, CameraSettings, Composition, BlendMode, EffectInstance, Mask, MaskPoint, TrackMatte } from './types'
 import { evalProperty, evalEffectParam, setExpressionFps, evalKeyframeTrack } from './keyframes'
 import { evalMaskPoints } from './types'
-import { clipSourceTime } from './speed'
+import { clipSourceTime, precompInnerTime } from './speed'
 import { EFFECT_MAP } from './effects'
 import { getPluginShaderChunk, pluginSelectionIndex, sanitizeParamKey, onPluginsChanged } from './plugins'
 import { layerHomography, type CamState } from './camera'
@@ -2052,7 +2052,7 @@ export class Compositor {
         // AE pre-comp: render the nested comp with its own compositor, use it as the layer source
         const pc = (doc.precomps ?? []).find(p => p.id === (clip as PrecompClip).precompId)
         if (pc) {
-          src = this.renderPrecomp(doc, pc, localTime * (clip.speed || 1), provider, !!opts.bypassEffects, rw / Math.max(1, comp.width))
+          src = this.renderPrecomp(doc, pc, precompInnerTime(clip, localTime, pc.composition.fps), provider, !!opts.bypassEffects, rw / Math.max(1, comp.width))
           if (src) { srcW = pc.composition.width; srcH = pc.composition.height }
         }
       }

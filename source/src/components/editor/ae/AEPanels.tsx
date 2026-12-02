@@ -320,10 +320,10 @@ export function EffectsPresetsPanel() {
       <div className="flex-1 min-h-0 overflow-auto as-scroll pb-2">
         {(!query || 'twixtor time warp slow motion rife'.includes(query)) && (
           <div className="flex items-center gap-1.5 pl-[22px] pr-2 h-[22px] text-zinc-200 hover:bg-[#2c2c2c] cursor-default"
-            onDoubleClick={() => useEditorStore.getState().setPanel('speed')} onClick={() => useEditorStore.getState().setPanel('speed')}
-            title="Smooth slow-motion time warp: speed curves + real in-between frames (RIFE neural on desktop)">
+            onDoubleClick={() => { const id = useEditorStore.getState().selectedClipId; if (id) applyEffectToClip(id, 'twixtor') }}
+            title="Twixtor: Speed % keyframes (edit the curve in the Graph Editor) + optical-flow in-between frames. Works on footage and pre-comp layers.">
             <span className="w-4 h-4 rounded-[3px] bg-amber-500/80 text-black text-[9px] font-bold flex items-center justify-center">TW</span>
-            <span className="flex-1 truncate">Twixtor-style Time Warp (Slow-Mo)</span>
+            <span className="flex-1 truncate">Twixtor</span>
             <span className="text-[10px] text-amber-400/80">RIFE</span>
           </div>
         )}

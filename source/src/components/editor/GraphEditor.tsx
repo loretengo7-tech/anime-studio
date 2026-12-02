@@ -11,6 +11,7 @@ import { useEditorStore } from '@/lib/store/editorStore'
 import { evalKeyframeTrack } from '@/lib/engine/keyframes'
 import { cubicBezierY } from '@/lib/engine/keyframes'
 import { playbackEngine } from '@/lib/engine/playback'
+import { EFFECT_MAP } from '@/lib/engine/effects'
 
 const PROPS = ['x', 'y', 'scale', 'rotation', 'opacity', 'anchorX', 'anchorY', 'volume']
 const COLORS: Record<string, string> = {
@@ -18,6 +19,29 @@ const COLORS: Record<string, string> = {
   opacity: '#f472b6', anchorX: '#94a3b8', anchorY: '#94a3b8', volume: '#34d399',
 }
 const EASINGS: EasingName[] = ['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut', 'expoInOut', 'easeOutBack', 'easeInOutBack', 'easeOutElastic', 'easeOutBounce', 'expoOut', 'circOut', 'bezier']
+
+// Effect params (e.g. Twixtor Speed %) are addressed as "fx:<effectId>:<param>"
+function getKfs(c: Clip | undefined | null, prop: string): Keyframe[] | undefined {
+  if (!c) return undefined
+  if (prop.startsWith('fx:')) { const [, fxId, param] = prop.split(':'); return c.effects.find(e => e.id === fxId)?.paramKeyframes?.[param] }
+  return c.keyframes.find(k => k.property === prop)?.keyframes
+}
+function ensureKfs(c: Clip, prop: string): Keyframe[] {
+  if (prop.startsWith('fx:')) {
+    const [, fxId, param] = prop.split(':'); const fx = c.effects.find(e => e.id === fxId)!
+    fx.paramKeyframes = fx.paramKeyframes ?? {}; return (fx.paramKeyframes[param] = fx.paramKeyframes[param] ?? [])
+  }
+  let tr = c.keyframes.find(k => k.property === prop)
+  if (!tr) { tr = { property: prop, keyframes: [] }; c.keyframes.push(tr) }
+  return tr.keyframes
+}
+const asTrack = (prop: string, kfs: Keyframe[] | undefined) => (kfs ? { property: prop, keyframes: kfs } : undefined)
+function propLabel(c: Clip | null, prop: string): string {
+  if (!prop.startsWith('fx:') || !c) return prop
+  const [, fxId, param] = prop.split(':'); const fx = c.effects.find(e => e.id === fxId)
+  const def = fx ? EFFECT_MAP[fx.type] : undefined
+  return `${def?.name ?? fx?.type ?? 'fx'} · ${def?.params.find(p => p.key === param)?.label ?? param}`
+}
 
 type Hit =
   | { kind: 'kf'; kfId: string; prop: string }
@@ -38,18 +62,23 @@ export function GraphEditor() {
     for (const t of clip.keyframes) {
       if (t.keyframes.length > 0 && PROPS.includes(t.property)) out.push(t.property)
     }
+    // animated effect params — Twixtor Speed % first (its speed graph is what slow-mo edits live on)
+    const fxp: string[] = []
+    for (const fx of clip.effects) for (const [k, kfs] of Object.entries(fx.paramKeyframes ?? {})) if (kfs.length > 0) fxp.push(`fx:${fx.id}:${k}`)
+    fxp.sort((a, b) => (b.endsWith(':speed') ? 1 : 0) - (a.endsWith(':speed') ? 1 : 0))
+    out.unshift(...fxp)
     return out
   }, [clip])
   const [propPref, setProp] = useState<string>('scale')
   const prop = animatedProps.includes(propPref) ? propPref : (animatedProps[0] ?? 'scale')
+  const isFx = prop.startsWith('fx:')
 
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<{ kind: 'kf' | 'handle'; kfId: string; idx?: 0 | 1; startX: number; startY: number; origTime: number; origVal: number; origHandles?: Keyframe['handles'] } | null>(null)
 
   const view = useMemo(() => {
-    const track = clip?.keyframes.find(k => k.property === prop)
-    const kfs = track?.keyframes ?? []
+    const kfs = getKfs(clip, prop) ?? []
     let tMin = 0, tMax = clip?.duration ?? 1
     let vMin = 0, vMax = 1
     if (kfs.length > 0) {
@@ -104,9 +133,9 @@ export function GraphEditor() {
     ctx.fillText('0', 44, h - 14)
     ctx.fillText(`${view.tMax.toFixed(1)}s`, w - 44, h - 14)
 
-    const track = clip.keyframes.find(k => k.property === prop)
-    const kfs = track?.keyframes ?? []
-    const color = COLORS[prop] ?? '#f59e0b'
+    const kfs = getKfs(clip, prop) ?? []
+    const track = asTrack(prop, kfs)
+    const color = isFx ? '#ff5fa2' : (COLORS[prop] ?? '#f59e0b')
 
     // curve
     ctx.strokeStyle = color
@@ -165,7 +194,7 @@ export function GraphEditor() {
   }, [clip, prop, view, selectedKeyframeId, doc])
 
   const hitTest = (x: number, y: number, w: number, h: number): Hit => {
-    const track = clip?.keyframes.find(k => k.property === prop)
+    const track = asTrack(prop, getKfs(clip, prop))
     if (!track) return null
     for (const kf of track.keyframes) {
       const p = toPx(kf.time, kf.value, w, h)
@@ -194,11 +223,11 @@ export function GraphEditor() {
     const hit = hitTest(x, y, canvas.width, canvas.height)
     if (hit?.kind === 'kf') {
       selectKeyframe(hit.kfId)
-      const kf = clip.keyframes.find(t => t.property === prop)?.keyframes.find(k => k.id === hit.kfId)
+      const kf = getKfs(clip, prop)?.find(k => k.id === hit.kfId)
       if (kf) dragRef.current = { kind: 'kf', kfId: kf.id, startX: x, startY: y, origTime: kf.time, origVal: kf.value }
       canvas.setPointerCapture(e.pointerId)
     } else if (hit?.kind === 'handle') {
-      const kf = clip.keyframes.find(t => t.property === prop)?.keyframes.find(k => k.id === hit.kfId)
+      const kf = getKfs(clip, prop)?.find(k => k.id === hit.kfId)
       if (kf?.handles) {
         dragRef.current = { kind: 'handle', kfId: kf.id, idx: hit.idx, startX: x, startY: y, origTime: kf.time, origVal: kf.value, origHandles: JSON.parse(JSON.stringify(kf.handles)) }
         canvas.setPointerCapture(e.pointerId)
@@ -215,13 +244,13 @@ export function GraphEditor() {
     const { t, v } = fromPx(x, y, canvas.width, canvas.height)
     mutate(d => {
       const c = d.clips.find(c => c.id === clip.id)
-      const track = c?.keyframes.find(k => k.property === prop)
-      const kf = track?.keyframes.find(k => k.id === drag.kfId)
+      const kl = getKfs(c, prop)
+      const kf = kl?.find(k => k.id === drag.kfId)
       if (!kf) return
       if (drag.kind === 'kf') {
         kf.time = Math.max(0, Math.min(clip.duration, t))
         kf.value = v
-        track!.keyframes.sort((a, b) => a.time - b.time)
+        kl!.sort((a, b) => a.time - b.time)
       } else if (drag.kind === 'handle' && kf.easing === 'bezier' && kf.handles && drag.origHandles) {
         const idx = drag.idx!
         kf.handles[idx] = {
@@ -234,8 +263,8 @@ export function GraphEditor() {
 
   const onPointerUp = () => { dragRef.current = null }
 
-  const selKf = clip?.keyframes.find(t => t.property === prop)?.keyframes.find(k => k.id === selectedKeyframeId)
-  const nextKf = selKf && clip ? clip.keyframes.find(t => t.property === prop)?.keyframes.filter(k => k.time > selKf.time)[0] : null
+  const selKf = getKfs(clip, prop)?.find(k => k.id === selectedKeyframeId)
+  const nextKf = selKf && clip ? getKfs(clip, prop)?.filter(k => k.time > selKf.time)[0] : null
 
   const setEasing = (easing: EasingName) => {
     if (!selKf) return
@@ -243,7 +272,8 @@ export function GraphEditor() {
     const st = useEditorStore.getState()
     const ids = new Set(st.selectedKeyframeIds.length ? st.selectedKeyframeIds : [selKf.id])
     mutate(d => {
-      for (const c of d.clips) for (const tr of c.keyframes) for (const kf of tr.keyframes) {
+      const all = (c: Clip) => [...c.keyframes.flatMap(tr => tr.keyframes), ...c.effects.flatMap(fx => Object.values(fx.paramKeyframes ?? {}).flat())]
+      for (const c of d.clips) for (const kf of all(c)) {
         if (!ids.has(kf.id)) continue
         kf.easing = easing
         if (easing === 'bezier' && !kf.handles) kf.handles = [{ x: 0.33, y: 0.33 }, { x: 0.67, y: 0.67 }]
@@ -254,21 +284,15 @@ export function GraphEditor() {
   const addKeyframeHere = () => {
     if (!clip) return
     const t = Math.max(0, Math.min(clip.duration, playbackEngine.currentTime - clip.start))
-    const track = clip.keyframes.find(k => k.property === prop)
-    const v = evalKeyframeTrack(track, t, 0) ?? 0
+    const v = evalKeyframeTrack(asTrack(prop, getKfs(clip, prop)), t, 0) ?? 0
     mutate(d => {
       const c = d.clips.find(c => c.id === clip.id)
-      let tr = c?.keyframes.find(k => k.property === prop)
-      if (c && !tr) {
-        tr = { property: prop, keyframes: [] }
-        c.keyframes.push(tr)
-      }
-      if (tr) {
-        const id = uid('kf')
-        tr.keyframes.push({ id, time: t, value: v, easing: 'easeInOut' })
-        tr.keyframes.sort((a, b) => a.time - b.time)
-        selectKeyframe(id)
-      }
+      if (!c) return
+      const kl = ensureKfs(c, prop)
+      const id = uid('kf')
+      kl.push({ id, time: t, value: v, easing: 'easeInOut' })
+      kl.sort((a, b) => a.time - b.time)
+      selectKeyframe(id)
     })
   }
 
@@ -286,10 +310,10 @@ export function GraphEditor() {
           <button
             key={p}
             className={`text-[11px] px-2.5 py-1 rounded-full border shrink-0 ${p === prop ? 'text-black' : 'text-zinc-300'}`}
-            style={{ background: p === prop ? (COLORS[p] ?? '#f59e0b') : 'transparent', borderColor: COLORS[p] ?? '#f59e0b' }}
+            style={{ background: p === prop ? (p.startsWith('fx:') ? '#ff5fa2' : COLORS[p] ?? '#f59e0b') : 'transparent', borderColor: p.startsWith('fx:') ? '#ff5fa2' : COLORS[p] ?? '#f59e0b' }}
             onClick={() => setProp(p)}
           >
-            {p}
+            {propLabel(clip, p)}
           </button>
         ))}
         <button className="text-[11px] px-2.5 py-1 rounded-full border border-zinc-600 text-zinc-300 shrink-0" onClick={addKeyframeHere}>+ keyframe @ playhead</button>
@@ -322,8 +346,8 @@ export function GraphEditor() {
           <button className="text-[10px] px-2 py-0.5 rounded border border-red-500/50 text-red-400" onClick={() => {
             mutate(d => {
               const c = d.clips.find(c => c!.id === clip.id)
-              const tr = c?.keyframes.find(t => t.property === prop)
-              if (tr) tr.keyframes = tr.keyframes.filter(k => k.id !== selKf.id)
+              const kl = getKfs(c, prop)
+              if (kl) { const i = kl.findIndex(k => k.id === selKf.id); if (i >= 0) kl.splice(i, 1) }
             })
             selectKeyframe(null)
           }}>delete</button>

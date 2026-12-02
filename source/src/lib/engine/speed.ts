@@ -113,11 +113,11 @@ export function sampleRemap(remap: TimeRemap, u: number): number {
  * Handles constant speed, time remap curves and reverse playback.
  */
 /** Twixtor: source time from Speed % (integrated, keyframable) or Frame Num. null = no Twixtor. */
-function twixtorSourceTime(clip: Clip, localTime: number): number | null {
+export function twixtorSourceTime(clip: Clip, localTime: number, autoFps?: number): number | null {
   const fx = clip.effects?.find(e => e.type === 'twixtor' && e.enabled)
   if (!fx) return null
   const inPoint = clip.kind === 'video' || clip.kind === 'audio' ? (clip as VideoClip).inPoint : 0
-  const fps = evalEffectParam(fx, 'inputFps', 0) || 30
+  const fps = evalEffectParam(fx, 'inputFps', 0) || autoFps || 30
   let st: number
   if (Math.round(evalEffectParam(fx, 'mode', localTime)) === 1) {
     st = inPoint + evalEffectParam(fx, 'frameNum', localTime) / fps
@@ -136,7 +136,17 @@ function twixtorSourceTime(clip: Clip, localTime: number): number | null {
   return Math.max(0, st)
 }
 
+/** Time inside a pre-comp layer's comp: Twixtor (Speed % graph / Frame Num) or the layer's plain speed. */
+export function precompInnerTime(clip: Clip, localTime: number, compFps: number): number {
+  const tw = twixtorSourceTime(clip, localTime, compFps)
+  return tw !== null ? tw : localTime * (clip.speed || 1)
+}
+
 export function clipSourceTime(clip: Clip, localTime: number): number {
+  // a clip flattened out of a time-remapped pre-comp (see precomp.ts): map the
+  // absolute time through every remapping pre-comp layer above it first
+  const fm = (clip as Clip & { __map?: { toInner: (abs: number) => number; inner: Clip } }).__map
+  if (fm) return clipSourceTime(fm.inner, fm.toInner(clip.start + localTime) - fm.inner.start)
   const tw = twixtorSourceTime(clip, localTime)
   if (tw !== null) return tw
   const inPoint = clip.kind === 'video' || clip.kind === 'audio' ? (clip as VideoClip).inPoint : 0

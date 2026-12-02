@@ -3,7 +3,7 @@
  * Every menu item, keyboard shortcut and timeline button of the AE-style
  * workspace goes through these functions so they behave identically.
  */
-import type { AssetMeta, Clip, ProjectDoc, Track, VideoClip, KeyframeTrack, EasingName, TrackKind } from '@/lib/engine/types'
+import type { AssetMeta, Clip, ProjectDoc, Track, VideoClip, PrecompClip, KeyframeTrack, EasingName, TrackKind } from '@/lib/engine/types'
 import { uid, makeClipBase, makeSolidClip, makeShapeClip, makeNullClip, makeCameraClip, defaultLabel } from '@/lib/engine/types'
 import { useEditorStore } from '@/lib/store/editorStore'
 import { useUIStore } from '@/lib/store/uiStore'
@@ -759,6 +759,17 @@ export function pasteClipboard(): string {
 export function hasClipboard() { return clipboard?.kind ?? null }
 
 // ------------------------------------------------------------------ pre-comps
+function footageFps(d: ProjectDoc, moving: Clip[]): number | null {
+  if (moving.length !== 1) return null
+  const m = moving[0]
+  if (m.kind === 'video') {
+    const a = d.assets?.find(x => x.id === (m as VideoClip).assetId)
+    return a?.fps && a.fps > 0 ? Math.round(a.fps * 1000) / 1000 : null
+  }
+  if (m.kind === 'precomp') return d.precomps?.find(p => p.id === (m as PrecompClip).precompId)?.composition.fps ?? null
+  return null
+}
+
 /** Layer > Pre-compose (Ctrl+Shift+C): selected layers move into a new comp. */
 export function precomposeSelected(name?: string): string | null {
   const cs = selectedClips()
@@ -782,7 +793,9 @@ export function precomposeSelected(name?: string): string | null {
     const pcId = uid('comp')
     d.precomps = [...(d.precomps ?? []), {
       id: pcId, name: name ?? `${moving.length === 1 ? moving[0].name : 'Pre-comp'} ${n}`,
-      composition: { ...d.composition, duration: Math.max(0.5, t1 - t0) },
+      // AE Flowframes workflow: pre-composing a single footage layer gives the new comp
+      // that footage's frame rate (e.g. 240 fps), the outer comp keeps its own (60)
+      composition: { ...d.composition, duration: Math.max(0.5, t1 - t0), fps: footageFps(d, moving) ?? d.composition.fps },
       tracks: innerTracks, clips: innerClips,
     }]
     d.clips = d.clips.filter(c => !ids.has(c.id))

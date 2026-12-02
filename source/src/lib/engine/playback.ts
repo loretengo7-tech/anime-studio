@@ -486,7 +486,7 @@ class PlaybackEngine {
         // never ask for a time past the source's end (hold the last frame, AE-style)
         const srcTime = Number.isFinite(el.duration) && el.duration > 0 ? Math.min(rawSrc, Math.max(0, el.duration - 0.02)) : rawSrc
         const avg = clipAverageSpeed(vc)
-        const isNativeRate = !vc.timeRemap && !vc.reverse && avg >= 0.25 && avg <= 4
+        const isNativeRate = !vc.timeRemap && !(vc as unknown as { __map?: unknown }).__map && !vc.reverse && avg >= 0.25 && avg <= 4
         const playBlocked = el.dataset.playBlocked === '1'
         if (playing && isNativeRate && !track.locked && !playBlocked) {
           void mediaManager.playAt(el, srcTime, avg * this.state.rate)

@@ -7,6 +7,7 @@
  * marked hidden so they are never drawn twice if this view reaches a renderer.
  */
 import type { Clip, ProjectDoc, Track, PrecompClip } from './types'
+import { precompInnerTime } from './speed'
 
 const cache = new WeakMap<ProjectDoc, ProjectDoc>()
 
@@ -20,10 +21,18 @@ export function flattenForMedia(doc: ProjectDoc): ProjectDoc {
   if (hit) return hit
   const tracks: Track[] = [...doc.tracks]
   const clips: Clip[] = [...doc.clips]
-  const walk = (layer: PrecompClip, offset: number, winStart: number, winEnd: number, muted: boolean, depth: number) => {
+  const isRemapped = (l: Clip) => (l.speed && l.speed !== 1) || l.effects?.some(e => e.type === 'twixtor' && e.enabled)
+  // parentTime: absolute time → time in the comp that CONTAINS `layer` (null = identity / linear)
+  const walk = (layer: PrecompClip, offset: number, winStart: number, winEnd: number, muted: boolean, depth: number, parentTime: ((abs: number) => number) | null = null) => {
     if (depth > 4) return
     const pc = doc.precomps!.find(p => p.id === layer.precompId)
     if (!pc) return
+    // time map into this layer's comp when it (or a layer above it) retimes
+    let innerTime: ((abs: number) => number) | null = null
+    if (parentTime || isRemapped(layer)) {
+      const pt = parentTime ?? ((a: number) => a - (offset - layer.start))
+      innerTime = (abs: number) => precompInnerTime(layer, pt(abs) - layer.start, pc.composition.fps)
+    }
     const trackMap = new Map<string, Track>()
     for (const t of pc.tracks) {
       const nt: Track = { ...t, id: `flat_${layer.id}_${t.id}`, muted: t.muted || muted }
@@ -31,6 +40,17 @@ export function flattenForMedia(doc: ProjectDoc): ProjectDoc {
       tracks.push(nt)
     }
     for (const c of pc.clips) {
+      if (innerTime) {
+        // retimed: inner media is driven by the map for the whole visible layer window
+        if (c.kind === 'precomp') { walk(c as PrecompClip, offset + c.start, winStart, winEnd, muted || !!c.muted, depth + 1, innerTime); continue }
+        if (c.kind !== 'video' && c.kind !== 'audio') continue
+        const tr = trackMap.get(c.trackId)
+        if (!tr || winEnd <= winStart) continue
+        const map = innerTime
+        clips.push({ ...c, trackId: tr.id, start: winStart, duration: winEnd - winStart, hidden: true, muted: true, timeRemap: undefined,
+          __map: { toInner: map, inner: c } } as unknown as Clip)
+        continue
+      }
       const absStart = offset + c.start
       const s = Math.max(absStart, winStart)
       const e = Math.min(absStart + c.duration, winEnd)

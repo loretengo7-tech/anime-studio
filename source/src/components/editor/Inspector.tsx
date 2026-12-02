@@ -6,7 +6,7 @@
  * parenting, track mattes, masks, effects stack (reorder / duplicate / reset /
  * enable / keyframe), text, audio.
  */
-import type { VideoClip, EffectInstance } from '@/lib/engine/types'
+import type { VideoClip, EffectInstance, PrecompClip } from '@/lib/engine/types'
 import { useEffect, useState } from 'react'
 import type { Clip, AudioClip, TextClip, SolidClip, ShapeClip, CameraClip } from '@/lib/engine/types'
 import { uid } from '@/lib/engine/types'
@@ -566,7 +566,7 @@ export function Inspector() {
                 />
               )
             })}
-            {fx.type === 'twixtor' && clip.kind === 'video' && <TwixtorVectors clip={clip as VideoClip} fx={fx} />}
+            {fx.type === 'twixtor' && (clip.kind === 'video' || clip.kind === 'precomp') && <TwixtorVectors clip={clip} fx={fx} />}
             {fx.type === 'sx_char_recolor' && <RecolorDetect clipId={clip.id} />}
           </div>
         )
@@ -576,17 +576,33 @@ export function Inspector() {
 }
 
 /** Twixtor: build the optical-flow motion vectors (Sloppy/Best/Ultra → fast/balanced/quality). */
-function TwixtorVectors({ clip, fx }: { clip: VideoClip; fx: EffectInstance }) {
+function TwixtorVectors({ clip, fx }: { clip: Clip; fx: EffectInstance }) {
   const [msg, setMsg] = useState('')
   const vec = Math.round(fx.params.vectors ?? 2)
   if (vec === 0) return null
   const run = async () => {
     const { buildInterpSession } = await import('@/lib/engine/interpolation')
     const { clipSourceTime } = await import('@/lib/engine/speed')
-    const used = Math.max(0.1, Math.abs(clipSourceTime(clip, clip.duration) - clipSourceTime(clip, 0)) + 0.1)
-    const fps = fx.params.inputFps || 30
+    const quality = (['fast', 'fast', 'balanced', 'quality'] as const)[vec]
+    // footage layer → its own frames; pre-comp layer → every footage layer inside it (Flowframes workflow)
+    const doc = useEditorStore.getState().doc
+    const targets: { c: VideoClip; fps: number }[] = []
+    const collect = (pcId: string, depth: number) => {
+      const pc = doc.precomps?.find(p => p.id === pcId); if (!pc || depth > 4) return
+      for (const c of pc.clips) {
+        if (c.kind === 'video') targets.push({ c: c as VideoClip, fps: doc.assets.find(a => a.id === (c as VideoClip).assetId)?.fps || pc.composition.fps })
+        else if (c.kind === 'precomp') collect((c as PrecompClip).precompId, depth + 1)
+      }
+    }
+    if (clip.kind === 'video') targets.push({ c: clip as VideoClip, fps: fx.params.inputFps || doc.assets.find(a => a.id === (clip as VideoClip).assetId)?.fps || 30 })
+    else if (clip.kind === 'precomp') collect((clip as PrecompClip).precompId, 0)
+    if (!targets.length) { setMsg('No hay video adentro para analizar'); return }
     try {
-      await buildInterpSession(clip, used, fps, p => setMsg(`${Math.round(p.progress * 100)}% ${p.message}`), (['fast', 'fast', 'balanced', 'quality'] as const)[vec])
+      for (let i = 0; i < targets.length; i++) {
+        const { c, fps } = targets[i]
+        const used = c === clip ? Math.max(0.1, Math.abs(clipSourceTime(c, c.duration) - clipSourceTime(c, 0)) + 0.1) : Math.max(0.1, c.duration * (c.speed || 1) + 0.1)
+        await buildInterpSession(c, used, fps, p => setMsg(`${targets.length > 1 ? `${i + 1}/${targets.length} · ` : ''}${Math.round(p.progress * 100)}% ${p.message}`), quality)
+      }
       setMsg('Vectores listos: el slow-mo ya genera cuadros intermedios')
     } catch (e) { setMsg('Error: ' + (e instanceof Error ? e.message : String(e))) }
   }
