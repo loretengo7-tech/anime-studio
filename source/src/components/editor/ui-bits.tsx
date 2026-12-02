@@ -16,7 +16,7 @@ export function SectionTitle({ children, right }: { children: ReactNode; right?:
 export function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-center gap-3 py-1.5">
-      <span className="text-xs text-zinc-400 w-24 shrink-0">{label}</span>
+      <span className="text-xs text-zinc-400 w-24 shrink-0 truncate" title={label}>{label}</span>
       <div className="flex-1 min-w-0 flex items-center gap-2">{children}</div>
     </div>
   )
@@ -94,7 +94,7 @@ export function NumberInput({
     return (
       <input
         ref={inputRef}
-        className={`as-mono text-[11px] w-16 text-right tabular-nums bg-black/60 border border-amber-500/70 rounded px-1 py-0.5 text-amber-200 outline-none ${className}`}
+        className={`shrink-0 as-mono text-[11px] w-16 text-right tabular-nums bg-black/60 border border-amber-500/70 rounded px-1 py-0.5 text-amber-200 outline-none ${className}`}
         inputMode="decimal"
         value={draft}
         onChange={e => setDraft(e.target.value)}
@@ -126,7 +126,7 @@ export function NumberInput({
 
   return (
     <span
-      className={`as-mono text-[11px] text-zinc-300 w-16 text-right tabular-nums cursor-ew-resize hover:text-amber-300 hover:bg-white/5 rounded px-1 py-0.5 select-none ${className}`}
+      className={`inline-block shrink-0 whitespace-nowrap overflow-hidden as-mono text-[11px] text-zinc-300 w-16 text-right tabular-nums cursor-ew-resize hover:text-amber-300 hover:bg-white/5 rounded px-1 py-0.5 select-none ${className}`}
       title="Drag to scrub — click or double-click to type an exact value"
       onPointerDown={onChipPointerDown}
       onPointerMove={onChipPointerMove}
@@ -156,7 +156,7 @@ export function SliderRow({
   return (
     <Row label={label}>
       <input
-        className="as-range flex-1"
+        className="as-range flex-1 min-w-0"
         type="range"
         min={min}
         max={max}
