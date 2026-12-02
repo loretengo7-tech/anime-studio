@@ -256,6 +256,8 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
     // ---------------------------------------------------------------
     // After Effects default keyboard map (Windows; Cmd = Ctrl on macOS)
     // ---------------------------------------------------------------
+    // old offline-SW caches can serve stale chunks; keep only the AI model cache (huge downloads)
+    try { void caches.keys().then(ks => ks.filter(k => !k.startsWith('transformers')).forEach(k => void caches.delete(k))) } catch { /* no Cache API */ }
     const onScene3d = () => { playbackEngine.clearCache(); playbackEngine.seek(playbackEngine.currentTime) }
     window.addEventListener('as-scene3d-ready', onScene3d)
     const onKey = (e: KeyboardEvent) => {

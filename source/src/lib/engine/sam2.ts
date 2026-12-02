@@ -23,9 +23,7 @@ export function loadSam2(onProgress?: (p: number) => void) {
       const progress_callback = (e: { status?: string; file?: string; progress?: number }) => {
         if (e.status === 'progress' && e.file) { files.set(e.file, (e.progress ?? 0) / 100); onProgress?.([...files.values()].reduce((a, b) => a + b, 0) / Math.max(2, files.size)) }
       }
-      const model = forceCpu
-        ? await tf.Sam2Model.from_pretrained(ID, { device: 'wasm', dtype: { vision_encoder: 'quantized', prompt_encoder_mask_decoder: 'fp32' }, progress_callback } as never)
-        : await loadWithFallback(cfg => tf.Sam2Model.from_pretrained(ID, { ...cfg, progress_callback } as never),
+      const model = await loadWithFallback(cfg => tf.Sam2Model.from_pretrained(ID, { ...cfg, progress_callback } as never),
         { vision_encoder: 'fp16', prompt_encoder_mask_decoder: 'fp32' }, { vision_encoder: 'fp32', prompt_encoder_mask_decoder: 'fp32' }, { vision_encoder: 'quantized', prompt_encoder_mask_decoder: 'fp32' })
       const processor = await tf.AutoProcessor.from_pretrained(ID)
       return { model, processor, RawImage: tf.RawImage }

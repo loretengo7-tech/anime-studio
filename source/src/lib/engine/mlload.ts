@@ -13,6 +13,9 @@ export async function loadWithFallback<T>(load: (cfg: Record<string, unknown>) =
     tries.push({ device: 'webgpu', dtype: gpu32Dtype })
   }
   tries.push({ device: 'wasm', dtype: wasmDtype })
+  // second CPU try: plain fp32 files (some models have no quantized variant; flaky downloads get a retry)
+  if (JSON.stringify(wasmDtype) !== JSON.stringify(gpu32Dtype)) tries.push({ device: 'wasm', dtype: gpu32Dtype })
+  else tries.push({ device: 'wasm', dtype: wasmDtype })
   for (const cfg of tries) {
     try { onStatus?.(`Cargando modelo (${cfg.device === 'webgpu' ? 'GPU' : 'CPU'})…`); return await load(cfg) }
     catch (e) { errs.push(`${cfg.device}: ${e instanceof Error ? e.message : String(e)}`); console.warn('model load failed', cfg, e) }

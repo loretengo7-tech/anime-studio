@@ -4,6 +4,7 @@
  * Canvas curve editor: value vs time for any animated property, draggable
  * keyframes, editable bezier interpolation handles, easing presets.
  */
+import { NumberInput } from './ui-bits'
 import { useEffect, useRef, useState, useMemo } from 'react'
 import type { Clip, Keyframe, EasingName } from '@/lib/engine/types'
 import { uid } from '@/lib/engine/types'
@@ -95,14 +96,16 @@ export function GraphEditor() {
     return { tMin, tMax, vMin, vMax, kfs }
   }, [clip, prop])
 
-  const toPx = (t: number, v: number, w: number, h: number) => ({
-    x: 44 + ((t - view.tMin) / Math.max(1e-6, view.tMax - view.tMin)) * (w - 56),
-    y: h - 28 - ((v - view.vMin) / Math.max(1e-6, view.vMax - view.vMin)) * (h - 44),
-  })
-  const fromPx = (x: number, y: number, w: number, h: number) => ({
-    t: view.tMin + ((x - 44) / Math.max(1, w - 56)) * (view.tMax - view.tMin),
-    v: view.vMin + ((h - 28 - y) / Math.max(1, h - 44)) * (view.vMax - view.vMin),
-  })
+  // while dragging, the value range is FROZEN (it used to re-fit every move → the key ran away from the mouse)
+  const frozen = useRef<typeof view | null>(null)
+  const toPx = (t: number, v: number, w: number, h: number) => { const V = frozen.current ?? view; return {
+    x: 44 + ((t - V.tMin) / Math.max(1e-6, V.tMax - V.tMin)) * (w - 56),
+    y: h - 28 - ((v - V.vMin) / Math.max(1e-6, V.vMax - V.vMin)) * (h - 44),
+  } }
+  const fromPx = (x: number, y: number, w: number, h: number) => { const V = frozen.current ?? view; return {
+    t: V.tMin + ((x - 44) / Math.max(1, w - 56)) * (V.tMax - V.tMin),
+    v: V.vMin + ((h - 28 - y) / Math.max(1, h - 44)) * (V.vMax - V.vMin),
+  } }
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -225,11 +228,12 @@ export function GraphEditor() {
     if (hit?.kind === 'kf') {
       selectKeyframe(hit.kfId)
       const kf = getKfs(clip, prop)?.find(k => k.id === hit.kfId)
-      if (kf) dragRef.current = { kind: 'kf', kfId: kf.id, startX: x, startY: y, origTime: kf.time, origVal: kf.value }
+      if (kf) { dragRef.current = { kind: 'kf', kfId: kf.id, startX: x, startY: y, origTime: kf.time, origVal: kf.value }; frozen.current = view }
       canvas.setPointerCapture(e.pointerId)
     } else if (hit?.kind === 'handle') {
       const kf = getKfs(clip, prop)?.find(k => k.id === hit.kfId)
       if (kf?.handles) {
+        frozen.current = view
         dragRef.current = { kind: 'handle', kfId: kf.id, idx: hit.idx, startX: x, startY: y, origTime: kf.time, origVal: kf.value, origHandles: JSON.parse(JSON.stringify(kf.handles)) }
         canvas.setPointerCapture(e.pointerId)
       }
@@ -242,6 +246,7 @@ export function GraphEditor() {
     if (!drag || !canvas || !clip) return
     const rect = canvas.getBoundingClientRect()
     const x = e.clientX - rect.left, y = e.clientY - rect.top
+    if (drag.kind === 'kf' && Math.hypot(x - drag.startX, y - drag.startY) < 3) return
     const { t, v } = fromPx(x, y, canvas.width, canvas.height)
     mutate(d => {
       const c = d.clips.find(c => c.id === clip.id)
@@ -249,8 +254,9 @@ export function GraphEditor() {
       const kf = kl?.find(k => k.id === drag.kfId)
       if (!kf) return
       if (drag.kind === 'kf') {
-        kf.time = Math.max(0, Math.min(clip.duration, t))
-        kf.value = v
+        // AE: Shift = only the value (time locked), Ctrl/Alt = only the time
+        kf.time = e.shiftKey ? drag.origTime : Math.max(0, Math.min(clip.duration, t))
+        kf.value = e.ctrlKey || e.altKey ? drag.origVal : v
         kl!.sort((a, b) => a.time - b.time)
       } else if (drag.kind === 'handle' && kf.easing === 'bezier' && kf.handles && drag.origHandles) {
         const idx = drag.idx!
@@ -259,10 +265,19 @@ export function GraphEditor() {
           y: Math.max(-1.2, Math.min(2.2, drag.origHandles[idx].y + (drag.startY - y) / (canvas.height - 44))),
         }
       }
-    })
+    }, `~graph:${drag.kfId}`)
   }
 
-  const onPointerUp = () => { dragRef.current = null }
+  const onPointerUp = () => { dragRef.current = null; frozen.current = null }
+  const setSelKf = (patch: { time?: number; value?: number }) => mutate(d => {
+    const c = d.clips.find(c => c.id === clip?.id)
+    const kl = getKfs(c, prop)
+    const kf = kl?.find(k => k.id === selectedKeyframeId)
+    if (!kf || !kl) return
+    if (patch.time !== undefined) kf.time = Math.max(0, Math.min(clip!.duration, patch.time))
+    if (patch.value !== undefined) kf.value = patch.value
+    kl.sort((a, b) => a.time - b.time)
+  }, `~graphval:${selectedKeyframeId}`)
 
   const selKf = getKfs(clip, prop)?.find(k => k.id === selectedKeyframeId)
   const nextKf = selKf && clip ? getKfs(clip, prop)?.filter(k => k.time > selKf.time)[0] : null
@@ -334,7 +349,11 @@ export function GraphEditor() {
 
       {selKf && (
         <div className="mt-2 flex items-center gap-1.5 flex-wrap">
-          <span className="text-[10px] text-zinc-500 as-mono">t={selKf.time.toFixed(2)}s v={selKf.value.toFixed(2)}{nextKf ? ` → ${nextKf.time.toFixed(2)}s` : ''}</span>
+          <span className="text-[10px] text-zinc-400">Tiempo</span>
+          <NumberInput value={selKf.time} min={0} max={clip.duration} step={0.01} unit="s" onChange={v => setSelKf({ time: v })} />
+          <span className="text-[10px] text-zinc-400">Valor</span>
+          <NumberInput value={selKf.value} min={-1e6} max={1e6} step={Math.abs(selKf.value) >= 10 ? 1 : 0.01} onChange={v => setSelKf({ value: v })} />
+          {nextKf && <span className="text-[10px] text-zinc-500 as-mono">→ {nextKf.time.toFixed(2)}s</span>}
           {EASINGS.map(e => (
             <button
               key={e}
@@ -354,7 +373,7 @@ export function GraphEditor() {
           }}>delete</button>
         </div>
       )}
-      <p className="text-[10px] text-zinc-600 mt-2">Drag diamonds to retime/revalue. Select a diamond to set easing; with ✦ bezier, drag the white handles to shape acceleration.</p>
+      <p className="text-[10px] text-zinc-600 mt-2">Arrastrá los rombos para cambiar tiempo y valor (Shift = solo valor, Ctrl = solo tiempo) o escribí el valor exacto arriba. Select a diamond to set easing; with ✦ bezier, drag the white handles to shape acceleration.</p>
     </div>
   )
 }

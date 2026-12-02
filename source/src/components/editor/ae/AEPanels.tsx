@@ -496,7 +496,7 @@ export function PreviewPanel() {
           <option value="quarter">Quarter</option>
         </select>
         <span>Effects</span>
-        <label className="flex items-center gap-1.5 text-zinc-300"><input type="checkbox" defaultChecked={!playbackEngine.compareMode} onChange={() => playbackEngine.toggleCompare()} /> Render effects</label>
+        <label className="flex items-center gap-1.5 text-zinc-300"><RenderFxToggle /> Render effects</label>
       </div>
     </div>
   )
@@ -720,3 +720,9 @@ export function useOutsideClick(ref: React.RefObject<HTMLElement | null>, fn: ()
 }
 
 export function useNoop() { return useRef(null) }
+
+function RenderFxToggle() {
+  const [on, setOn] = useState(!playbackEngine.compareMode)
+  useEffect(() => { const h = () => setOn(!playbackEngine.compareMode); window.addEventListener('as-compare', h); return () => window.removeEventListener('as-compare', h) }, [])
+  return <input type="checkbox" checked={on} onChange={() => playbackEngine.toggleCompare()} />
+}

@@ -537,7 +537,7 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((wc, perm) => ALLOWED_PERMS.has(perm) && !!wc && wc.getURL().startsWith('app://animestudio/'))
   // the web build's offline service worker must never run in the desktop app:
   // after an update it served the OLD cached index/chunks → blank window.
-  try { await session.defaultSession.clearStorageData({ storages: ['serviceworkers', 'cachestorage'] }) } catch (e) { log('clearStorage', e) }
+  try { await session.defaultSession.clearStorageData({ storages: ['serviceworkers'] }) } catch (e) { log('clearStorage', e) }
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 }).catch(e => { log('whenReady', e); dialog.showErrorBox('AnimeStudio', String(e && e.stack || e)) })

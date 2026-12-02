@@ -21,9 +21,7 @@ export function loadBiRefNet(onProgress?: (p: number) => void) {
       const progress_callback = (e: { status?: string; file?: string; progress?: number }) => {
         if (e.status === 'progress' && e.file) { files.set(e.file, (e.progress ?? 0) / 100); onProgress?.([...files.values()].reduce((a, b) => a + b, 0) / Math.max(1, files.size)) }
       }
-      const model = forceCpu
-        ? await tf.AutoModel.from_pretrained(ID, { device: 'wasm', dtype: 'fp32', progress_callback } as never)
-        : await loadWithFallback(cfg => tf.AutoModel.from_pretrained(ID, { ...cfg, progress_callback } as never), 'fp16', 'fp32', 'fp32')
+      const model = await loadWithFallback(cfg => tf.AutoModel.from_pretrained(ID, { ...cfg, progress_callback } as never), 'fp16', 'fp32', 'fp32')
       const processor = await tf.AutoProcessor.from_pretrained(ID)
       const sess = (model as unknown as { sessions: Record<string, { inputNames: string[]; outputNames: string[] }> }).sessions
       const s0 = Object.values(sess)[0]

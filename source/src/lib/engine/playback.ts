@@ -563,6 +563,8 @@ class PlaybackEngine {
 
   toggleCompare(): boolean {
     this.compareMode = !this.compareMode
+    try { window.dispatchEvent(new Event('as-compare')) } catch { /* ssr */ }
+    this.seek(this.currentTime)
     return this.compareMode
   }
 

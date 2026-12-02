@@ -1132,7 +1132,7 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
         <span className="w-px h-4 bg-[#3a3a3a] mx-1" />
         <ViewerTimecode fps={doc.composition.fps} />
         <button className="ae-vb-btn" title="Take Snapshot (save frame as PNG)" onClick={saveFrameAs}><Camera size={14} /></button>
-        <button className="ae-vb-btn" title="Fast Previews: toggle effects (compare before/after)" onClick={() => { playbackEngine.toggleCompare(); setDrawTick(t => t + 1) }} data-on={playbackEngine.compareMode ? '1' : '0'}><Zap size={13} /></button>
+        <button className={`ae-vb-btn ${playbackEngine.compareMode ? '!text-red-400 !bg-red-500/20' : ''}`} title={playbackEngine.compareMode ? 'EFECTOS APAGADOS en la preview — click para encenderlos' : 'Apagar efectos en la preview (comparar antes/después)'} onClick={() => { playbackEngine.toggleCompare(); setDrawTick(t => t + 1) }} data-on={playbackEngine.compareMode ? '1' : '0'}><Zap size={13} />{playbackEngine.compareMode && <span className="text-[10px] ml-1 font-semibold">FX OFF</span>}</button>
         <span className="w-px h-4 bg-[#3a3a3a] mx-1" />
         <span className={`as-mono text-[10px] px-1 ${fps > 0 && fps < Math.min(24, doc.composition.fps * 0.6) ? 'text-red-400' : 'text-zinc-500'}`} title="Measured preview frame rate">{fps} fps</span>
         <div className="flex-1" />
