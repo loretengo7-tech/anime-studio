@@ -392,7 +392,7 @@ export async function directReplace(
       // ---- Precomp N (Twixtor) at the clip's fps: the clip slowed ×k with Twixtor (best settings, no Velocity)
       // ---- Precomp N: that pre-comp again (what the editor Time-Remaps), placed in the main timeline
       let pcId = precompOf.get(asset.id)
-      const D = Math.max(0.5, (asset.duration || len) * kSlow)
+      const D = Math.max(0.05, (asset.duration || len) * kSlow)
       if (!pcId) {
         pcCount++
         const twId = uid('comp'), outerId = uid('comp')

@@ -2520,26 +2520,19 @@ export class Compositor {
   private static readonly MAX_SUBS = 8
   private renderPrecomp(doc: ProjectDoc, pc: Precomp, localTime: number, provider: SourceProvider, bypass: boolean, scale: number): HTMLCanvasElement | null {
     if (this.depth >= 4) return null // runaway nesting guard
-    let sub = this.subs.get(pc.id)
+    // ONE nested compositor per nesting level, shared by every pre-comp at that level: each
+    // compositor owns a WebGL context and Chrome kills the viewer's past 16 (black/white viewer).
+    // The parent uploads the returned canvas before the next pre-comp at this level renders.
+    let sub = this.subs.get('lvl')
     if (!sub) {
-      // over budget: free the least recently used nested compositor (re-created on demand)
-      while (Compositor.live.size >= Compositor.MAX_SUBS) {
-        let old: Compositor | null = null, ou = Infinity
-        for (const [c, m] of Compositor.live) if (m.used < ou) { ou = m.used; old = c }
-        if (!old) break
-        const m = Compositor.live.get(old)!
-        m.owner.subs.delete(m.id); Compositor.live.delete(old); old.destroy()
-      }
       sub = new Compositor()
       sub.depth = this.depth + 1
-      const cv = document.createElement('canvas')
-      cv.width = Math.max(2, Math.round(pc.composition.width * scale))
-      cv.height = Math.max(2, Math.round(pc.composition.height * scale))
-      try { sub.attach(cv, this.alwaysUploadVideo) } catch { return null }
-      this.subs.set(pc.id, sub)
-      Compositor.live.set(sub, { owner: this, id: pc.id, used: Compositor.frame })
+      const cv0 = document.createElement('canvas')
+      cv0.width = Math.max(2, Math.round(pc.composition.width * scale))
+      cv0.height = Math.max(2, Math.round(pc.composition.height * scale))
+      try { sub.attach(cv0, this.alwaysUploadVideo) } catch { return null }
+      this.subs.set('lvl', sub)
     }
-    const meta = Compositor.live.get(sub); if (meta) meta.used = Compositor.frame
     const cv = sub.canvas!
     const w = Math.max(2, Math.round(pc.composition.width * scale)), h = Math.max(2, Math.round(pc.composition.height * scale))
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; sub.resize() }
