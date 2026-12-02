@@ -16,6 +16,7 @@ import { directReplace, copyColorToLayers, HIGH_FPS } from '@/lib/ai/directRepla
 import { useAccount } from '@/lib/account/account'
 import { mediaManager } from '@/lib/media/mediaManager'
 import { playbackEngine } from '@/lib/engine/playback'
+import type { VideoClip } from '@/lib/engine/types'
 import { Wand2, Loader2, Upload, Shuffle, Eraser, Sparkles, Trash2, Film , Square } from 'lucide-react'
 
 /** Measured camera of one shot, in words (what the editor will rebuild). */
@@ -101,6 +102,16 @@ function AITemplatesInner() {
       const { openProjectDoc } = await import('./HomeScreen')
       await openProjectDoc(r.doc)
       setWarns(r.warnings)
+      // smooth slow-mo: optical-flow in-betweens for every slowed clip (Twixtor-like), in the background
+      void (async () => {
+        const { buildInterpSession } = await import('@/lib/engine/interpolation')
+        for (const j of r.interp) {
+          const c = (r.doc.precomps ?? []).flatMap(p => p.clips).find(x => x.id === j.clipId)
+          if (!c) continue
+          try { await buildInterpSession({ ...(c as VideoClip), inPoint: j.from }, j.to - j.from, j.fps, undefined, 'balanced') } catch (e) { console.warn('interp', e) }
+          playbackEngine.clearCache()
+        }
+      })()
       const hi = clipsIn.filter(x => (x.fps || 0) >= HIGH_FPS).length
       toast({ kind: 'success', title: 'Reemplazo directo listo', detail: `${r.scenes} escenas · ${r.precomps} precomp(s) con Twixtor${hi ? '' : ' (ningún clip de 120 fps+)'}${r.warnings.length ? ' · revisá los avisos' : ''}` })
     } catch (e) {

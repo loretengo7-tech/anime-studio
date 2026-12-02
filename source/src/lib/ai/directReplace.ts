@@ -17,6 +17,7 @@ import { createDefaultProject, makeClipBase, uid, defaultLabel } from '@/lib/eng
 import { defaultParams } from '@/lib/engine/effects'
 import { generateVelocityPreset, sampleRemap } from '@/lib/engine/speed'
 import type { EditAnalysis, TemplateSpec } from './editTemplate'
+import { buildTemplateProject } from './editTemplate'
 import { askClaude } from './aiClient'
 import { executeOperations } from '@/lib/engine/aiTools'
 import type { AIOperation } from '@/lib/engine/types'
@@ -26,7 +27,7 @@ const CAMERA_MOVES = false // copying the template camera is off: the clips move
 export const HIGH_FPS = 119.5
 
 export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean }
-export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; precomps: number; scenes: number }
+export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; precomps: number; scenes: number; interp: { clipId: string; from: number; to: number; fps: number }[] }
 type Progress = (phase: string, p: number) => void
 
 // ------------------------------------------------------------------ frame sampling
@@ -347,6 +348,8 @@ export async function directReplace(
   const slowOf = new Map<string, number>()
   const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number }[] = []
   const camOps: AIOperation[] = []
+  const layerOf = new Map<number, Clip>() // template shot → our layer
+  const interp: { clipId: string; from: number; to: number; fps: number }[] = []
 
   a.segments.forEach((seg, k) => {
     const s = spec.segments[k]
@@ -360,8 +363,7 @@ export async function directReplace(
     const preset = s?.velocity?.preset ?? 'none'
     // 120 fps+: Twixtor slows the clip ×k inside its pre-comp (a 0.5 s clip becomes k×0.5 s), so the
     // outer pre-comp can be Time-Remapped to last seconds — the editors' "precomp → twixtor → precomp" routine
-    const kSlow = high ? (slowOf.get(asset.id) ?? Math.min(10, Math.max(2, Math.ceil(len / Math.min(SLOW_SRC, Math.max(0.05, asset.duration || len)))))) : 1
-    if (high) slowOf.set(asset.id, kSlow)
+    const kSlow = high ? (Math.min(10, Math.max(2, Math.ceil(len / Math.min(SLOW_SRC, Math.max(0.05, asset.duration || len)))))) : 1
     const srcLen = Math.min(Math.max(0.05, (asset.duration || len) - 0.02), (len * speedFactor(preset, false)) / kSlow)
 
     // ---- best moment (once per scene: repeated shots reuse it, like the template)
@@ -393,7 +395,7 @@ export async function directReplace(
     } else if (high) {
       // ---- Precomp N (Twixtor) at the clip's fps: the clip slowed ×k with Twixtor (best settings, no Velocity)
       // ---- Precomp N: that pre-comp again (what the editor Time-Remaps), placed in the main timeline
-      let pcId = precompOf.get(asset.id)
+      let pcId: string | undefined // every use gets its OWN pre-comps: shared ones fought over one decoder (repeats froze)
       const D = Math.max(0.05, (asset.duration || len) * kSlow)
       if (!pcId) {
         pcCount++
@@ -413,7 +415,7 @@ export async function directReplace(
           clips: [{ ...makeClipBase(mid.id, `Precomp ${pcCount} (Twixtor)`, 0, D), kind: 'precomp', precompId: twId, label: 15 } as Clip],
         })
         pcId = outerId
-        precompOf.set(asset.id, pcId)
+        interp.push({ clipId: (pcs.find(x => x.id === twId)!.clips[0]).id, from: Math.max(0, src0 - 0.05), to: Math.min(asset.duration || 1e9, src0 + srcLen + 0.05), fps: asset.fps || 60 })
       }
       layer = { ...base, name: pcs.find(x => x.id === pcId)!.name, kind: 'precomp', precompId: pcId, label: 15 } as Clip
       // Time Remap in the slowed time: the editor stretches / squeezes these keys to choose how long it lasts
@@ -428,6 +430,7 @@ export async function directReplace(
     // the template's music is the only audio: clip sound (stretched by the remap) muddies it
     layer.muted = true
     doc.clips.push(layer)
+    layerOf.set(k, layer)
     // the template's camera moves / shakes / zooms on this shot
     const mm = (a as { motion?: ({ shake: number; zoom: number } | null)[] }).motion?.[k]
     const cam = s?.camera?.type && s.camera.type !== 'none' ? s.camera.type : mm && Math.abs(mm.zoom) > 0.02 ? (mm.zoom > 0 ? 'zoom_in' : 'zoom_out') : null
@@ -449,9 +452,31 @@ export async function directReplace(
       reframeLayer(j.layer, sw, sh, W, H, pts, j.src0, j.srcLen, j.len)
     }
   }
+  // ---- copy EVERYTHING else of the template: adjustment layers (global look), flashes, texts,
+  // per-shot effects, measured camera moves / shakes / zooms (on a null the clip is parented to,
+  // so they stack on top of the auto-reframe)
+  try {
+    const tpl = buildTemplateProject(spec, a, ref)
+    const keep = tpl.tracks.filter(t => t.kind !== 'audio' && !tpl.clips.some(c => c.trackId === t.id && c.templateSlot))
+    doc.tracks = [...keep, ...doc.tracks]
+    for (const c of tpl.clips) if (keep.some(t => t.id === c.trackId)) doc.clips.push(c)
+    const tCam = tr('video', 'Cámara (template)', 36)
+    let camUsed = false
+    for (const slot of tpl.clips.filter(c => c.templateSlot)) {
+      const layer = layerOf.get(slot.templateSlot!.index)
+      if (!layer) continue
+      layer.effects = [...(layer.effects ?? []), ...slot.effects.map(e => ({ ...e, id: uid('fx') }))]
+      const cam = slot.keyframes.filter(k => ['x', 'y', 'scale', 'rotation'].includes(k.property) && k.keyframes.length)
+      if (cam.length) {
+        const nul = { ...makeClipBase(tCam.id, `Cámara ${slot.templateSlot!.index + 1}`, slot.start, slot.duration), kind: 'null', keyframes: cam, label: defaultLabel('null') } as unknown as Clip
+        doc.clips.push(nul); layer.parentId = nul.id; camUsed = true
+      }
+    }
+    if (camUsed) doc.tracks = [tCam, ...doc.tracks]
+  } catch (e) { warnings.push('No se pudo copiar efectos/cámara del template: ' + (e as Error).message) }
   if (CAMERA_MOVES && camOps.length) { try { const r = executeOperations(doc, camOps); doc = r.doc; if (r.errors.length) warnings.push(...r.errors.slice(0, 3)) } catch (e) { warnings.push('Movimientos de cámara: ' + (e as Error).message) } }
   onProgress('Listo', 1)
-  return { doc, warnings, precomps: pcCount, scenes: nScenes }
+  return { doc, warnings, precomps: pcCount, scenes: nScenes, interp }
 }
 
 /** Copy CC on its own: match the selected layers of a doc to a reference video's colour. */
