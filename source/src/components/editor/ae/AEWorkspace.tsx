@@ -270,6 +270,12 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         if (lower === 'y' && al) return run(() => newLayer('adjustment'))
         if (lower === 'y') return run(() => newLayer('solid'))
         if (lower === 't' && sh && al) return run(() => newLayer('text'))
+        // Ctrl+Alt+T: Enable Time Remapping (code-based: Ctrl+Alt is AltGr on Spanish keyboards). MUST run before Ctrl+T (text tool).
+        if ((lower === 't' || code === 'KeyT') && al && !sh) return run(() => {
+          if (!ids().length && s.doc.clips.length === 1) s.select(s.doc.clips[0].id)
+          if (!toggleTimeRemap()) return toast('Seleccioná una capa de video o pre-comp para activar Time Remap')
+          useUIStore.getState().setReveal({ props: 'animated', clipIds: ids() })
+        })
         if (lower === 'c' && sh && al) return run(() => newLayer('camera'))
         if (lower === 't') return run(() => setTool('text'))
         if (lower === 'd' && sh) return run(splitSelected)
@@ -290,7 +296,6 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         if (lower === 's') return run(() => { s.saveLocal(); s.toast({ kind: 'success', title: 'Project saved', detail: 'Saved on this device. Ctrl+Shift+S downloads a project file.' }) })
         if (lower === 'e' && sh) return run(() => { for (const id of ids()) patchClip(id, c => { c.effects = [] }) })
         if (lower === 'r' && al) return run(() => { for (const id of ids()) patchClip(id, c => { c.reverse = !c.reverse }) })
-        if (lower === 't' && al) return run(() => { if (!toggleTimeRemap()) toast('Select a footage or pre-comp layer to enable Time Remapping') })
         if (lower === 'h' && al && sh) return run(() => fitLayersToCompAxis('w'))
         if (lower === 'g' && al && sh) return run(() => fitLayersToCompAxis('h'))
         if (lower === 'h' && al) return run(() => setSelectedKeyEasing('hold'))
@@ -470,7 +475,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         { label: 'Lock', checked: !!sel?.locked, disabled: !hasSel, action: () => sel && patchClip(sel.id, c => { c.locked = !c.locked }) },
         { label: 'Shy', checked: !!sel?.shy, disabled: !hasSel, action: () => sel && patchClip(sel.id, c => { c.shy = !c.shy }) },
         { sep: true },
-        { label: 'Time ▸ Enable Time Remapping   Ctrl+Alt+T', action: () => { toggleTimeRemap() }, disabled: !hasSel },
+        { label: 'Time ▸ Enable Time Remapping   Ctrl+Alt+T', action: () => { if (toggleTimeRemap()) useUIStore.getState().setReveal({ props: 'animated', clipIds: selectedClips().map(c => c.id) }) }, disabled: !hasSel },
         { label: 'Time ▸ Speed panel…', action: () => setDocks({ rightTab: 'speed', rightCollapsed: false }), disabled: !hasSel },
         { label: 'Time ▸ Time-Reverse Layer', checked: !!sel?.reverse, disabled: !hasSel, action: () => sel && patchClip(sel.id, c => { c.reverse = !c.reverse }) },
         { sep: true },
