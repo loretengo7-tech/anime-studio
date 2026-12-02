@@ -1493,7 +1493,22 @@ export class Compositor {
     const anyCv = canvas as HTMLCanvasElement & { __glWired?: boolean }
     if (!anyCv.__glWired) {
       anyCv.__glWired = true
-      canvas.addEventListener('webglcontextlost', e => { e.preventDefault() }, false)
+      canvas.addEventListener('webglcontextlost', e => {
+        e.preventDefault()
+        if (this.canvas !== canvas) return
+        // free every nested context so the browser has room to give this one back
+        for (const sub of this.subs.values()) { try { sub.destroy() } catch { /* ignore */ } }
+        this.subs.clear()
+        // ask for it back; if the browser never fires 'restored', retry a few times
+        const ext = this.loseExt
+        let tries = 0
+        const kick = () => {
+          if (this.canvas !== canvas || !this.gl || !this.gl.isContextLost()) return
+          try { ext?.restoreContext() } catch { /* not lost via the extension */ }
+          if (++tries < 10) setTimeout(kick, 1000)
+        }
+        setTimeout(kick, 300)
+      }, false)
       canvas.addEventListener('webglcontextrestored', () => {
         if (this.canvas !== canvas) return
         this.texCache.clear(); this.prevTex = null
@@ -1502,6 +1517,7 @@ export class Compositor {
     }
     this.gl = (canvas.getContext('webgl2', opts) || canvas.getContext('webgl', opts) || canvas.getContext('experimental-webgl', opts)) as WebGLRenderingContext
     if (!this.gl) throw new Error('WebGL not supported on this device')
+    this.loseExt = this.gl.getExtension('WEBGL_lose_context')
     const gl = this.gl
     this.buildMainProgram()
     this.blitProg = this.buildProgram(VERT_SRC, BLIT_FRAG)
@@ -2513,6 +2529,7 @@ export class Compositor {
   // ---- nested compositions ----
   depth = 0
   private subs = new Map<string, Compositor>()
+  private loseExt: WEBGL_lose_context | null = null
   /** every live nested-comp compositor (each owns a WebGL context; Chrome caps them at 16
    *  and kills the OLDEST — the viewer — when exceeded, leaving it white) */
   private static live = new Map<Compositor, { owner: Compositor; id: string; used: number }>()

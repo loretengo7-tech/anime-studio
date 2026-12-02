@@ -49,6 +49,8 @@ if (!safeGpu) {
   app.commandLine.appendSwitch('force_high_performance_gpu')
   app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport,CanvasOopRasterization')
 }
+// after a GPU reset Chromium blocks WebGL for the page for good (viewer stays black until restart)
+app.disableDomainBlockingFor3DAPIs()
 app.commandLine.appendSwitch('disable-renderer-backgrounding')
 app.commandLine.appendSwitch('disable-background-timer-throttling')
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows')
