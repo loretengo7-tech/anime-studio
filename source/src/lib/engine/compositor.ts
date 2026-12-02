@@ -2216,7 +2216,7 @@ export class Compositor {
         if (t0) {
           this.fx ??= new FxChain(gl as WebGLRenderingContext)
           let matte: WebGLTexture | null = null
-          if (clip.effects.some(e => (e.type === 'sx_cutout' || e.type === 'sx_char_recolor') && e.enabled)) {
+          if (clip.effects.some(e => (e.type === 'sx_cutout' || e.type === 'sx_char_recolor' || e.type === 'sx_ai_matte') && e.enabled)) {
             const st = clip.kind === 'video' ? clipSourceTime(clip as VideoClip, localTime) : 0
             const cut = clip.effects.find(e => e.type === 'sx_cutout' && e.enabled)
             const m = matteAt(clip.id, st, cut ? (evalEffectParam(cut, 'temporal', localTime) ?? 0.35) : 0)

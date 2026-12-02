@@ -112,21 +112,23 @@ export function shareMatte(fromId: string, toId: string) {
  * Bake the cut-out for `clip`. `point` is normalised (0..1, y down) inside the
  * source frame at `atSourceTime`. The bake walks forward and backward from there.
  */
-export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number; y: number }, atSourceTime: number, onProgress: (p: number) => void, isCancelled: () => boolean, opts: { maxD?: number; merge?: boolean; anchors?: { t: number; pts: { x: number; y: number }[]; neg?: { x: number; y: number }[]; box?: [number, number, number, number] | null }[]; onStatus?: (m: string) => void; refine?: boolean } = {}): Promise<number> {
+export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number; y: number }, atSourceTime: number, onProgress: (p: number) => void, isCancelled: () => boolean, opts: { maxD?: number; merge?: boolean; anchors?: { t: number; pts: { x: number; y: number }[]; neg?: { x: number; y: number }[]; box?: [number, number, number, number] | null }[]; onStatus?: (m: string) => void; refine?: boolean; aiOnly?: boolean } = {}): Promise<number> {
   // SAM 2 first (much cleaner edges, multi-point + box prompts); MediaPipe as fallback
   let sam: typeof import('./sam2') | null = null
-  try { sam = await import('./sam2'); opts.onStatus?.('Cargando SAM 2…'); await sam.loadSam2(p => opts.onStatus?.(`Descargando SAM 2… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('SAM2 unavailable, using MediaPipe', e); sam = null }
+  if (!opts.aiOnly) try { sam = await import('./sam2'); opts.onStatus?.('Cargando SAM 2…'); await sam.loadSam2(p => opts.onStatus?.(`Descargando SAM 2… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('SAM2 unavailable, using MediaPipe', e); sam = null }
   let bir: typeof import('./birefnet') | null = null
   if (opts.refine !== false) { try { bir = await import('./birefnet'); opts.onStatus?.('Cargando IA de recorte (BiRefNet)…'); await bir.loadBiRefNet(p => opts.onStatus?.(`Descargando IA de recorte… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('BiRefNet unavailable', e); bir = null } }
   // SAM picks WHICH subject; BiRefNet draws the fine edge; cleanMatte removes stains / holes
-  const refineMask = async (cv: HTMLCanvasElement, w: number, h: number, sm: Uint8Array) => {
-    if (!bir) return sm
+  const refineMask = async (cv: HTMLCanvasElement, w: number, h: number, sm: Uint8Array | null) => {
+    if (!bir) return sm ?? new Uint8Array(w * h)
+    if (!sm) return bir.cleanMatte(await bir.birefnetMatte(cv), w, h, null) // whole-frame AI matte
     const a = await bir.birefnetMatte(cv)
     const gate = bir.dilate(sm, w, h, Math.max(2, Math.round(Math.max(w, h) * 0.02)))
     for (let i = 0; i < a.length; i++) a[i] = Math.min(a[i], gate[i])
     return bir.cleanMatte(a, w, h, sm)
   }
-  const seg = sam ? null as never : await getSegmenter()
+  if (opts.aiOnly && !bir) throw new Error('La IA de recorte (BiRefNet) no pudo cargarse')
+  const seg = (sam || opts.aiOnly) ? null as never : await getSegmenter()
   const MAXD = opts.maxD ?? 512
   const prev = opts.merge ? mattes.get(clip.id) : undefined
   const mergeInto = (m: Matte): Matte => {
@@ -141,6 +143,11 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
     const { w, h, cv, ctx } = frameCanvas(src.width, src.height, MAXD)
     ctx.drawImage(src, 0, 0, w, h)
     const a0 = opts.anchors?.[0]
+    if (opts.aiOnly) {
+      if (!bir) throw new Error('La IA de recorte no pudo cargarse')
+      const matte: Matte = { w, h, fps: 1, srcStart: 0, frames: [await refineMask(cv, w, h, null)] }
+      blended.delete(clip.id); bakeGen++; mattes.set(clip.id, matte); void persist(clip.id, matte); onProgress(1); return 1
+    }
     const m = sam ? await sam.sam2Segment(cv, { pos: a0?.pts.length ? a0.pts : [point], neg: a0?.neg, box: a0?.box ?? null }) : runOnce(seg, cv, point, w, h)
     const matte: Matte = mergeInto({ w, h, fps: 1, srcStart: 0, frames: [sam ? await refineMask(cv, w, h, m.mask) : m.mask] })
     blended.delete(clip.id); bakeGen++
@@ -196,7 +203,18 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
       onProgress(done / n)
     }
   }
+  const walkAI = async (from: number, to: number, step: number) => {
+    for (let i = from; step > 0 ? i < to : i > to; i += step) {
+      if (isCancelled()) throw new Error('Cancelled')
+      await mediaManager.seek(el, srcStart + i / fps, { exact: true })
+      ctx.drawImage(el, 0, 0, w, h)
+      frames[i] = await refineMask(cv, w, h, null)
+      done++
+      onProgress(done / n)
+    }
+  }
   const walk = async (from: number, to: number, step: number) => {
+    if (opts.aiOnly) return walkAI(from, to, step)
     if (sam) return walkSam(from, to, step)
     let pt = { ...point }
     let extra: { x: number; y: number }[] = []

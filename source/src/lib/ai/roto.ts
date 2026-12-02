@@ -78,27 +78,34 @@ export async function runRotoObject(a: RotoAction, onProgress: (msg: string) => 
   // one AI keyframe every ~0.75 s (max 10) so the tracking is re-anchored often
   const k = clip.kind === 'video' ? Math.min(10, Math.max(2, Math.ceil(span / 0.75))) : 1
   const times = Array.from({ length: k }, (_, i) => src0 + (k === 1 ? 0 : (span - 0.04) * i / (k - 1)))
+  const mode = a.mode ?? 'cutout'
+  // generic subject ("the character", "remove the background") → pure AI matte on every frame
+  const generic = !a.target || /^(the )?(main )?(character|person|subject|personaje|persona|chica|chico|fondo|background)s?$/i.test(a.target.trim())
+  let n: number, nAnchors = 0
+  if (generic && mode !== 'recolor') {
+    n = await bakeCutout(s.doc, clip, { x: 0.5, y: 0.5 }, src0, p => onProgress(`IA analizando cuadro por cuadro… ${Math.round(p * 100)}%`), () => false, { aiOnly: true, maxD: 1024, onStatus: onProgress })
+  } else {
   onProgress('Mirando el clip…')
   const frames = await grabFrames(clip, times)
   onProgress(`Ubicando "${a.target}"…`)
   const anchors = (await locate(frames, a.target)).filter(x => x.pts.length)
   if (!anchors.length) throw new Error(`No encontré "${a.target}" en este clip`)
   const first = anchors[0]
-  const n = await bakeCutout(s.doc, clip, first.pts[0], first.t, p => onProgress(`Recortando… ${Math.round(p * 100)}%`), () => false, { anchors, maxD: 768, onStatus: onProgress })
-  const mode = a.mode ?? 'cutout'
+  nAnchors = anchors.length
+  n = await bakeCutout(s.doc, clip, first.pts[0], first.t, p => onProgress(`IA analizando cuadro por cuadro… ${Math.round(p * 100)}%`), () => false, { anchors, maxD: 1024, onStatus: onProgress })
+  }
   if (mode !== 'matte') {
     useEditorStore.getState().mutate(d => {
       const c = d.clips.find(x => x.id === a.clipId)
       if (!c) return
-      const type = mode === 'recolor' ? 'sx_char_recolor' : 'sx_cutout'
+      const type = mode === 'recolor' ? 'sx_char_recolor' : 'sx_ai_matte'
+      if (type === 'sx_ai_matte') c.effects = c.effects.filter(e => e.type !== 'sx_cutout')
       const def = EFFECT_MAP[type]
       let fx = c.effects.find(e => e.type === type)
-      if (!fx) { fx = { id: uid('fx'), type, enabled: true, params: Object.fromEntries(def.params.map(p => [p.key, p.default])), paramKeyframes: {} }; if (type === 'sx_cutout') c.effects.unshift(fx); else c.effects.push(fx) }
-      // the AI matte is already clean: no screen key / heavy morphology on top of it
-      if (type === 'sx_cutout') Object.assign(fx.params, { keyMode: 0, fill: 1, smooth: 1, grow: 0, feather: 0.06, choke: 0.5, decontam: 0.6, temporal: 0.25 })
+      if (!fx) { fx = { id: uid('fx'), type, enabled: true, params: Object.fromEntries(def.params.map(p => [p.key, p.default])), paramKeyframes: {} }; if (type === 'sx_ai_matte') c.effects.unshift(fx); else c.effects.push(fx) }
       if (mode === 'recolor' && a.recolor) for (const [kk, v] of Object.entries(a.recolor)) if (Number.isFinite(v)) fx.params[kk] = v
     })
   }
   playbackEngine.clearCache()
-  return `Roto de "${a.target}" listo (${n} cuadros, ${anchors.length} puntos de control IA).`
+  return `Fondo quitado con IA: ${n} cuadros analizados uno por uno${nAnchors ? ` (${nAnchors} puntos de control para "${a.target}")` : ''}.`
 }

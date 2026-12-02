@@ -425,6 +425,23 @@ const EFFECTS: PackEffect[] = [
       gl_FragColor=vec4(mix(c.rgb,im,u_p_amount),c.a); }` }],
   },
   {
+    def: {
+      type: 'sx_ai_matte', name: 'AI Background Removal', category: 'anime',
+      description: 'Removes the background with the AI matte exactly as the AI made it (frame-by-frame BiRefNet). No keyer, no colour changes.',
+      params: [
+        P('choke', 'Edge Threshold', 0.05, 0.95, 0.01, 0.5), P('soft', 'Edge Softness', 0.01, 0.5, 0.01, 0.2),
+        P('invert', 'Invert (keep background)', 0, 1, 1, 0), P('view', 'View (0 Final · 1 Matte)', 0, 1, 1, 0),
+      ],
+    },
+    passes: [
+      { input: 'orig', aux: 'matte', fs: HEAD + `uniform float u_p_choke, u_p_soft, u_p_invert, u_p_view;
+      void main(){ vec4 c=T(u_orig,v_uv); float m=T(u_aux,v_uv).r;
+        float a=smoothstep(u_p_choke-u_p_soft,u_p_choke+u_p_soft,m); if(u_p_invert>0.5) a=1.0-a;
+        if(u_p_view>0.5){ gl_FragColor=vec4(vec3(a),1.0); return; }
+        gl_FragColor=vec4(c.rgb,c.a*a); }` },
+    ],
+  },
+  {
     // AI cut-out refined like a keyer (Keylight-style controls): matte morphology,
     // hole filling, edge smoothing, screen-colour key assist, spill suppression
     // and edge colour decontamination against the local background.
@@ -620,7 +637,7 @@ export class FxChain {
       if (!inst.enabled) continue
       const fx = BY_TYPE.get(inst.type)
       if (!fx) continue
-      if ((inst.type === 'sx_cutout' || inst.type === 'sx_char_recolor') && !extra.matte) continue // not baked yet → pass-through
+      if ((inst.type === 'sx_cutout' || inst.type === 'sx_char_recolor' || inst.type === 'sx_ai_matte') && !extra.matte) continue // not baked yet → pass-through
       const params: Record<string, number> = {}
       for (const pd of fx.def.params) params[pd.key] = evalEffectParam(inst, pd.key, localTime) ?? pd.default // older projects miss newer params
       const orig = cur
