@@ -15,7 +15,7 @@ export function loadBiRefNet(onProgress?: (p: number) => void) {
       tf.env.allowLocalModels = false // app:// answers unknown paths with index.html → would be parsed as the model config
       const base = new URL(`${BP}/ort/`, window.location.href).href
       const onnx = tf.env.backends.onnx as { wasm?: { wasmPaths?: unknown } }
-      if (onnx.wasm) onnx.wasm.wasmPaths = { mjs: base + 'ort-wasm-simd-threaded.jsep.mjs', wasm: base + 'ort-wasm-simd-threaded.jsep.wasm' }
+      if (onnx.wasm) onnx.wasm.wasmPaths = { mjs: base + 'ort-wasm-simd-threaded.asyncify.mjs', wasm: base + 'ort-wasm-simd-threaded.asyncify.wasm' }
       const files = new Map<string, number>()
       const progress_callback = (e: { status?: string; file?: string; progress?: number }) => {
         if (e.status === 'progress' && e.file) { files.set(e.file, (e.progress ?? 0) / 100); onProgress?.([...files.values()].reduce((a, b) => a + b, 0) / Math.max(1, files.size)) }

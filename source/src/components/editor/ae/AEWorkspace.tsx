@@ -41,7 +41,7 @@ import {
   newLayer, splitSelected, moveLayer, selectedClip, jumpKeyframe,
   setSelectedKeyEasing, deleteSelectedKeyframe, setWorkArea, clearWorkArea, layerToCTI, trimCompToWorkArea,
   saveFrameAs, pickAndImport, patchClip, copySelection, pasteClipboard, selectAllLayers, deleteSelectedLayers,
-  duplicateSelectedLayers, precomposeSelected, closeComp, selectedClips, toggleKeyAtCTI, newComposition, fitLayersToComp, workAreaToSelection,
+  duplicateSelectedLayers, precomposeSelected, closeComp, selectedClips, toggleKeyAtCTI, newComposition, fitLayersToComp, fitLayersToCompAxis, workAreaToSelection,
   importFiles, addAssetLayer, openSpecialFile,
 } from './aeActions'
 import {
@@ -291,6 +291,8 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         if (lower === 'e' && sh) return run(() => { for (const id of ids()) patchClip(id, c => { c.effects = [] }) })
         if (lower === 'r' && al) return run(() => { for (const id of ids()) patchClip(id, c => { c.reverse = !c.reverse }) })
         if (lower === 't' && al) return run(() => setDocks({ rightTab: 'speed', rightCollapsed: false }))
+        if (lower === 'h' && al && sh) return run(() => fitLayersToCompAxis('w'))
+        if (lower === 'g' && al && sh) return run(() => fitLayersToCompAxis('h'))
         if (lower === 'h' && al) return run(() => setSelectedKeyEasing('hold'))
         if (lower === 'f' && al) return run(() => fitLayersToComp())
         if (lower === 'b' && al) return run(() => workAreaToSelection())

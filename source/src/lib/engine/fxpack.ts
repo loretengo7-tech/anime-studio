@@ -426,6 +426,49 @@ const EFFECTS: PackEffect[] = [
   },
   {
     def: {
+      type: 'sx_bcc_wave', name: 'BCC Wave', category: 'distortion',
+      description: 'BCC-style wave warp: height along the wave, perpendicular height, wave width, speed, phase, angle, chaos and wave lighting.',
+      params: [
+        P('alphaOnly', 'Process Alpha Only', 0, 1, 1, 0),
+        P('height', 'Height', -200, 200, 0.1, 0), P('perp', 'Perpendicular Height', -200, 200, 0.1, 23),
+        P('width', 'Wave Width', 2, 1000, 0.5, 80), P('speed', 'Speed', -20, 20, 0.01, 1), P('phase', 'Phase', -3600, 3600, 0.5, 0),
+        P('angle', 'Wave Angle', -360, 360, 0.5, 45),
+        P('chaos', 'Chaos: Amount', 0, 1, 0.01, 0), P('chaosScale', 'Chaos: Frequency', 0.1, 10, 0.01, 1), P('chaosSpeed', 'Chaos: Speed', 0, 10, 0.01, 1),
+        P('light', 'Light: Intensity', 0, 2, 0.01, 0), P('lightAngle', 'Light: Angle', -360, 360, 0.5, 135),
+        P('pinL', 'Pinning: Left Edge', 0, 1, 1, 0), P('pinR', 'Pinning: Right Edge', 0, 1, 1, 0), P('pinT', 'Pinning: Top Edge', 0, 1, 1, 0), P('pinB', 'Pinning: Bottom Edge', 0, 1, 1, 0),
+        P('mix', 'Mix with Original', 0, 1, 0.01, 1),
+      ],
+    },
+    passes: [
+      { input: 'orig', fs: HEAD + `uniform float u_p_alphaOnly, u_p_height, u_p_perp, u_p_width, u_p_speed, u_p_phase, u_p_angle, u_p_chaos, u_p_chaosScale, u_p_chaosSpeed, u_p_light, u_p_lightAngle, u_p_pinL, u_p_pinR, u_p_pinT, u_p_pinB, u_p_mix;
+      float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }
+      void main(){
+        vec2 px = v_uv * u_res; float a = u_p_angle * 0.0174533;
+        vec2 dir = vec2(cos(a), sin(a)), nrm = vec2(-dir.y, dir.x);
+        float s = dot(px, dir);
+        float ph = 6.2831853 * (s / max(u_p_width, 1.0)) - u_time * u_p_speed * 6.2831853 + u_p_phase * 0.0174533;
+        float ch = u_p_chaos * (vn(px / (60.0 / u_p_chaosScale) + u_time * u_p_chaosSpeed) * 2.0 - 1.0) * 3.14159;
+        float w = sin(ph + ch), dw = cos(ph + ch);
+        // pinning: fade the displacement to 0 at pinned edges
+        float pin = 1.0;
+        if (u_p_pinL > 0.5) pin *= smoothstep(0.0, 0.15, v_uv.x);
+        if (u_p_pinR > 0.5) pin *= smoothstep(0.0, 0.15, 1.0 - v_uv.x);
+        if (u_p_pinT > 0.5) pin *= smoothstep(0.0, 0.15, 1.0 - v_uv.y);
+        if (u_p_pinB > 0.5) pin *= smoothstep(0.0, 0.15, v_uv.y);
+        vec2 off = (dir * u_p_height * w + nrm * u_p_perp * w) * pin;
+        vec2 uv = v_uv - off / u_res;
+        vec4 o = T(u_orig, v_uv), c = T(u_orig, uv);
+        if (u_p_alphaOnly > 0.5) c = vec4(o.rgb, c.a);
+        float la = u_p_lightAngle * 0.0174533;
+        float shade = dw * dot(dir, vec2(cos(la), sin(la))) * u_p_light * 0.35 * pin;
+        c.rgb = clamp(c.rgb + shade, 0.0, 1.0);
+        gl_FragColor = mix(o, c, u_p_mix);
+      }` },
+    ],
+  },
+  {
+    def: {
       type: 'sx_lens_blur', name: 'BCC Lens Blur', category: 'stylize', heavy: true,
       description: 'Optical lens blur (bokeh): bright highlights bloom into iris-shaped discs instead of a gaussian smear.',
       params: [P('radius', 'Blur Radius', 0, 80, 0.5, 14), P('blades', 'Iris Blades (0 = round)', 0, 9, 1, 0), P('rotation', 'Iris Rotation', 0, 360, 1, 0),

@@ -71,7 +71,7 @@ export const BORIS_PACK: PackEntry[] = [
   e('BCC', 'Blur', 'BCC Gaussian Blur', [{ type: 'gaussian_blur', p: { amount: 10 } }]),
   e('BCC', 'Blur', 'BCC Tilt Shift', [{ type: 'tilt_shift' }]),
   e('BCC', 'Warp', 'BCC Turbulence', [{ type: 'turbulent_displace', p: { amount: 20, scale: 6, speed: 1 } }]),
-  e('BCC', 'Warp', 'BCC Wave', [{ type: 'wave_distortion', p: { amount: 16, frequency: 6, speed: 2 } }]),
+  e('BCC', 'Warp', 'BCC Wave', [{ type: 'sx_bcc_wave' }]),
   e('BCC', 'Warp', 'BCC Kaleido', [{ type: 'kaleido' }]),
   e('BCC', 'Warp', 'BCC Lens Distort', [{ type: 'sx_lens_distort', p: { amount: 0.4, zoom: 1.1, fringe: 0.4 } }]),
   e('BCC', 'Warp', 'BCC Shockwave', [{ type: 'sx_shockwave', p: { strength: 0.08, width: 0.1, chroma: 0.6 } }]),

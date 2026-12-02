@@ -856,6 +856,22 @@ export function fitLayersToComp() {
   })
 }
 
+/** Fit to Comp Width (Ctrl+Alt+Shift+H) / Height (Ctrl+Alt+Shift+G), keeping the aspect ratio. */
+export function fitLayersToCompAxis(axis: 'w' | 'h') {
+  const doc = st().doc
+  const { width: W, height: H } = doc.composition
+  for (const c of selectedClips()) {
+    const a = 'assetId' in c ? doc.assets.find(x => x.id === (c as { assetId: string }).assetId) : null
+    const sw = a?.width || W, sh = a?.height || H
+    const fit = Math.min(W / sw, H / sh) // scale 1 = contain-fit
+    const sc = axis === 'w' ? (W / sw) / fit : (H / sh) / fit
+    patchClip(c.id, x => {
+      x.x = 0; x.y = 0; x.rotation = 0; x.anchorX = 0; x.anchorY = 0; x.scale = sc
+      x.keyframes = x.keyframes.filter(k => !['x', 'y', 'scale', 'rotation', 'anchorX', 'anchorY'].includes(k.property))
+    })
+  }
+}
+
 /** Composition > Work Area to selected layers (Ctrl+Alt+B). */
 export function workAreaToSelection() {
   const cs = selectedClips()
