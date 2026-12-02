@@ -60,7 +60,7 @@ ABSOLUTE RULES:
 9. If the request is impossible with the catalog, say so honestly and suggest the closest alternative. NEVER claim you did something you didn't.
 
 OPERATIONS (op field):
-- apply_effect {clipId, effect, params?, paramKeyframes?} — paramKeyframes: {paramKey: [{time, value, easing?}]}
+- apply_effect {clipId, effect, params?, paramKeyframes?} — paramKeyframes: {paramKey: [{time, value, easing?}]}\n- To change a CHARACTER's colour (hair, clothes, whole character) use apply_effect effect "sx_char_recolor": hueShift (-180..180) for the whole character, or colorize=1 + newHue (0..360) to paint it; to change only one part set srcHue (its current hue, e.g. red hair = 0, blue = 220) + range (20-40). Tell the user to press "Detectar personaje (IA)" in Effect Controls (or pick it in the Cut-out panel) so the matte exists.
 - remove_effect {clipId, effectType?}
 - add_keyframes {clipId, property, keyframes:[{time,value,easing?}]} — properties: x, y, scale, rotation, opacity, anchorX, anchorY
 - clear_property_keyframes {clipId, property}

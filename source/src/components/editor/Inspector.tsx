@@ -567,6 +567,7 @@ export function Inspector() {
               )
             })}
             {fx.type === 'twixtor' && clip.kind === 'video' && <TwixtorVectors clip={clip as VideoClip} fx={fx} />}
+            {fx.type === 'sx_char_recolor' && <RecolorDetect clipId={clip.id} />}
           </div>
         )
       })}
@@ -592,6 +593,31 @@ function TwixtorVectors({ clip, fx }: { clip: VideoClip; fx: EffectInstance }) {
   return (
     <div className="mt-1">
       <button className="w-full text-[11px] py-1 rounded" style={{ background: 'var(--ae-accent)', color: '#fff' }} onClick={() => void run()}>Analizar Motion Vectors</button>
+      {msg && <div className="text-[10px] text-zinc-500 mt-1">{msg}</div>}
+    </div>
+  )
+}
+
+/** Recolor: bake the character matte (MediaPipe) at the frame centre without cutting the layer out. */
+function RecolorDetect({ clipId }: { clipId: string }) {
+  const [msg, setMsg] = useState('')
+  const run = async () => {
+    const { bakeCutout, hasMatte } = await import('@/lib/engine/cutout')
+    const { clipSourceTime } = await import('@/lib/engine/speed')
+    const s = useEditorStore.getState()
+    const c = s.doc.clips.find(k => k.id === clipId)
+    if (!c) return
+    const local = Math.max(0, Math.min(c.duration, playbackEngine.currentTime - c.start))
+    const st = c.kind === 'video' ? clipSourceTime(c as VideoClip, local) : 0
+    try {
+      const n = await bakeCutout(s.doc, c, { x: 0.5, y: 0.45 }, st, p => setMsg(`Detectando personaje… ${Math.round(p * 100)}%`), () => false, { merge: hasMatte(clipId) })
+      playbackEngine.clearCache()
+      setMsg(`Personaje detectado (${n} cuadros). Para afinar, usá el panel Cut-out (tocá el personaje / agregá zonas).`)
+    } catch (e) { setMsg('Error: ' + (e instanceof Error ? e.message : String(e))) }
+  }
+  return (
+    <div className="mt-1">
+      <button className="w-full text-[11px] py-1 rounded" style={{ background: 'var(--ae-accent)', color: '#fff' }} onClick={() => void run()}>Detectar personaje (IA)</button>
       {msg && <div className="text-[10px] text-zinc-500 mt-1">{msg}</div>}
     </div>
   )

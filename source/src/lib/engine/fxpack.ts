@@ -429,6 +429,34 @@ const EFFECTS: PackEffect[] = [
     // hole filling, edge smoothing, screen-colour key assist, spill suppression
     // and edge colour decontamination against the local background.
     def: {
+      type: 'sx_char_recolor', name: 'AI Character Recolor', category: 'anime',
+      description: 'Changes the colour of the character only (uses the AI Cut-out matte). Hue shift the whole character, or pick a source colour (hair, eyes, clothes) and replace just that.',
+      params: [
+        P('hueShift', 'Hue Shift', -180, 180, 1, 0), P('sat', 'Saturation', 0, 2, 0.01, 1), P('bright', 'Brightness', 0.3, 2, 0.01, 1),
+        P('colorize', 'Colorize (0/1)', 0, 1, 1, 0), P('newHue', 'Target Hue', 0, 360, 1, 200),
+        P('srcHue', 'Source Hue (only this colour)', 0, 360, 1, 0), P('range', 'Source Range (0 = whole char)', 0, 180, 1, 0),
+        P('soft', 'Edge Softness', 0.01, 0.5, 0.01, 0.15), P('invert', 'Apply to Background', 0, 1, 1, 0), P('mix', 'Mix', 0, 1, 0.01, 1),
+      ],
+    },
+    passes: [
+      { fs: BLUR, scale: 0.5, input: 'matte', dir: [1, 0], radius: () => 2 },
+      { fs: BLUR, scale: 0.5, dir: [0, 1], radius: () => 2 },
+      { input: 'orig', aux: 1, fs: HEAD + `uniform float u_p_hueShift, u_p_sat, u_p_bright, u_p_colorize, u_p_newHue, u_p_srcHue, u_p_range, u_p_soft, u_p_invert, u_p_mix;
+      vec3 rgb2hsv(vec3 c){ vec4 K=vec4(0.0,-1.0/3.0,2.0/3.0,-1.0); vec4 p=mix(vec4(c.bg,K.wz),vec4(c.gb,K.xy),step(c.b,c.g)); vec4 q=mix(vec4(p.xyw,c.r),vec4(c.r,p.yzx),step(p.x,c.r)); float d=q.x-min(q.w,q.y); float e=1.0e-10; return vec3(abs(q.z+(q.w-q.y)/(6.0*d+e)),d/(q.x+e),q.x); }
+      void main(){
+        vec4 c=T(u_orig,v_uv); float m=T(u_aux,v_uv).r;
+        float a=smoothstep(0.5-u_p_soft,0.5+u_p_soft,m); if(u_p_invert>0.5) a=1.0-a;
+        vec3 h=rgb2hsv(c.rgb);
+        if(u_p_range>0.5){ float dh=abs(fract(h.x-u_p_srcHue/360.0+0.5)-0.5)*360.0; a*=(1.0-smoothstep(u_p_range*0.6,u_p_range,dh))*smoothstep(0.08,0.2,h.y); }
+        vec3 n=h; n.x=u_p_colorize>0.5 ? u_p_newHue/360.0 : fract(h.x+u_p_hueShift/360.0);
+        if(u_p_colorize>0.5) n.y=max(n.y,0.55);
+        n.y=clamp(n.y*u_p_sat,0.0,1.0); n.z=clamp(n.z*u_p_bright,0.0,1.0);
+        gl_FragColor=vec4(mix(c.rgb,hsv2rgb(n),a*u_p_mix),c.a);
+      }` },
+    ],
+  },
+  {
+    def: {
       type: 'sx_cutout', name: 'AI Cut-out', category: 'anime',
       description: 'Character cut-out from the AI matte. Bake it in the Cut-out panel (tap the character), then refine it here like a chroma key.',
       params: [
@@ -592,7 +620,7 @@ export class FxChain {
       if (!inst.enabled) continue
       const fx = BY_TYPE.get(inst.type)
       if (!fx) continue
-      if (inst.type === 'sx_cutout' && !extra.matte) continue // not baked yet → pass-through
+      if ((inst.type === 'sx_cutout' || inst.type === 'sx_char_recolor') && !extra.matte) continue // not baked yet → pass-through
       const params: Record<string, number> = {}
       for (const pd of fx.def.params) params[pd.key] = evalEffectParam(inst, pd.key, localTime) ?? pd.default // older projects miss newer params
       const orig = cur
