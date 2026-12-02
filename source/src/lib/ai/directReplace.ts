@@ -198,7 +198,9 @@ function speedFactor(preset: string, highFps: boolean): number {
 }
 function remapKeys(preset: string, intensity: number, len: number, src0: number, srcLen: number, compFps: number) {
   const tr = generateVelocityPreset(preset === 'none' ? 'linear' : preset, srcLen, intensity)
-  const n = preset === 'none' || preset === 'smooth_slow' || preset === 'twixtor_slow' ? 1 : 12
+  // like the editors do it by hand: 2 Time Remap keys (start / end dragged out) = an even, smooth slow-mo;
+  // only real speed-ramp presets get the curve
+  const n = /ramp|velocity|hit|crash/.test(preset) ? 6 : 1
   const f = 1 / Math.max(1, compFps)
   const out: { id: string; time: number; value: number; easing: 'linear' | 'easeInOut' }[] = []
   for (let i = 0; i <= n; i++) {
