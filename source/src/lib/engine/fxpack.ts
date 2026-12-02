@@ -651,6 +651,115 @@ const EFFECTS: PackEffect[] = [
   },
 ]
 
+// ------------------------------------------------------------- Sapphire-style wipes + BCC Ripple Dissolve
+// One shared transition shader; each wipe picks its pattern. Wipe Percent 0 = layer fully visible, 100 = gone
+// (keyframe it). Border + edge glow, softness, invert, transparent background — like the Sapphire controls.
+const WIPES: [string, number, Record<string, number>][] = [
+  ['Blobs', 0, { freq: 3 }], ['Bubble', 1, { freq: 5 }], ['Cells', 2, { freq: 8 }], ['Checker', 3, { freq: 8 }],
+  ['Circle', 4, {}], ['Clock', 5, {}], ['Clouds', 6, { freq: 2 }], ['Diffuse', 7, { freq: 60 }], ['Dots', 8, { freq: 12 }],
+  ['DoubleWedge', 9, {}], ['Flux', 10, { freq: 3 }], ['FourWedges', 11, {}], ['Line', 12, {}], ['Moire', 13, { freq: 20 }],
+  ['Pixelate', 14, { freq: 24 }], ['Plasma', 15, { freq: 3 }], ['Pointalize', 16, { freq: 30 }], ['Rectangle', 17, {}],
+  ['Rings', 18, { freq: 8 }], ['Star', 19, { freq: 5 }], ['Stripes', 20, { freq: 10 }], ['Tiles', 21, { freq: 10 }],
+  ['Weave', 22, { freq: 10 }], ['Wedge', 23, {}],
+]
+const WIPE_FS = HEAD + `uniform float u_p_mode, u_p_percent, u_p_soft, u_p_cx, u_p_cy, u_p_angle, u_p_freq, u_p_rot, u_p_seed, u_p_border, u_p_bhue, u_p_bsat, u_p_bbright, u_p_glow, u_p_invert, u_p_speed;
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7)) + u_p_seed * 17.13) * 43758.5453); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h21(i),h21(i+vec2(1.0,0.0)),f.x), mix(h21(i+vec2(0.0,1.0)),h21(i+vec2(1.0,1.0)),f.x), f.y); }
+float fbm(vec2 p){ float a=0.5, s=0.0; for(int i=0;i<5;i++){ s+=a*vn(p); p*=2.03; a*=0.5; } return s; }
+vec3 vor(vec2 p){ vec2 i=floor(p); float d=9.0; vec2 id=vec2(0.0); for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 g=vec2(float(x),float(y)); vec2 o=vec2(h21(i+g),h21(i+g+3.7)); float dd=length(g+o-fract(p)); if(dd<d){ d=dd; id=i+g; } } return vec3(d, id); }
+// pattern value 0..1: pixels with a lower value disappear first
+float pat(vec2 uv){
+  float asp=u_res.x/u_res.y; vec2 c=vec2(u_p_cx,u_p_cy); vec2 q=uv-c; q.x*=asp;
+  float a=u_p_rot*0.0174533; q=mat2(cos(a),sin(a),-sin(a),cos(a))*q;
+  float r=length(q), th=atan(q.y,q.x), F=max(u_p_freq,0.5), m=u_p_mode;
+  vec2 p=vec2(uv.x*asp,uv.y);
+  if(m<0.5) return fbm(p*F);
+  if(m<1.5){ vec3 v=vor(p*F); return clamp(v.x*1.2,0.0,1.0)*0.5+h21(v.yz)*0.5; }
+  if(m<2.5) return h21(vor(p*F).yz);
+  if(m<3.5){ vec2 g=floor(p*F); float ch=mod(g.x+g.y,2.0); return clamp((fract(p.x*F)+fract(p.y*F))*0.25+ch*0.5,0.0,1.0); }
+  if(m<4.5) return clamp(r/0.8,0.0,1.0);
+  if(m<5.5) return fract((th+3.14159)/6.28318 + 0.25);
+  if(m<6.5) return fbm(p*F*0.7+vec2(0.0,u_time*0.05*u_p_speed));
+  if(m<7.5) return h21(floor(uv*u_res/max(1.0,120.0/F)));
+  if(m<8.5){ vec2 g=fract(p*F)-0.5; return clamp(length(g)/0.707,0.0,1.0); }
+  if(m<9.5) return abs(th)/3.14159;
+  if(m<10.5) return fbm(p*F+vec2(fbm(p*F+u_time*0.2*u_p_speed),fbm(p*F-u_time*0.2*u_p_speed))*1.5);
+  if(m<11.5) return abs(mod(th,1.5708)-0.7854)/0.7854;
+  if(m<12.5){ float an=u_p_angle*0.0174533; vec2 d=vec2(cos(an),sin(an)); vec2 uu=uv-0.5; uu.x*=asp; return clamp(dot(uu,d)/(0.5*(abs(d.x)*asp+abs(d.y)))*0.5+0.5,0.0,1.0); }
+  if(m<13.5){ vec2 c2=c+vec2(0.17,0.11); vec2 q2=uv-c2; q2.x*=asp; return 0.5+0.5*sin(r*F*6.28)*sin(length(q2)*F*6.28); }
+  if(m<14.5){ vec2 g=floor(uv*F*vec2(asp,1.0)); return h21(g); }
+  if(m<15.5) return 0.5+0.25*(sin(p.x*F*3.0+u_time*u_p_speed)+sin((p.y*F*2.0+p.x*F)*1.3-u_time*u_p_speed*0.7));
+  if(m<16.5) return h21(vor(p*F).yz)*0.85+vor(p*F).x*0.15;
+  if(m<17.5) return clamp(max(abs(q.x)/asp*asp/0.9*1.0, abs(q.y)/0.5),0.0,1.0);
+  if(m<18.5){ float k=r*F; return clamp((fract(k)+floor(k)/F*0.0)*0.6+mod(floor(k),2.0)*0.4,0.0,1.0); }
+  if(m<19.5){ float n=max(3.0,floor(F)); float s=cos(3.14159/n)/cos(mod(th,6.28318/n)-3.14159/n); return clamp(r/(0.8*mix(0.55,1.0,s)),0.0,1.0); }
+  if(m<20.5){ float an=u_p_angle*0.0174533; float t=dot(uv-0.5,vec2(-sin(an),cos(an)))*F; float lane=mod(floor(t),2.0); float x=dot(uv-0.5,vec2(cos(an),sin(an)))+0.5; return lane>0.5?x:1.0-x; }
+  if(m<21.5){ vec2 g=floor(p*F); return h21(g)*0.8+0.2*fract(p.x*F); }
+  if(m<22.5){ vec2 g=floor(p*F); float hz=mod(g.x+g.y,2.0); return hz>0.5? fract(p.x*F/4.0+g.y*0.25) : fract(p.y*F/4.0+g.x*0.25); }
+  float an=u_p_angle*0.0174533; return fract((th-an)/6.28318+1.0);
+}
+void main(){
+  vec4 o=T(u_orig,v_uv);
+  float v=pat(v_uv); if(u_p_invert>0.5) v=1.0-v;
+  float pr=u_p_percent/100.0; float sw=max(u_p_soft,0.001);
+  float th=pr*(1.0+sw)-sw*0.5;               // so 0% = fully on, 100% = fully off with any softness
+  float a=smoothstep(th-sw*0.5, th+sw*0.5, v);
+  // border + glow on the wipe edge
+  float e=1.0-smoothstep(0.0, max(u_p_border,0.0001), abs(v-th));
+  e*=step(0.001,pr)*step(pr,0.999);
+  vec3 bc=hsv2rgb(vec3(u_p_bhue/360.0,u_p_bsat,1.0))*u_p_bbright;
+  vec3 col=o.rgb+bc*e*(1.0+u_p_glow);
+  gl_FragColor=vec4(clamp(col,0.0,1.0), o.a*max(a, e*clamp(u_p_bbright,0.0,1.0)));
+}`
+for (const [name, mode, d] of WIPES) {
+  EFFECTS.push({
+    def: {
+      type: `sx_wipe_${name.toLowerCase()}`, name: `S_Wipe${name}`, category: 'stylize',
+      description: `Sapphire-style ${name} wipe transition. Keyframe Wipe Percent 0 → 100 to wipe the layer out.`,
+      params: [
+        P('percent', 'Wipe Percent', 0, 100, 0.1, 0), P('soft', 'Edge Softness', 0, 1, 0.01, 0.1),
+        P('cx', 'Wipe Center X', -0.5, 1.5, 0.001, 0.5), P('cy', 'Wipe Center Y', -0.5, 1.5, 0.001, 0.5),
+        P('angle', 'Wipe Angle', -360, 360, 0.5, 0), P('rot', 'Rotate', -360, 360, 0.5, 0),
+        P('freq', 'Frequency / Scale', 0.5, 100, 0.1, d.freq ?? 4), P('seed', 'Seed', 0, 100, 1, 0), P('speed', 'Speed', 0, 10, 0.01, 1),
+        P('border', 'Border Width', 0, 0.3, 0.001, 0.02), P('bbright', 'Border Brightness', 0, 4, 0.01, 1),
+        P('bhue', 'Border Hue', 0, 360, 1, 200), P('bsat', 'Border Saturation', 0, 1, 0.01, 0.4), P('glow', 'Edge Glow', 0, 4, 0.01, 0.5),
+        P('invert', 'Invert', 0, 1, 1, 0),
+      ],
+    },
+    passes: [{ input: 'orig', fs: WIPE_FS.replace('uniform float u_p_mode, ', 'uniform float ').split('u_p_mode').join(`${mode}.0`) }],
+  })
+}
+EFFECTS.push({
+  def: {
+    type: 'sx_bcc_ripple_dissolve', name: 'BCC Ripple Dissolve', category: 'stylize',
+    description: 'BCC Ripple Dissolve: the layer ripples like water while it dissolves away. Keyframe Completion 0 → 100.',
+    params: [
+      P('completion', 'Completion', 0, 100, 0.1, 0), P('amp', 'Ripple Amplitude', 0, 100, 0.5, 20), P('freq', 'Ripple Frequency', 0.5, 60, 0.1, 12),
+      P('speed', 'Ripple Speed', -20, 20, 0.01, 4), P('cx', 'Center X', -0.5, 1.5, 0.001, 0.5), P('cy', 'Center Y', -0.5, 1.5, 0.001, 0.5),
+      P('dissolveScale', 'Dissolve Grain', 1, 200, 0.5, 40), P('soft', 'Dissolve Softness', 0, 1, 0.01, 0.25),
+      P('fromCenter', 'Dissolve From Center', 0, 1, 0.01, 0.5), P('light', 'Ripple Light', 0, 2, 0.01, 0.4),
+    ],
+  },
+  passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_completion, u_p_amp, u_p_freq, u_p_speed, u_p_cx, u_p_cy, u_p_dissolveScale, u_p_soft, u_p_fromCenter, u_p_light;
+    float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(h21(i),h21(i+vec2(1.0,0.0)),f.x), mix(h21(i+vec2(0.0,1.0)),h21(i+vec2(1.0,1.0)),f.x), f.y); }
+    void main(){
+      float pr=u_p_completion/100.0; float asp=u_res.x/u_res.y;
+      vec2 q=v_uv-vec2(u_p_cx,u_p_cy); q.x*=asp; float r=length(q);
+      float env=sin(pr*3.14159);                    // ripples peak mid-transition
+      float w=sin(r*u_p_freq*6.28318 - u_time*u_p_speed*6.28318);
+      vec2 dirv = r>1e-4 ? q/r : vec2(0.0); dirv.x/=asp;
+      vec2 uv=v_uv + dirv*w*u_p_amp*env/u_res.y;
+      vec4 c=T(u_orig,uv);
+      c.rgb=clamp(c.rgb + cos(r*u_p_freq*6.28318 - u_time*u_p_speed*6.28318)*u_p_light*0.25*env, 0.0, 1.0);
+      float n=vn(v_uv*u_res/max(1.0,400.0/u_p_dissolveScale))*0.7+vn(v_uv*u_res/12.0)*0.3;
+      float v=mix(n, 1.0-clamp(r/0.8,0.0,1.0), u_p_fromCenter*0.6);
+      float sw=max(u_p_soft,0.001); float th=pr*(1.0+sw)-sw*0.5;
+      float a=smoothstep(th-sw*0.5, th+sw*0.5, v);
+      gl_FragColor=vec4(c.rgb, c.a*a);
+    }` }],
+})
+
 export const FX_PACK_DEFS: EffectDef[] = EFFECTS.map(e => ({ ...e.def, pack: 'Studio FX' }))
 const BY_TYPE = new Map(EFFECTS.map(e => [e.def.type, e]))
 export function isPackEffect(type: string) { return BY_TYPE.has(type) }
