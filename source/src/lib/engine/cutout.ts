@@ -117,7 +117,8 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
   let sam: typeof import('./sam2') | null = null
   if (!opts.aiOnly) try { sam = await import('./sam2'); opts.onStatus?.('Cargando SAM 2…'); await sam.loadSam2(p => opts.onStatus?.(`Descargando SAM 2… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('SAM2 unavailable, using MediaPipe', e); sam = null }
   let bir: typeof import('./birefnet') | null = null
-  if (opts.refine !== false) { try { bir = await import('./birefnet'); opts.onStatus?.('Cargando IA de recorte (BiRefNet)…'); await bir.loadBiRefNet(p => opts.onStatus?.(`Descargando IA de recorte… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('BiRefNet unavailable', e); bir = null } }
+  let birErr = ''
+  if (opts.refine !== false) { try { bir = await import('./birefnet'); opts.onStatus?.('Cargando IA de recorte (BiRefNet)…'); await bir.loadBiRefNet(p => opts.onStatus?.(`Descargando IA de recorte… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('BiRefNet unavailable', e); birErr = e instanceof Error ? e.message : String(e); bir = null } }
   // SAM picks WHICH subject; BiRefNet draws the fine edge; cleanMatte removes stains / holes
   const refineMask = async (cv: HTMLCanvasElement, w: number, h: number, sm: Uint8Array | null) => {
     if (!bir) return sm ?? new Uint8Array(w * h)
@@ -127,7 +128,7 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
     for (let i = 0; i < a.length; i++) a[i] = Math.min(a[i], gate[i])
     return bir.cleanMatte(a, w, h, sm)
   }
-  if (opts.aiOnly && !bir) throw new Error('La IA de recorte (BiRefNet) no pudo cargarse')
+  if (opts.aiOnly && !bir) throw new Error('La IA de recorte (BiRefNet) no pudo cargarse: ' + birErr)
   const seg = (sam || opts.aiOnly) ? null as never : await getSegmenter()
   const MAXD = opts.maxD ?? 512
   const prev = opts.merge ? mattes.get(clip.id) : undefined
