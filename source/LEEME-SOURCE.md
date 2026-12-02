@@ -22,7 +22,7 @@
 
 **Seguridad (app de PC)**: renderer con sandbox, CSP, sin navegación fuera de la app, links solo https, permisos limitados, se quitó el proxy `as:http`, arreglado el chequeo de ruta del servidor `app://`.
 
-**Pendiente de publicar en Supabase (código en el repo, no aplicado)**: migración `20261202120000_roles_and_bug_reports.sql` y la función `ai` con cuotas por rango y límite por minuto.
+**Publicado en Supabase el 2026-12-02**: migración `20261202120000_roles_and_bug_reports.sql` y la función `ai` con cuotas por rango y límite por minuto.
 
 ## v25 — Cuentas y IA de pago (Pro) con Supabase
 

@@ -1,5 +1,5 @@
 -- AnimeStudio: staff/tester ranks and in-app bug reports.
--- NOT applied yet — apply with the Supabase connector or `supabase db push`.
+-- Applied to the project on 2026-12-02 (Supabase connector).
 --
 -- Ranks (profiles.role):
 --   owner  — project lead: everything, no AI limits
