@@ -169,6 +169,8 @@ uniform float u_gridSpacing, u_gridOpacity, u_gridGlow;
 
 // ---- time
 uniform float u_echoDecay, u_echoX, u_echoY;
+uniform float u_fbMode, u_fbInt, u_fbHue, u_fbSat;
+vec3 fbBlend(vec3 c, vec3 p, float k){ p = p * mix(vec3(1.0), clamp(abs(fract(u_fbHue/360.0 + vec3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0), u_fbSat) * k * u_fbInt; if (u_fbMode < 0.5) return max(c, p); if (u_fbMode < 1.5) return c + p; return 1.0 - (1.0 - c) * (1.0 - clamp(p, 0.0, 1.0)); }
 uniform float u_shakeIntensity, u_shakeFreq, u_shakeRot;
 uniform float u_shakeMB; // motion blur: shutter time (s) for the camera-shake jitter, 0 = off
 
@@ -900,13 +902,13 @@ void main() {
   vec2 fboUv = clamp(v_clip.xy / v_clip.z * 0.5 + 0.5, vec2(0.0), vec2(1.0));
   if (u_efEnabled > 0.5 && u_trailsDecay > 0.001) {
     vec3 prevCol = texture2D(u_prev, fboUv).rgb;
-    col = max(col, prevCol * u_trailsDecay);
+    col = fbBlend(col, prevCol, u_trailsDecay);
   }
   // motion echo (directional feedback)
   if (u_efEnabled > 0.5 && u_echoDecay > 0.05) {
     vec2 eo = vec2(u_echoX, -u_echoY) * px * 3.0;
     vec3 prevCol = texture2D(u_prev, clamp(fboUv + eo, vec2(0.001), vec2(0.999))).rgb;
-    col = max(col, prevCol * u_echoDecay);
+    col = fbBlend(col, prevCol, u_echoDecay);
   }
   if (u_efEnabled > 0.5) {
     // lens flare
@@ -1137,6 +1139,7 @@ export interface LayerUniforms {
   gridSpacing: number; gridOpacity: number; gridGlow: number
   // time
   echoDecay: number; echoX: number; echoY: number
+  fbMode: number; fbInt: number; fbHue: number; fbSat: number
   shakeIntensity: number; shakeFreq: number; shakeRot: number; shakeMB: number
   // lighting extra
   bloomThresh: number; bloomIntensity: number
@@ -1202,6 +1205,7 @@ export function blankUniforms(): LayerUniforms {
     auroraIntensity: 0, auroraHue: 150, auroraSpeed: 0.8,
     gridSpacing: 32, gridOpacity: 0, gridGlow: 0.4,
     echoDecay: 0, echoX: -14, echoY: 0,
+    fbMode: 0, fbInt: 1, fbHue: 0, fbSat: 0,
     shakeIntensity: 0, shakeFreq: 12, shakeRot: 0.8, shakeMB: 0,
     bloomThresh: 0.5, bloomIntensity: 0,
     godIntensity: 0, godX: -0.3, godY: 0.4, godRays: 10,
@@ -1238,7 +1242,7 @@ export function computeLayerUniforms(clip: Clip, localTime: number, out: LayerUn
       case 'gaussian_blur': u.blurRadius = Math.max(u.blurRadius, v('amount')); break
       case 'zoom_blur': u.zoomBlur = Math.max(u.zoomBlur, v('amount')); break
       case 'radial_blur': u.radialBlur = Math.max(u.radialBlur, v('amount')); break
-      case 'motion_trails': u.trailsDecay = v('decay'); break
+      case 'motion_trails': u.trailsDecay = v('decay'); u.fbMode = v('blend'); u.fbInt = v('intensity'); u.fbHue = v('tintHue'); u.fbSat = v('tintSat'); break
       case 'glow': u.glowThreshold = v('threshold'); u.glowIntensity = v('intensity'); u.glowRadius = v('radius'); break
       case 'aura': u.auraThreshold = v('threshold'); u.auraIntensity = v('intensity'); u.auraHue = v('hue'); u.auraPulse = v('pulse'); break
       case 'lens_flare': u.flareX = v('x'); u.flareY = v('y'); u.flareIntensity = v('intensity'); u.flareStreak = v('streak'); break
@@ -1300,7 +1304,7 @@ export function computeLayerUniforms(clip: Clip, localTime: number, out: LayerUn
       case 'aurora_waves': u.auroraIntensity = v('intensity'); u.auroraHue = v('hue'); u.auroraSpeed = v('speed'); break
       case 'grid_overlay': u.gridSpacing = v('spacing'); u.gridOpacity = v('opacity'); u.gridGlow = v('glow'); break
       // ---- time
-      case 'motion_echo': u.echoDecay = v('decay'); u.echoX = v('offsetX'); u.echoY = v('offsetY'); break
+      case 'motion_echo': u.echoDecay = v('decay'); u.echoX = v('offsetX'); u.echoY = v('offsetY'); u.fbMode = v('blend'); u.fbInt = v('intensity'); u.fbHue = v('tintHue'); u.fbSat = v('tintSat'); break
       case 'camera_shake': u.shakeIntensity = v('intensity'); u.shakeFreq = v('frequency'); u.shakeRot = v('rotation'); break
       // ---- lighting extra
       case 'soft_bloom': u.bloomThresh = v('threshold'); u.bloomIntensity = v('intensity'); break
@@ -2663,7 +2667,7 @@ export class Compositor {
     f('u_auroraIntensity', u.auroraIntensity); f('u_auroraHue', u.auroraHue); f('u_auroraSpeed', u.auroraSpeed)
     f('u_gridSpacing', u.gridSpacing); f('u_gridOpacity', u.gridOpacity); f('u_gridGlow', u.gridGlow)
     // time
-    f('u_echoDecay', u.echoDecay); f('u_echoX', u.echoX); f('u_echoY', u.echoY)
+    f('u_echoDecay', u.echoDecay); f('u_fbMode', u.fbMode); f('u_fbInt', u.fbInt); f('u_fbHue', u.fbHue); f('u_fbSat', u.fbSat); f('u_echoX', u.echoX); f('u_echoY', u.echoY)
     f('u_shakeIntensity', u.shakeIntensity); f('u_shakeFreq', u.shakeFreq); f('u_shakeRot', u.shakeRot); f('u_shakeMB', u.shakeMB)
     // lighting extra
     f('u_bloomThresh', u.bloomThresh); f('u_bloomIntensity', u.bloomIntensity)

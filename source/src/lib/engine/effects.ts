@@ -115,6 +115,10 @@ export const EFFECT_DEFS: EffectDef[] = [
     description: 'Frame-echo trails via feedback buffer.',
     params: [
       { key: 'decay', label: 'Trail Persistence', min: 0, max: 0.95, step: 0.01, default: 0.6, uniform: 'decay' },
+      { key: 'intensity', label: 'Echo Intensity', min: 0, max: 2, step: 0.01, default: 1, uniform: 'fbInt' },
+      { key: 'blend', label: 'Echo Operator', min: 0, max: 2, step: 1, default: 0, uniform: 'fbMode', choices: ['Maximum', 'Add', 'Screen'] },
+      { key: 'tintHue', label: 'Echo Tint Hue', min: 0, max: 360, step: 1, default: 0, uniform: 'fbHue' },
+      { key: 'tintSat', label: 'Echo Tint Amount', min: 0, max: 1, step: 0.01, default: 0, uniform: 'fbSat' },
     ],
   },
 
@@ -512,6 +516,10 @@ export const EFFECT_DEFS: EffectDef[] = [
       { key: 'decay', label: 'Echo Persistence', min: 0.1, max: 0.95, step: 0.01, default: 0.65, uniform: 'echoDecay' },
       { key: 'offsetX', label: 'Echo Offset X (px)', min: -60, max: 60, step: 1, default: -14, uniform: 'echoX' },
       { key: 'offsetY', label: 'Echo Offset Y (px)', min: -60, max: 60, step: 1, default: 0, uniform: 'echoY' },
+      { key: 'intensity', label: 'Echo Intensity', min: 0, max: 2, step: 0.01, default: 1, uniform: 'fbInt' },
+      { key: 'blend', label: 'Echo Operator', min: 0, max: 2, step: 1, default: 0, uniform: 'fbMode', choices: ['Maximum', 'Add', 'Screen'] },
+      { key: 'tintHue', label: 'Echo Tint Hue', min: 0, max: 360, step: 1, default: 0, uniform: 'fbHue' },
+      { key: 'tintSat', label: 'Echo Tint Amount', min: 0, max: 1, step: 0.01, default: 0, uniform: 'fbSat' },
     ],
   },
   {
