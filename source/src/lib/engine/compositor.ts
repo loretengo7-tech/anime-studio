@@ -1457,6 +1457,7 @@ export class Compositor {
   compLutEnabled = false
   renderScale = 1
 
+  private pluginsUnsub: (() => void) | null = null
   attach(canvas: HTMLCanvasElement, captureSafe = false) {
     this.canvas = canvas
     // export contexts: never skip a video upload (every frame must be exact)
@@ -1472,13 +1473,25 @@ export class Compositor {
       preserveDrawingBuffer: captureSafe,
       powerPreference: 'high-performance',
     }
+    // a lost context (too many GL contexts after creating/switching projects)
+    // leaves the viewer white: release it and rebuild on restore
+    const anyCv = canvas as HTMLCanvasElement & { __glWired?: boolean }
+    if (!anyCv.__glWired) {
+      anyCv.__glWired = true
+      canvas.addEventListener('webglcontextlost', e => { e.preventDefault() }, false)
+      canvas.addEventListener('webglcontextrestored', () => {
+        if (this.canvas !== canvas) return
+        this.texCache.clear(); this.prevTex = null
+        try { this.attach(canvas, captureSafe) } catch { /* keep last */ }
+      }, false)
+    }
     this.gl = (canvas.getContext('webgl2', opts) || canvas.getContext('webgl', opts) || canvas.getContext('experimental-webgl', opts)) as WebGLRenderingContext
     if (!this.gl) throw new Error('WebGL not supported on this device')
     const gl = this.gl
     this.buildMainProgram()
     this.blitProg = this.buildProgram(VERT_SRC, BLIT_FRAG)
     // rebuild when plugin set changes (AE-style plugin hot-load)
-    onPluginsChanged(() => this.refreshProgram())
+    if (!this.pluginsUnsub) this.pluginsUnsub = onPluginsChanged(() => this.refreshProgram())
     // quad
     const vbo = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo)
@@ -1795,6 +1808,17 @@ export class Compositor {
     if (!this.gl) return
     for (const [k] of this.texCache) this.disposeTexture(k)
     if (this.prevTex) { this.gl.deleteTexture(this.prevTex); this.prevTex = null }
+    // nested-comp compositors each hold a WebGL context: free them, or they
+    // pile up across projects until the browser kills the viewer's context
+    for (const sub of this.subs.values()) sub.destroy()
+    this.subs.clear()
+  }
+
+  destroy() {
+    try { this.disposeAllTextures() } catch { /* ignore */ }
+    this.pluginsUnsub?.(); this.pluginsUnsub = null
+    try { (this.gl?.getExtension('WEBGL_lose_context'))?.loseContext() } catch { /* ignore */ }
+    this.gl = null
   }
 
   /**
