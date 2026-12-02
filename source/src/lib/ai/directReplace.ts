@@ -21,6 +21,8 @@ import { askClaude } from './aiClient'
 import { executeOperations } from '@/lib/engine/aiTools'
 import type { AIOperation } from '@/lib/engine/types'
 
+const SLOW_SRC = 0.5 // seconds of real footage per shot before the slow-mo stretch
+const CAMERA_MOVES = false // copying the template camera is off: the clips move through the slow-mo remap instead
 export const HIGH_FPS = 119.5
 
 export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean }
@@ -349,12 +351,14 @@ export async function directReplace(
     const g = groups[k]
     const p = prof[g % prof.length]
     const asset = p.asset
-    const high = asset.kind === 'video' && (asset.fps || 0) >= HIGH_FPS
     const len = Math.max(1 / fps, seg.end - seg.start)
+    // every video clip gets the slow-motion routine: a short real moment (~0.5 s) stretched over the
+    // whole shot by Twixtor (interpolated frames = smooth) + Time Remap on the outer pre-comp
+    const high = asset.kind === 'video' && len > 0.3
     const preset = s?.velocity?.preset ?? 'none'
     // 120 fps+: Twixtor slows the clip ×k inside its pre-comp (a 0.5 s clip becomes k×0.5 s), so the
     // outer pre-comp can be Time-Remapped to last seconds — the editors' "precomp → twixtor → precomp" routine
-    const kSlow = high ? (slowOf.get(asset.id) ?? Math.min(10, Math.max(2, Math.ceil(len / Math.max(0.05, asset.duration || len))))) : 1
+    const kSlow = high ? (slowOf.get(asset.id) ?? Math.min(10, Math.max(2, Math.ceil(len / Math.min(SLOW_SRC, Math.max(0.05, asset.duration || len)))))) : 1
     if (high) slowOf.set(asset.id, kSlow)
     const srcLen = Math.min(Math.max(0.05, (asset.duration || len) - 0.02), (len * speedFactor(preset, false)) / kSlow)
 
@@ -443,7 +447,7 @@ export async function directReplace(
       reframeLayer(j.layer, sw, sh, W, H, pts, j.src0, j.srcLen, j.len)
     }
   }
-  if (camOps.length) { try { const r = executeOperations(doc, camOps); doc = r.doc; if (r.errors.length) warnings.push(...r.errors.slice(0, 3)) } catch (e) { warnings.push('Movimientos de cámara: ' + (e as Error).message) } }
+  if (CAMERA_MOVES && camOps.length) { try { const r = executeOperations(doc, camOps); doc = r.doc; if (r.errors.length) warnings.push(...r.errors.slice(0, 3)) } catch (e) { warnings.push('Movimientos de cámara: ' + (e as Error).message) } }
   onProgress('Listo', 1)
   return { doc, warnings, precomps: pcCount, scenes: nScenes }
 }
