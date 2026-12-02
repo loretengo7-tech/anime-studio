@@ -484,6 +484,16 @@ input[type="range"].as-range::-moz-range-thumb { height: 12px; width: 12px; bord
 .aet-kf[data-ease="ease"] { transform: none; border-radius: 0; clip-path: polygon(0 0, 100% 0, 50% 50%, 100% 100%, 0 100%, 50% 50%); width: 10px; height: 11px; margin: -5.5px 0 0 -5px; border: 0; }
 .aet-kf[data-ease="hold"] { transform: none; clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 40% 50%); }
 .aet-kf[data-sel="1"] { background: var(--ae-accent-2); }
+.aet-kf2 { position: absolute; top: 50%; width: 11px; height: 11px; margin: -5.5px 0 0 -5.5px; touch-action: none; cursor: pointer; --kfc: #c8c8c8; }
+.aet-kf2[data-sel="1"] { --kfc: var(--ae-accent-2); }
+.aet-kf2:hover { --kfc: #fff; }
+.aet-kf2 > i { position: absolute; inset: 0; background: var(--kfc); pointer-events: none; }
+.aet-kf2 > i[data-h="l"][data-k="linear"] { clip-path: polygon(50% 0, 50% 100%, 0 50%); }
+.aet-kf2 > i[data-h="r"][data-k="linear"] { clip-path: polygon(50% 0, 100% 50%, 50% 100%); }
+.aet-kf2 > i[data-h="l"][data-k="ease"] { clip-path: polygon(0 0, 50% 0, 50% 100%, 0 100%, 45% 50%); }
+.aet-kf2 > i[data-h="r"][data-k="ease"] { clip-path: polygon(50% 0, 100% 0, 55% 50%, 100% 100%, 50% 100%); }
+.aet-kf2 > i[data-h="l"][data-k="hold"] { clip-path: polygon(0 0, 50% 0, 50% 100%, 0 100%); }
+.aet-kf2 > i[data-h="r"][data-k="hold"] { clip-path: polygon(50% 0, 100% 0, 100% 100%, 50% 100%); }
 .aet-kf:hover { background: #fff; }
 .aet-input { background: #161616; border: 1px solid #3a3a3a; color: #ddd; font-size: 11px; height: 18px; padding: 0 2px; border-radius: 2px; }
 

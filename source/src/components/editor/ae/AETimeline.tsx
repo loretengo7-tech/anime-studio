@@ -269,7 +269,7 @@ export function AETimeline() {
       setMarquee({ x0: a.x, y0: a.y, x1: b.x, y1: b.y })
       const L = Math.min(sx, ev.clientX), R = Math.max(sx, ev.clientX), T = Math.min(sy, ev.clientY), B = Math.max(sy, ev.clientY)
       const hit = new Set(base)
-      sc.querySelectorAll<HTMLElement>('.aet-kf').forEach(el => {
+      sc.querySelectorAll<HTMLElement>('.aet-kf, .aet-kf2').forEach(el => {
         const r = el.getBoundingClientRect()
         if (r.right >= L && r.left <= R && r.bottom >= T && r.top <= B) for (const id of (el.dataset.kfids ?? '').split(',')) if (id) hit.add(id)
       })
@@ -1293,14 +1293,22 @@ function PropKeys({ row, pps, selected, onDown }: {
   return (
     <>
       <div className="absolute top-[9px] h-px bg-white/5 pointer-events-none" style={{ left: clip.start * pps, width: clip.duration * pps }} />
-      {groups.map(({ kf, ids }) => {
-        const ease = kf.easing === 'linear' ? 'linear' : kf.easing === 'hold' ? 'hold' : 'ease'
+      {groups.sort((a, b) => a.kf.time - b.kf.time).map(({ kf, ids }, gi) => {
+        // AE glyph: left half = incoming interpolation (previous key's segment), right half = outgoing
+        const kind = (k?: Keyframe) => !k ? null : k.easing === 'linear' ? 'linear' : k.easing === 'hold' ? 'hold' : 'ease'
+        const out = kind(kf), inn = kind(groups[gi - 1]?.kf)
+        // the last key has no outgoing segment: it shows its incoming type on both halves (like AE)
+        const isLast = gi === groups.length - 1
+        const L = inn ?? out ?? 'linear'
+        const R = isLast ? (inn ?? out ?? 'linear') : (out ?? 'linear')
         const isSel = ids.some(id => selected.includes(id))
         return (
-          <div key={kf.id} className="aet-kf" data-ease={ease} data-sel={isSel ? '1' : '0'} data-kfids={ids.join(',')}
+          <div key={kf.id} className="aet-kf2" data-sel={isSel ? '1' : '0'} data-kfids={ids.join(',')}
             style={{ left: (clip.start + kf.time) * pps }}
             onPointerDown={e => onDown(e, clip, kf, ids)}
-            title={`${kf.easing} · ${kf.time.toFixed(2)}s — Shift+click: add to selection · Ctrl+C / Ctrl+V`} />
+            title={`${kf.easing} · ${kf.time.toFixed(2)}s — Shift+click: add to selection · Ctrl+C / Ctrl+V`}>
+            <i data-h="l" data-k={L} /><i data-h="r" data-k={R} />
+          </div>
         )
       })}
     </>
