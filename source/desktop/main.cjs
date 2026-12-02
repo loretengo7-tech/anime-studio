@@ -563,18 +563,62 @@ function setupAutoUpdate() {
   if (!app.isPackaged || process.env.AS_SMOKE || process.env.PORTABLE_EXECUTABLE_DIR) return
   let autoUpdater
   try { ({ autoUpdater } = require('electron-updater')) } catch (e) { log('updater missing', e); return }
-  autoUpdater.autoDownload = true
+  autoUpdater.autoDownload = false
   autoUpdater.autoInstallOnAppQuit = true
-  autoUpdater.on('error', e => log('update error', e && e.message))
-  autoUpdater.on('update-available', i => log('update available', i && i.version))
-  autoUpdater.on('update-downloaded', async info => {
-    const win = BrowserWindow.getAllWindows()[0]
-    const r = await dialog.showMessageBox(win, {
-      type: 'info', buttons: ['Reiniciar y actualizar', 'Más tarde'], defaultId: 0, cancelId: 1,
-      title: 'Actualización lista', message: `AnimeStudio ${info.version} está lista para instalar.`,
-      detail: 'Tu proyecto se guarda solo. Si eliges "Más tarde", se instala al cerrar la app.',
+  let upWin = null, mode = 'idle'
+  const UPDATE_HTML = (ver) => `<!doctype html><html><head><meta charset="utf-8"><style>
+  *{box-sizing:border-box;margin:0}body{font-family:Segoe UI,system-ui,sans-serif;color:#fff;height:100vh;overflow:hidden;user-select:none;-webkit-app-region:drag;
+  background:radial-gradient(120% 90% at 80% 10%,#ff7eb3 0%,#7a3cff 45%,#14102a 100%)}
+  .moon{position:absolute;right:-60px;top:-60px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,#fff6 0,#fff0 70%)}
+  .city{position:absolute;bottom:0;left:0;right:0;height:120px;background:linear-gradient(#0000,#0b0820);clip-path:polygon(0 70%,6% 70%,6% 40%,12% 40%,12% 60%,20% 60%,20% 25%,27% 25%,27% 55%,35% 55%,35% 35%,42% 35%,42% 65%,50% 65%,50% 20%,56% 20%,56% 50%,64% 50%,64% 38%,72% 38%,72% 62%,80% 62%,80% 30%,87% 30%,87% 58%,94% 58%,94% 45%,100% 45%,100% 100%,0 100%)}
+  .p{position:absolute;top:-20px;width:12px;height:9px;background:#ffc0dc;border-radius:12px 0;opacity:.85;animation:f linear infinite}
+  @keyframes f{to{transform:translate(-120px,560px) rotate(540deg)}}
+  .box{position:absolute;left:36px;right:36px;top:70px}
+  h1{font-size:30px;font-weight:800;letter-spacing:.5px;text-shadow:0 0 18px #ff7eb3}h1 span{color:#ffd1e8}
+  p{opacity:.85;margin-top:8px;font-size:14px}
+  .bar{margin-top:26px;height:12px;border-radius:8px;background:#ffffff22;overflow:hidden;box-shadow:0 0 0 1px #fff3 inset}
+  .fill{height:100%;width:0;background:linear-gradient(90deg,#ffd1e8,#ff7eb3,#a98bff);box-shadow:0 0 16px #ff7eb3;transition:width .3s}
+  #st{margin-top:10px;font-size:13px;opacity:.9}
+  .btns{margin-top:22px;display:flex;gap:10px;-webkit-app-region:no-drag}
+  button{border:0;border-radius:10px;padding:10px 18px;font-weight:700;font-size:14px;cursor:pointer}
+  .go{background:linear-gradient(90deg,#ff7eb3,#a98bff);color:#fff;box-shadow:0 4px 18px #ff7eb366}.later{background:#ffffff22;color:#fff}
+  .hide{display:none}</style></head><body><div class="moon"></div><div class="city"></div><div id="pt"></div>
+  <div class="box"><h1>¡Nueva versión <span>${ver}</span>!</h1><p id="msg">AnimeStudio tiene una actualización lista para descargar.</p>
+  <div id="prog" class="hide"><div class="bar"><div class="fill" id="fill"></div></div><div id="st">Preparando…</div></div>
+  <div class="btns" id="btns"><button class="go" onclick="document.title='now'">Actualizar ahora</button><button class="later" onclick="document.title='later'">Más tarde</button></div></div>
+  <script>for(let i=0;i<26;i++){const d=document.createElement('div');d.className='p';d.style.left=(Math.random()*120)+'%';d.style.animationDuration=(5+Math.random()*7)+'s';d.style.animationDelay=(-Math.random()*10)+'s';document.getElementById('pt').appendChild(d)}
+  window.setProg=(pct,txt)=>{document.getElementById('btns').classList.add('hide');document.getElementById('prog').classList.remove('hide');document.getElementById('fill').style.width=pct+'%';document.getElementById('st').textContent=txt}
+  window.setMsg=(t)=>{document.getElementById('msg').textContent=t}</script></body></html>`
+  const js = (code) => { if (upWin && !upWin.isDestroyed()) upWin.webContents.executeJavaScript(code).catch(() => {}) }
+  autoUpdater.on('error', e => { log('update error', e && e.message); if (mode === 'downloading') { js(`setMsg('No se pudo descargar. Se reintentará más tarde.')`); setTimeout(() => upWin && upWin.close(), 4000); mode = 'idle' } })
+  autoUpdater.on('update-available', info => {
+    log('update available', info && info.version)
+    if (upWin || mode !== 'idle') return
+    const parent = BrowserWindow.getAllWindows()[0]
+    upWin = new BrowserWindow({ width: 560, height: 360, frame: false, resizable: false, parent, modal: false, show: false, backgroundColor: '#14102a',
+      webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } })
+    upWin.on('closed', () => { upWin = null })
+    upWin.once('ready-to-show', () => upWin && upWin.show())
+    upWin.webContents.on('page-title-updated', (_e, t) => {
+      if (t === 'now') {
+        mode = 'downloading'; js(`setProg(0,'Descargando…')`); upWin.setClosable(false)
+        autoUpdater.downloadUpdate().catch(e => log('download failed', e && e.message))
+      } else if (t === 'later') {
+        mode = 'background'; upWin.close()
+        autoUpdater.downloadUpdate().catch(e => log('download failed', e && e.message)) // installs silently on quit
+      }
     })
-    if (r.response === 0) setImmediate(() => autoUpdater.quitAndInstall(false, true))
+    upWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(UPDATE_HTML(info.version)))
+  })
+  autoUpdater.on('download-progress', p => {
+    if (mode !== 'downloading') return
+    const mb = (n) => (n / 1048576).toFixed(1)
+    js(`setProg(${Math.round(p.percent || 0)},'Descargando… ${mb(p.transferred)} / ${mb(p.total)} MB · ${mb(p.bytesPerSecond)} MB/s')`)
+  })
+  autoUpdater.on('update-downloaded', () => {
+    if (mode !== 'downloading') return // "Más tarde": installs silently when the app closes
+    js(`setProg(100,'¡Listo! Instalando y reiniciando…')`)
+    setTimeout(() => { app.isQuitting = true; autoUpdater.quitAndInstall(true, true) }, 1500) // silent: no Windows installer screen
   })
   const check = () => autoUpdater.checkForUpdates().catch(e => log('update check failed', e && e.message))
   setTimeout(check, 8000)
