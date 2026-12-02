@@ -6,6 +6,7 @@
  * parenting, track mattes, masks, effects stack (reorder / duplicate / reset /
  * enable / keyframe), text, audio.
  */
+import type { VideoClip, EffectInstance } from '@/lib/engine/types'
 import { useEffect, useState } from 'react'
 import type { Clip, AudioClip, TextClip, SolidClip, ShapeClip, CameraClip } from '@/lib/engine/types'
 import { uid } from '@/lib/engine/types'
@@ -543,6 +544,14 @@ export function Inspector() {
             {def.params.map(p => {
               const v = evalEffectParam(fx, p.key, localTime)
               const kfs = fx.paramKeyframes[p.key] ?? []
+              if (p.choices) return (
+                <div key={p.key} className="flex items-center gap-2 py-0.5 text-[11px]">
+                  <span className="flex-1 text-zinc-400 truncate">{p.label}</span>
+                  <select className="ginput !py-0 !text-[11px] max-w-[150px]" value={Math.round(v)} onChange={e => updateEffectParam(fx.id, p.key, Number(e.target.value), fx.type)}>
+                    {p.choices.map((c, i) => <option key={i} value={i}>{c}</option>)}
+                  </select>
+                </div>
+              )
               return (
                 <SliderRow
                   key={p.key}
@@ -557,9 +566,33 @@ export function Inspector() {
                 />
               )
             })}
+            {fx.type === 'twixtor' && clip.kind === 'video' && <TwixtorVectors clip={clip as VideoClip} fx={fx} />}
           </div>
         )
       })}
+    </div>
+  )
+}
+
+/** Twixtor: build the optical-flow motion vectors (Sloppy/Best/Ultra → fast/balanced/quality). */
+function TwixtorVectors({ clip, fx }: { clip: VideoClip; fx: EffectInstance }) {
+  const [msg, setMsg] = useState('')
+  const vec = Math.round(fx.params.vectors ?? 2)
+  if (vec === 0) return null
+  const run = async () => {
+    const { buildInterpSession } = await import('@/lib/engine/interpolation')
+    const { clipSourceTime } = await import('@/lib/engine/speed')
+    const used = Math.max(0.1, Math.abs(clipSourceTime(clip, clip.duration) - clipSourceTime(clip, 0)) + 0.1)
+    const fps = fx.params.inputFps || 30
+    try {
+      await buildInterpSession(clip, used, fps, p => setMsg(`${Math.round(p.progress * 100)}% ${p.message}`), (['fast', 'fast', 'balanced', 'quality'] as const)[vec])
+      setMsg('Vectores listos: el slow-mo ya genera cuadros intermedios')
+    } catch (e) { setMsg('Error: ' + (e instanceof Error ? e.message : String(e))) }
+  }
+  return (
+    <div className="mt-1">
+      <button className="w-full text-[11px] py-1 rounded" style={{ background: 'var(--ae-accent)', color: '#fff' }} onClick={() => void run()}>Analizar Motion Vectors</button>
+      {msg && <div className="text-[10px] text-zinc-500 mt-1">{msg}</div>}
     </div>
   )
 }

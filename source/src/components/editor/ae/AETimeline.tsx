@@ -32,9 +32,9 @@ import {
   Mountain, MountainSnow, Trash2, Rows3, Ghost, Zap,
 } from 'lucide-react'
 
-const ROW_H = 22
+const ROW_H = 24
 const PROP_H = 20
-const RULER_H = 32
+const RULER_H = 38
 const AV_W = 80
 const NUM_W = 44
 const NAME_W = 178
@@ -797,11 +797,11 @@ export function AETimeline() {
               >
                 <CacheBar pps={pps} />
                 {/* work area bar */}
-                <div className="absolute left-0 right-0 top-0 h-[9px] bg-[#1a1a1a]">
-                  <div className="absolute top-[1px] h-[7px] bg-[#5b6574] hover:bg-[#6c7787] cursor-default" style={{ left: wa.in * pps, width: Math.max(4, (wa.out - wa.in) * pps) }}
+                <div className="absolute left-0 right-0 top-0 h-[15px] bg-[#1a1a1a]">
+                  <div className="absolute top-[2px] h-[11px] rounded-[3px] bg-[#5b6574] hover:bg-[#6c7787] cursor-grab" style={{ left: wa.in * pps, width: Math.max(4, (wa.out - wa.in) * pps) }}
                     onPointerDown={onWaDown('both')} title="Work area (B / N)">
-                    <div className="absolute left-0 top-0 h-full w-[6px] bg-[#8b97a8] cursor-col-resize" onPointerDown={onWaDown('in')} />
-                    <div className="absolute right-0 top-0 h-full w-[6px] bg-[#8b97a8] cursor-col-resize" onPointerDown={onWaDown('out')} />
+                    <div className="absolute left-0 top-0 h-full w-[10px] rounded-l-[3px] bg-[var(--ae-accent)] cursor-col-resize" onPointerDown={onWaDown('in')} />
+                    <div className="absolute right-0 top-0 h-full w-[10px] rounded-r-[3px] bg-[var(--ae-accent)] cursor-col-resize" onPointerDown={onWaDown('out')} />
                   </div>
                 </div>
                 {ticks.map(({ t, major, label }) => (

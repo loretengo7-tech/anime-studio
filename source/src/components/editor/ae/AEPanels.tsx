@@ -3,6 +3,7 @@
  * ANIME STUDIO — AE-style panels: Project, Effects & Presets, Info, Preview,
  * Align, Composition Settings, Keyboard Shortcuts.
  */
+import { BORIS_PACK } from '@/lib/engine/borisPack'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AssetMeta, Clip, VideoClip } from '@/lib/engine/types'
 import { uid, LABEL_COLORS } from '@/lib/engine/types'
@@ -243,6 +244,48 @@ export function applyEffectToClip(clipId: string, type: string) {
   useEditorStore.getState().toast({ kind: 'success', title: `${def.name} applied`, detail: 'Edit it in Effect Controls' })
 }
 
+export function applyPackEntry(clipId: string, entry: import('@/lib/engine/borisPack').PackEntry) {
+  const defs = [...EFFECT_DEFS, ...getPluginEffectDefs()]
+  useEditorStore.getState().mutate(d => {
+    const c = d.clips.find(c => c.id === clipId)
+    if (!c) return
+    for (const f of entry.fx) {
+      const def = defs.find(x => x.type === f.type)
+      if (!def) continue
+      const params = Object.fromEntries(def.params.map(p => [p.key, f.p && p.key in f.p ? f.p[p.key] : p.default]))
+      c.effects.push({ id: uid('fx'), type: f.type, enabled: true, params, paramKeyframes: {} })
+    }
+  })
+  useEditorStore.getState().toast({ kind: 'success', title: `${entry.name} applied`, detail: 'Edit it in Effect Controls' })
+}
+
+function BorisPackSection({ query }: { query: string }) {
+  const [open, setOpen] = useState<Record<string, boolean>>({})
+  const sel = useEditorStore(s => s.selectedClipId)
+  return (<>
+    {(['Sapphire', 'BCC'] as const).map(suite => {
+      const items = BORIS_PACK.filter(x => x.suite === suite && (!query || x.name.toLowerCase().includes(query) || suite.toLowerCase().includes(query)))
+      if (!items.length) return null
+      const isOpen = query ? true : !!open[suite]
+      return (
+        <div key={suite}>
+          <div className="flex items-center gap-1 pl-1.5 h-[22px] text-zinc-300 hover:bg-[#2c2c2c] cursor-default" onClick={() => setOpen(o => ({ ...o, [suite]: !o[suite] }))}>
+            <span className="w-3 text-[9px]">{isOpen ? '▼' : '▶'}</span>{suite === 'BCC' ? 'Studio BCC' : 'Studio Sapphire'} <span className="text-[10px] text-zinc-600">({items.length})</span>
+          </div>
+          {isOpen && items.map(x => (
+            <div key={x.name} className="flex items-center gap-1.5 pl-[22px] pr-2 h-[22px] text-zinc-200 hover:bg-[#2c2c2c] cursor-default"
+              title={`${x.group} · ${x.fx.map(f => f.type).join(' + ')}`}
+              onDoubleClick={() => sel ? applyPackEntry(sel, x) : useEditorStore.getState().toast({ kind: 'info', title: 'Select a layer first' })}>
+              <span className="w-4 h-4 rounded-[3px] text-[8px] font-bold flex items-center justify-center" style={{ background: suite === 'BCC' ? '#2563eb' : '#0d9488', color: '#fff' }}>{suite === 'BCC' ? 'B' : 'S'}</span>
+              <span className="flex-1 truncate">{x.name}</span><span className="text-[10px] text-zinc-600">{x.group}</span>
+            </div>
+          ))}
+        </div>
+      )
+    })}
+  </>)
+}
+
 export function EffectsPresetsPanel() {
   const selectedClipId = useEditorStore(s => s.selectedClipId)
   const toast = useEditorStore(s => s.toast)
@@ -285,6 +328,7 @@ export function EffectsPresetsPanel() {
           </div>
         )}
         <AnimationPresetsSection query={query} />
+        <BorisPackSection query={query} />
         {groups.map(([cat, items]) => {
           const shown = query ? items.filter(d => d.name.toLowerCase().includes(query) || d.description.toLowerCase().includes(query)) : items
           if (query && shown.length === 0) return null

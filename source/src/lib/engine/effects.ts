@@ -27,6 +27,22 @@ export const EFFECT_DEFS: EffectDef[] = [
     ],
   },
   {
+    type: 'twixtor', name: 'Twixtor (Time Warp)', category: 'time',
+    description: 'Twixtor-style retiming: Speed % or Frame Num (keyframable), frame interpolation and motion-vector quality. Best/Ultra build optical-flow in-between frames for smooth slow motion.',
+    params: [
+      { key: 'inputFps', label: 'Input: Frame Rate (0 = auto)', min: 0, max: 240, step: 0.001, default: 0, uniform: 'tw' },
+      { key: 'mode', label: 'Time Remap Mode', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', choices: ['Speed', 'Frame Num'] },
+      { key: 'speed', label: 'Speed %', min: -400, max: 1000, step: 0.1, default: 100, uniform: 'tw' },
+      { key: 'frameNum', label: 'Frame Num', min: 0, max: 100000, step: 0.01, default: 0, uniform: 'tw' },
+      { key: 'interp', label: 'Frame Interp', min: 0, max: 2, step: 1, default: 2, uniform: 'tw', choices: ['Nearest', 'Blend', 'Motion Weighted Blend'] },
+      { key: 'vectors', label: 'Motion Vectors', min: 0, max: 3, step: 1, default: 2, uniform: 'tw', choices: ['No Motion Vectors', 'Sloppy', 'Best', 'Ultra'] },
+      { key: 'imagePrep', label: 'Image Prep', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', choices: ['None', 'Contrast/Edge Enhance'] },
+      { key: 'vectorDetail', label: 'Vector Detail', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'tw' },
+      { key: 'smartBlend', label: 'Smart Blend', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', kind: 'toggle' },
+      { key: 'warping', label: 'Warping', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', choices: ['Inverse', 'Forward'] },
+    ],
+  },
+  {
     type: 'motion_tile', name: 'Motion Tile', category: 'perspective',
     description: 'Extends the layer past its edges with mirrored/repeated copies, so shakes, zoom-outs and rotations never show black borders (like AE Motion Tile).',
     params: [

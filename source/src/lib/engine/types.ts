@@ -46,6 +46,8 @@ export interface EffectParamDef {
   default: number
   /** Rendered as gradient picker etc. — reserved. */
   kind?: 'number' | 'toggle' | 'color'
+  /** Dropdown: value = index into this list (AE popup menu). */
+  choices?: string[]
   /** Shader uniform prefix used by the compositor. */
   uniform: string
 }

@@ -5,6 +5,7 @@
  * (velocity ramps), Catmull-Rom smoothing, and preset generators used by
  * both the UI and the AI assistant.
  */
+import { evalEffectParam } from './keyframes'
 import type { TimeRemap, SpeedCurvePoint, Clip, VideoClip } from './types'
 
 export const VELOCITY_PRESETS: Record<string, { label: string; description: string }> = {
@@ -111,7 +112,33 @@ export function sampleRemap(remap: TimeRemap, u: number): number {
  * Map timeline-local time of a clip to source time.
  * Handles constant speed, time remap curves and reverse playback.
  */
+/** Twixtor: source time from Speed % (integrated, keyframable) or Frame Num. null = no Twixtor. */
+function twixtorSourceTime(clip: Clip, localTime: number): number | null {
+  const fx = clip.effects?.find(e => e.type === 'twixtor' && e.enabled)
+  if (!fx) return null
+  const inPoint = clip.kind === 'video' || clip.kind === 'audio' ? (clip as VideoClip).inPoint : 0
+  const fps = evalEffectParam(fx, 'inputFps', 0) || 30
+  let st: number
+  if (Math.round(evalEffectParam(fx, 'mode', localTime)) === 1) {
+    st = inPoint + evalEffectParam(fx, 'frameNum', localTime) / fps
+  } else {
+    const kf = fx.paramKeyframes?.speed
+    if (!kf || kf.length === 0) st = inPoint + localTime * evalEffectParam(fx, 'speed', 0) / 100
+    else {
+      // integrate the animated speed curve (like AE's Speed graph)
+      const steps = Math.max(1, Math.ceil(localTime * 120)), dt = localTime / steps
+      let acc = 0
+      for (let i = 0; i < steps; i++) acc += evalEffectParam(fx, 'speed', (i + 0.5) * dt) / 100 * dt
+      st = inPoint + acc
+    }
+  }
+  if (Math.round(evalEffectParam(fx, 'interp', localTime)) === 0) st = Math.round(st * fps) / fps // Nearest
+  return Math.max(0, st)
+}
+
 export function clipSourceTime(clip: Clip, localTime: number): number {
+  const tw = twixtorSourceTime(clip, localTime)
+  if (tw !== null) return tw
   const inPoint = clip.kind === 'video' || clip.kind === 'audio' ? (clip as VideoClip).inPoint : 0
   if (clip.timeRemap) {
     const u = clip.duration > 0 ? Math.min(1, Math.max(0, localTime / clip.duration)) : 0

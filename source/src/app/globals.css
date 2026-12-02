@@ -465,11 +465,11 @@ input[type="range"].as-range::-moz-range-thumb { height: 12px; width: 12px; bord
 
 /* AE timeline */
 .aet { background: var(--ae-panel); font-size: 12px; color: #c9c9c9; }
-.aet-row { height: 22px; display: flex; align-items: center; border-bottom: 1px solid #1a1a1a; }
+.aet-row { height: 24px; display: flex; align-items: center; border-bottom: 2px solid #0e0e0e; }
 .aet-row:hover { background: #2a2a2a; }
 .aet-row[data-sel="1"] { background: #3a3a3a; }
 .aet-row[data-sel="1"] .aet-name { color: #fff; }
-.aet-prop { height: 20px; display: flex; align-items: center; border-bottom: 1px solid #1d1d1d; background: #262626; }
+.aet-prop { height: 20px; display: flex; align-items: center; border-bottom: 1px solid #141414; background: #262626; }
 .aet-prop:hover { background: #2c2c2c; }
 .aet-sw { width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; color: #8d8d8d; flex-shrink: 0; }
 .aet-sw:hover { color: #fff; }
