@@ -14,6 +14,7 @@ import { STATIC_MODE, localImportUpload } from '@/lib/media/staticMode'
 import { evalProperty } from '@/lib/engine/keyframes'
 import { projectDuration } from '@/lib/engine/types'
 import { openCompIn } from '@/lib/engine/precomp'
+import { clipSourceTime, precompInnerTime } from '@/lib/engine/speed'
 
 const st = () => useEditorStore.getState()
 const now = () => playbackEngine.currentTime
@@ -400,6 +401,7 @@ export function toggleStopwatch(clipId: string, props: string[]) {
     const animated = props.some(p => isPropAnimated(c, p))
     const lt = localTime(c)
     for (const p of props) {
+      if (p === 'remap') { c.keyframes = c.keyframes.filter(k => k.property !== 'remap'); continue } // stopwatch off = Time Remapping off
       if (animated) {
         // freeze the current value as the static value, like AE
         const v = evalProperty(c, p as never, lt)
@@ -413,6 +415,34 @@ export function toggleStopwatch(clipId: string, props: string[]) {
       }
     }
   })
+}
+
+/**
+ * Layer > Time > Enable Time Remapping (Ctrl+Alt+T), AE style: a "Time Remap" property
+ * with a key at the in point (source time there) and one at the out point; the layer can
+ * then be stretched past its source and the keys moved/eased to retime it. Toggles off.
+ */
+export function toggleTimeRemap(): number {
+  const sel = selectedClips().filter(c => c.kind === 'video' || c.kind === 'precomp')
+  if (!sel.length) return 0
+  st().mutate(d => {
+    for (const s0 of sel) {
+      const c = d.clips.find(x => x.id === s0.id)
+      if (!c) continue
+      if (c.keyframes.some(k => k.property === 'remap')) { c.keyframes = c.keyframes.filter(k => k.property !== 'remap'); continue }
+      const pc = c.kind === 'precomp' ? d.precomps?.find(p => p.id === (c as PrecompClip).precompId) : null
+      const fps = pc?.composition.fps ?? d.composition.fps
+      const a = pc ? 0 : clipSourceTime(c, 0)
+      const b = pc ? precompInnerTime(c, c.duration, fps) : clipSourceTime(c, c.duration)
+      // AE puts the last key one frame before the out point (the last visible frame)
+      const f = 1 / Math.max(1, d.composition.fps)
+      c.keyframes.push({ property: 'remap', keyframes: [
+        { id: uid('kf'), time: 0, value: a, easing: 'linear' },
+        { id: uid('kf'), time: Math.max(f, c.duration - f), value: Math.max(a, b - 1 / Math.max(1, fps)), easing: 'linear' },
+      ] })
+    }
+  })
+  return sel.length
 }
 
 /** Keyframe navigator ◆: add (or remove when one sits at the CTI). */

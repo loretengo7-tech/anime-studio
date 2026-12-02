@@ -5,7 +5,7 @@
  * (velocity ramps), Catmull-Rom smoothing, and preset generators used by
  * both the UI and the AI assistant.
  */
-import { evalEffectParam } from './keyframes'
+import { evalEffectParam, evalKeyframeTrack } from './keyframes'
 import type { TimeRemap, SpeedCurvePoint, Clip, VideoClip } from './types'
 
 export const VELOCITY_PRESETS: Record<string, { label: string; description: string }> = {
@@ -136,8 +136,18 @@ export function twixtorSourceTime(clip: Clip, localTime: number, autoFps?: numbe
   return Math.max(0, st)
 }
 
+/** AE Layer > Time > Enable Time Remapping (Ctrl+Alt+T): keyframed "remap" = source seconds. null = off. */
+export function remapTime(clip: Clip, localTime: number): number | null {
+  const tr = clip.keyframes?.find(k => k.property === 'remap')
+  if (!tr || tr.keyframes.length === 0) return null
+  const v = evalKeyframeTrack(tr, localTime, tr.keyframes[0].value)
+  return v === undefined || !Number.isFinite(v) ? null : v
+}
+
 /** Time inside a pre-comp layer's comp: Twixtor (Speed % graph / Frame Num) or the layer's plain speed. */
 export function precompInnerTime(clip: Clip, localTime: number, compFps: number): number {
+  const rm = remapTime(clip, localTime)
+  if (rm !== null) return rm
   const tw = twixtorSourceTime(clip, localTime, compFps)
   return tw !== null ? tw : localTime * (clip.speed || 1)
 }
@@ -147,6 +157,8 @@ export function clipSourceTime(clip: Clip, localTime: number): number {
   // absolute time through every remapping pre-comp layer above it first
   const fm = (clip as Clip & { __map?: { toInner: (abs: number) => number; inner: Clip } }).__map
   if (fm) return clipSourceTime(fm.inner, fm.toInner(clip.start + localTime) - fm.inner.start)
+  const rm = remapTime(clip, localTime)
+  if (rm !== null) return Math.max(0, rm)
   const tw = twixtorSourceTime(clip, localTime)
   if (tw !== null) return tw
   const inPoint = clip.kind === 'video' || clip.kind === 'audio' ? (clip as VideoClip).inPoint : 0

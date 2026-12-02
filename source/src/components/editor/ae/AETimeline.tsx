@@ -357,6 +357,7 @@ export function AETimeline() {
             if (clip.expressions?.[g.key] !== undefined) out.push({ kind: 'expr', clip, group: g.key, depth: 1 })
           }
         }
+        if (revealed === 'animated' && isPropAnimated(clip, 'remap')) out.push({ kind: 'prop', clip, label: 'Time Remap', depth: 1, props: { type: 'transform', key: 'remap', parts: [{ p: 'remap' as never, mul: 1, unit: 's', min: 0, max: 100000, step: 0.001 }] } })
         if (revealed === 'animated') {
           for (const fx of clip.effects) for (const [k, kfs] of Object.entries(fx.paramKeyframes ?? {})) {
             if (!kfs.length) continue
@@ -368,6 +369,7 @@ export function AETimeline() {
         return
       }
       if (!openMap[clip.id]) return
+      if (isPropAnimated(clip, 'remap')) out.push({ kind: 'prop', clip, label: 'Time Remap', depth: 1, props: { type: 'transform', key: 'remap', parts: [{ p: 'remap' as never, mul: 1, unit: 's', min: 0, max: 100000, step: 0.001 }] } })
       if (clip.effects.length > 0) {
         const gid = `${clip.id}:effects`
         const gOpen = groupOpen[gid] ?? true
@@ -507,7 +509,8 @@ export function AETimeline() {
         let ne = snap(d.start0 + d.dur0 + dt, c.id, snapOn)
         if (c.kind === 'video' || c.kind === 'audio') {
           const a = doc2.assets.find(a => a.id === (c as VideoClip).assetId)
-          if (a && a.duration > 0) ne = Math.min(ne, d.start0 + (a.duration - d.in0) / Math.max(0.05, c.speed || 1))
+          // Time Remapping on → the layer can be stretched past its source (AE)
+          if (a && a.duration > 0 && !isPropAnimated(c, 'remap')) ne = Math.min(ne, d.start0 + (a.duration - d.in0) / Math.max(0.05, c.speed || 1))
         }
         c.duration = Math.max(1 / fps, ne - d.start0)
       }

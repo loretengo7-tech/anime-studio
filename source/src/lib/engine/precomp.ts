@@ -21,7 +21,7 @@ export function flattenForMedia(doc: ProjectDoc): ProjectDoc {
   if (hit) return hit
   const tracks: Track[] = [...doc.tracks]
   const clips: Clip[] = [...doc.clips]
-  const isRemapped = (l: Clip) => (l.speed && l.speed !== 1) || l.effects?.some(e => e.type === 'twixtor' && e.enabled)
+  const isRemapped = (l: Clip) => (l.speed && l.speed !== 1) || l.keyframes?.some(k => k.property === 'remap' && k.keyframes.length > 0) || l.effects?.some(e => e.type === 'twixtor' && e.enabled)
   // parentTime: absolute time → time in the comp that CONTAINS `layer` (null = identity / linear)
   const walk = (layer: PrecompClip, offset: number, winStart: number, winEnd: number, muted: boolean, depth: number, parentTime: ((abs: number) => number) | null = null) => {
     if (depth > 4) return

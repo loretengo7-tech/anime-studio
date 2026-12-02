@@ -13,10 +13,10 @@ import { cubicBezierY } from '@/lib/engine/keyframes'
 import { playbackEngine } from '@/lib/engine/playback'
 import { EFFECT_MAP } from '@/lib/engine/effects'
 
-const PROPS = ['x', 'y', 'scale', 'rotation', 'opacity', 'anchorX', 'anchorY', 'volume']
+const PROPS = ['remap', 'x', 'y', 'scale', 'rotation', 'opacity', 'anchorX', 'anchorY', 'volume']
 const COLORS: Record<string, string> = {
   x: '#f59e0b', y: '#10b981', scale: '#38bdf8', rotation: '#a78bfa',
-  opacity: '#f472b6', anchorX: '#94a3b8', anchorY: '#94a3b8', volume: '#34d399',
+  remap: '#ff5fa2', opacity: '#f472b6', anchorX: '#94a3b8', anchorY: '#94a3b8', volume: '#34d399',
 }
 const EASINGS: EasingName[] = ['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut', 'expoInOut', 'easeOutBack', 'easeInOutBack', 'easeOutElastic', 'easeOutBounce', 'expoOut', 'circOut', 'bezier']
 
@@ -37,6 +37,7 @@ function ensureKfs(c: Clip, prop: string): Keyframe[] {
 }
 const asTrack = (prop: string, kfs: Keyframe[] | undefined) => (kfs ? { property: prop, keyframes: kfs } : undefined)
 function propLabel(c: Clip | null, prop: string): string {
+  if (prop === 'remap') return 'Time Remap'
   if (!prop.startsWith('fx:') || !c) return prop
   const [, fxId, param] = prop.split(':'); const fx = c.effects.find(e => e.id === fxId)
   const def = fx ? EFFECT_MAP[fx.type] : undefined
