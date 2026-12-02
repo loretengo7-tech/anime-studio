@@ -12,6 +12,8 @@ import {
   listTemplates, saveTemplate, deleteTemplate, type EditAnalysis, type TemplateSpec, type SavedTemplate,
 } from '@/lib/ai/editTemplate'
 import { importFiles } from './ae/aeActions'
+import { directReplace, copyColorToLayers, HIGH_FPS } from '@/lib/ai/directReplace'
+import { useAccount } from '@/lib/account/account'
 import { mediaManager } from '@/lib/media/mediaManager'
 import { playbackEngine } from '@/lib/engine/playback'
 import { Wand2, Loader2, Upload, Shuffle, Eraser, Sparkles, Trash2, Film , Square } from 'lucide-react'
@@ -84,6 +86,53 @@ function AITemplatesInner() {
     playbackEngine.clearCache()
     toast({ kind: 'success', title: `Filled ${r.filled} slots`, detail: `${userClips.length} clip${userClips.length > 1 ? 's' : ''} · press Shuffle for another mix` })
   }
+  const plan = useAccount(st => st.plan)
+  const staff = plan?.role === 'owner' || plan?.role === 'admin'
+  const [cc, setCC] = useState(false)
+  const [ccAmt, setCcAmt] = useState(0.8)
+  const [warns, setWarns] = useState<string[]>([])
+  const direct = async (spec: TemplateSpec, analysis: Omit<EditAnalysis, 'frames'> & { frames?: EditAnalysis['frames'] }, refAsset: AssetMeta) => {
+    const clipsIn = useEditorStore.getState().doc.assets.filter(x => (x.kind === 'video' || x.kind === 'image') && !x.missingPath && x.id !== refAsset.id && !refInDoc.has(x.id))
+    if (!clipsIn.length) { toast({ kind: 'error', title: 'Importá tus clips primero', detail: 'Arrastralos a la app; el template no se agrega al timeline.' }); return }
+    try {
+      setBusy({ phase: 'Preparando…', progress: 0 })
+      const r = await directReplace(spec, { ...analysis, frames: analysis.frames ?? [] }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt }, (phase, progress) => setBusy({ phase, progress }))
+      for (const a of clipsIn) mediaManager.registerAsset(a)
+      const { openProjectDoc } = await import('./HomeScreen')
+      await openProjectDoc(r.doc)
+      setWarns(r.warnings)
+      const hi = clipsIn.filter(x => (x.fps || 0) >= HIGH_FPS).length
+      toast({ kind: 'success', title: 'Reemplazo directo listo', detail: `${r.scenes} escenas · ${r.precomps} precomp(s) con Twixtor${hi ? '' : ' (ningún clip de 120 fps+)'}${r.warnings.length ? ' · revisá los avisos' : ''}` })
+    } catch (e) {
+      toast({ kind: 'error', title: 'Reemplazo directo falló', detail: e instanceof Error ? e.message : String(e) })
+    } finally { setBusy(null) }
+  }
+  const copyCCSelected = async () => {
+    const s = useEditorStore.getState()
+    const ids = s.selectedClipIds.length ? s.selectedClipIds : s.selectedClipId ? [s.selectedClipId] : []
+    if (!ref || !ids.length) { toast({ kind: 'error', title: 'Copy CC', detail: 'Elegí el template arriba y seleccioná las capas a igualar.' }); return }
+    try {
+      setBusy({ phase: 'Copy CC…', progress: 0 })
+      const d = await copyColorToLayers(s.doc, ref, ids, ccAmt, (phase, progress) => setBusy({ phase, progress }))
+      s.replaceDoc(d, true); playbackEngine.clearCache()
+      toast({ kind: 'success', title: `Copy CC aplicado a ${ids.length} capa(s)` })
+    } catch (e) { toast({ kind: 'error', title: 'Copy CC falló', detail: e instanceof Error ? e.message : String(e) }) } finally { setBusy(null) }
+  }
+  const directBox = (onGo: () => void) => (
+    <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-2.5 space-y-1.5">
+      <div className="text-emerald-200 font-semibold flex items-center gap-1.5"><Wand2 size={13} /> Reemplazo directo</div>
+      <div className="text-[11px] text-zinc-400 leading-4">Importá tus clips y listo: la IA elige el mejor momento de cada uno, copia las escenas repetidas del template y arma todo en el timeline. Clips de 120 fps o más → Precomp con Twixtor + Time Remap con la velocidad del template.</div>
+      {staff && (
+        <div className="rounded border border-violet-500/40 p-1.5 space-y-1">
+          <label className="flex items-center gap-1.5 text-[11px] text-violet-200"><input type="checkbox" checked={cc} onChange={e => setCC(e.target.checked)} /> Copy CC (copiar el color del template) <span className="text-[9px] px-1 rounded bg-violet-500/30">STAFF</span></label>
+          <label className="flex items-center gap-1.5 text-[10px] text-zinc-400">Intensidad <input type="range" min={0} max={1} step={0.05} value={ccAmt} onChange={e => setCcAmt(parseFloat(e.target.value))} className="flex-1" /> {Math.round(ccAmt * 100)}%</label>
+        </div>
+      )}
+      <button className="gbtn w-full py-1.5 flex items-center justify-center gap-1.5" onClick={importClips}><Upload size={13} /> Importar mis clips…</button>
+      <button className="gbtn gbtn-accent w-full py-2 flex items-center justify-center gap-1.5 font-semibold" disabled={!!busy} onClick={onGo}><Wand2 size={14} /> Armar con mis clips</button>
+      {warns.map((w, i) => <div key={i} className="text-[11px] text-amber-300 leading-4">⚠ {w}</div>)}
+    </div>
+  )
   const clear = () => { const s = useEditorStore.getState(); s.replaceDoc(clearTemplate(s.doc), true); playbackEngine.clearCache() }
   const importClips = () => {
     const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.accept = 'video/*,image/*,.mkv,.mov'
@@ -152,7 +201,16 @@ function AITemplatesInner() {
               )
             })}
           </div>
-          <button className="gbtn gbtn-accent w-full py-2 flex items-center justify-center gap-1.5 font-semibold" onClick={() => void create(result.spec, result.analysis, result.ref)}><Film size={14} /> Create template project</button>
+          {directBox(() => void direct(result.spec, result.analysis, result.ref))}
+          <button className="gbtn w-full py-1.5 flex items-center justify-center gap-1.5" onClick={() => void create(result.spec, result.analysis, result.ref)}><Film size={14} /> Create template project (slots)</button>
+        </div>
+      )}
+      {staff && (
+        <div className="rounded-lg border border-violet-500/40 p-2.5 space-y-1.5">
+          <div className="text-violet-200 font-semibold text-[12px]">Copy CC <span className="text-[9px] px-1 rounded bg-violet-500/30">STAFF</span></div>
+          <div className="text-[11px] text-zinc-400 leading-4">Iguala el color de las capas seleccionadas al del video elegido arriba (exposición, contraste, saturación y tono). Queda como efectos editables.</div>
+          <label className="flex items-center gap-1.5 text-[10px] text-zinc-400">Intensidad <input type="range" min={0} max={1} step={0.05} value={ccAmt} onChange={e => setCcAmt(parseFloat(e.target.value))} className="flex-1" /> {Math.round(ccAmt * 100)}%</label>
+          <button className="gbtn w-full py-1.5" disabled={!ref || !!busy} onClick={() => void copyCCSelected()}>Copiar CC a capas seleccionadas</button>
         </div>
       )}
 
@@ -181,6 +239,7 @@ function AITemplatesInner() {
                 <div className="text-zinc-200 truncate">{t.spec.name}</div>
                 <div className="text-[10px] text-zinc-500 truncate">{t.spec.segments.length} slots · {t.ref.name}</div>
               </div>
+              <button className="gbtn gbtn-accent h-7 px-2 text-[11px]" title="Reemplazo directo con tus clips importados" onClick={() => void direct(t.spec, t.analysis, t.ref)}>Directo</button>
               <button className="gbtn h-7 px-2 text-[11px]" title="Create a project from this template" onClick={() => void create(t.spec, t.analysis, t.ref)}>Use</button>
               <button className="p-1 text-zinc-500 hover:text-red-400" title="Delete" onClick={() => { deleteTemplate(t.id); setLib(listTemplates()) }}><Trash2 size={12} /></button>
             </div>
