@@ -16,7 +16,7 @@ export function LayerContextMenu({ x, y, clipId, onClose }: { x: number; y: numb
   const st = useEditorStore.getState()
   const clip = clipId ? st.doc.clips.find(c => c.id === clipId) ?? null : null
   const toast = st.toast
-  const NEW: [NewLayerKind, string][] = [['text', 'Text'], ['solid', 'Solid…'], ['shape', 'Shape Layer'], ['null', 'Null Object'], ['camera', 'Camera…'], ['adjustment', 'Adjustment Layer']]
+  const NEW: [NewLayerKind, string][] = [['text', 'Text'], ['solid', 'Solid…'], ['shape', 'Shape Layer'], ['null', 'Null Object'], ['camera', 'Camera…'], ['scene3d', '3D Scene'], ['adjustment', 'Adjustment Layer']]
   const items: Item[] = []
   items.push({ head: tr('New') })
   for (const [k, l] of NEW) items.push({ label: tr(l), run: () => newLayer(k) })

@@ -9,6 +9,7 @@
  */
 import { EFFECT_DEFS, COLOR_PRESETS } from '../engine/effects'
 import { VELOCITY_PRESETS } from '../engine/speed'
+import { SCENE3D_PROMPT } from './scene3dAI'
 
 export interface AIContext {
   projectName: string
@@ -58,6 +59,8 @@ ABSOLUTE RULES:
 7. Coordinates: x/y are in composition pixels; y is UP-positive (y>0 moves up). scale=1 fits the frame; 2 = 200%.
 8. Keyframe times are SECONDS RELATIVE TO CLIP START (0 = clip start), not composition time — except for add_text/impact_shake/add_marker where "start"/"atTime" are composition time.
 9. If the request is impossible with the catalog, say so honestly and suggest the closest alternative. NEVER claim you did something you didn't.
+
+${SCENE3D_PROMPT}
 
 OPERATIONS (op field):
 - apply_effect {clipId, effect, params?, paramKeyframes?} — paramKeyframes: {paramKey: [{time, value, easing?}]}\n- roto_object {clipId, target, mode?, recolor?} — AI rotoscoping from a text description: target = what to isolate in plain words (\"the boy with black hair\", \"the sword\", \"the red car\"). mode: \"cutout\" (remove background, default), \"recolor\" (change that object's colour; recolor = sx_char_recolor params e.g. {\"colorize\":1,\"newHue\":0} or {\"hueShift\":120}) or \"matte\" (only build the matte). Use it whenever the user asks for roto / rotoscope / cut out / isolate / change the colour of a specific thing. The app finds the object itself — never ask the user to click. For \"remove the background\" / \"cut out the character\" with a single subject use target \"character\": the AI matting model then analyses EVERY frame directly (best quality). Name a specific thing only when there are several people/objects to choose from.\n- To change a CHARACTER's colour (hair, clothes, whole character) use apply_effect effect "sx_char_recolor": hueShift (-180..180) for the whole character, or colorize=1 + newHue (0..360) to paint it; to change only one part set srcHue (its current hue, e.g. red hair = 0, blue = 220) + range (20-40). Tell the user to press "Detectar personaje (IA)" in Effect Controls (or pick it in the Cut-out panel) so the matte exists.
@@ -136,7 +139,7 @@ export function parseAIResponse(raw: string): { reply: string; operations: Recor
     'apply_color_preset', 'add_text', 'move_clip', 'trim_clip', 'split_clip',
     'duplicate_clip', 'delete_clip', 'add_transition', 'set_comp',
     'sync_effects_to_beats', 'camera_move', 'impact_shake',
-    'motion_blur_from_motion', 'attach_tracking', 'add_marker', 'roto_object',
+    'motion_blur_from_motion', 'attach_tracking', 'add_marker', 'roto_object', 'scene3d_create', 'scene3d_update',
   ])
   const ops: Record<string, unknown>[] = []
   if (Array.isArray(parsed.operations)) {

@@ -7,7 +7,7 @@
  */
 
 export type TrackKind = 'video' | 'audio' | 'text' | 'adjustment'
-export type ClipKind = 'video' | 'audio' | 'text' | 'adjustment' | 'image' | 'solid' | 'shape' | 'null' | 'camera' | 'precomp'
+export type ClipKind = 'video' | 'audio' | 'text' | 'adjustment' | 'image' | 'solid' | 'shape' | 'null' | 'camera' | 'precomp' | 'scene3d'
 export type BlendMode =
   | 'normal' | 'add' | 'screen' | 'multiply' | 'overlay' | 'lighten' | 'difference'
 
@@ -255,6 +255,7 @@ export function defaultLabel(kind: ClipKind): number {
     case 'shape': return 8
     case 'null': return 1
     case 'camera': return 4
+    case 'scene3d': return 11
     case 'adjustment': return 15
     default: return 0
   }
@@ -368,7 +369,87 @@ export interface PrecompClip extends ClipBase {
   precompId: string
 }
 
-export type Clip = VideoClip | AudioClip | TextClip | AdjustmentClip | ImageClip | SolidClip | ShapeClip | NullClip | CameraClip | PrecompClip
+// ------------------------------------------------------------- 3D scene layer (Element-3D-style)
+// Units are comp pixels, origin at the comp centre, +y up, +z toward the viewer.
+// Any numeric field can be keyframed through clip.keyframes with the property
+// "o:<objectId>:<field>", "l:<lightId>:<field>", "cam:<field>" or "post:<field>".
+export type Scene3DMaterial = 'standard' | 'matte' | 'metal' | 'chrome' | 'gold' | 'glass' | 'toon' | 'emissive' | 'wire'
+export interface Scene3DObject {
+  id: string
+  name: string
+  kind: 'model' | 'text' | 'box' | 'sphere' | 'torus' | 'cylinder' | 'cone' | 'plane' | 'ring' | 'knot' | 'icosa'
+  /** model library id (IndexedDB) for kind "model" */
+  modelId?: string
+  text?: string
+  font?: 'helvetiker' | 'optimer' | 'gentilis'
+  /** text extrusion depth (px) and bevel */
+  extrude?: number
+  bevel?: number
+  size?: number
+  x: number; y: number; z: number
+  rx: number; ry: number; rz: number
+  scale: number
+  /** continuous spin in degrees / second */
+  spinX?: number; spinY?: number; spinZ?: number
+  material: Scene3DMaterial
+  color: string
+  metalness?: number
+  roughness?: number
+  emissive?: string
+  emissiveIntensity?: number
+  opacity?: number
+  /** toon / cel outline (px, 0 = off) */
+  outline?: number
+  outlineColor?: string
+  castShadow?: boolean
+  /** Element-style replicator */
+  replicate?: { mode: 'none' | 'ring' | 'grid' | 'spiral' | 'line' | 'sphere'; count: number; radius: number; spacing: number; twist?: number }
+  /** play the model's embedded animation (glTF) */
+  playAnim?: boolean
+  visible?: boolean
+}
+export interface Scene3DLight {
+  id: string
+  type: 'ambient' | 'directional' | 'point' | 'spot' | 'rim'
+  color: string
+  intensity: number
+  x: number; y: number; z: number
+  shadows?: boolean
+}
+export interface Scene3DPost {
+  exposure: number
+  bloom: number
+  bloomThreshold: number
+  bloomRadius: number
+  dof: number
+  focus: number
+  aperture: number
+  ao: number
+  chroma: number
+  grain: number
+  vignette: number
+  saturation: number
+  contrast: number
+  toon: number
+  motionBlur: number
+  /** output: 0 beauty · 1 depth · 2 alpha matte · 3 normals */
+  pass: number
+}
+export interface Scene3DSettings {
+  objects: Scene3DObject[]
+  lights: Scene3DLight[]
+  env: { preset: 'none' | 'studio' | 'sunset' | 'night' | 'neon' | 'anime'; intensity: number; background: boolean; bgColor?: string }
+  /** drive with the comp's active 3D camera layer (else the scene's own camera) */
+  useCompCamera: boolean
+  camera: { x: number; y: number; z: number; tx: number; ty: number; tz: number; fov: number; orbit: number }
+  post: Scene3DPost
+}
+export interface Scene3DClip extends ClipBase {
+  kind: 'scene3d'
+  scene: Scene3DSettings
+}
+
+export type Clip = VideoClip | AudioClip | TextClip | AdjustmentClip | ImageClip | SolidClip | ShapeClip | NullClip | CameraClip | PrecompClip | Scene3DClip
 
 /** Stored nested composition. The open comp lives in ProjectDoc.composition/tracks/clips. */
 export interface Precomp {
@@ -499,6 +580,8 @@ export type AIOperation =
   | { op: 'motion_blur_from_motion'; clipId: string; shutterScale?: number }
   | { op: 'attach_tracking'; clipId: string; targetClipId: string; startTime: number; duration: number; offsetX?: number; offsetY?: number }
   | { op: 'add_marker'; time: number; label?: string; color?: string }
+  | { op: 'scene3d_create'; name?: string; start?: number; duration?: number; scene?: Record<string, unknown>; keyframes?: { property: string; keyframes: { time: number; value: number; easing?: EasingName }[] }[] }
+  | { op: 'scene3d_update'; clipId: string; scene?: Record<string, unknown>; keyframes?: { property: string; keyframes: { time: number; value: number; easing?: EasingName }[] }[] }
 
 export interface AIResponse {
   reply: string
@@ -581,6 +664,31 @@ export function makeShapeClip(trackId: string, start: number, duration: number, 
   return {
     ...makeClipBase(trackId, 'Shape', start, duration), kind: 'shape',
     shape: { type: 'rect', width: w, height: h, fill: '#f5f5f4', stroke: '#a1a1aa', strokeWidth: 0, cornerRadius: 0 },
+  }
+}
+
+export const DEFAULT_SCENE_POST: Scene3DPost = { exposure: 1, bloom: 0.3, bloomThreshold: 0.9, bloomRadius: 0.4, dof: 0, focus: 1000, aperture: 0.02, ao: 0, chroma: 0, grain: 0, vignette: 0, saturation: 1, contrast: 1, toon: 0, motionBlur: 0, pass: 0 }
+export function makeScene3DObject(kind: Scene3DObject['kind'], over: Partial<Scene3DObject> = {}): Scene3DObject {
+  return { id: uid('o3d'), name: kind === 'text' ? 'Text 3D' : kind[0].toUpperCase() + kind.slice(1), kind, x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0, scale: 1,
+    material: 'standard', color: '#e9e9f0', metalness: 0.2, roughness: 0.4, opacity: 1, outline: 0, outlineColor: '#000000', castShadow: true,
+    size: kind === 'text' ? 160 : 300, extrude: kind === 'text' ? 40 : undefined, bevel: kind === 'text' ? 4 : undefined, text: kind === 'text' ? 'ANIME' : undefined, font: 'helvetiker',
+    replicate: { mode: 'none', count: 8, radius: 500, spacing: 200 }, visible: true, ...over }
+}
+export function makeScene3DClip(trackId: string, start: number, duration: number, compH: number): Scene3DClip {
+  return {
+    ...makeClipBase(trackId, '3D Scene', start, duration), kind: 'scene3d',
+    scene: {
+      objects: [makeScene3DObject('text', { ry: -15, spinY: 0 })],
+      lights: [
+        { id: uid('l3d'), type: 'ambient', color: '#9aa4ff', intensity: 0.4, x: 0, y: 0, z: 0 },
+        { id: uid('l3d'), type: 'directional', color: '#ffffff', intensity: 2.2, x: 600, y: 800, z: 900, shadows: true },
+        { id: uid('l3d'), type: 'rim', color: '#ff5fa2', intensity: 3, x: -700, y: 300, z: -600 },
+      ],
+      env: { preset: 'studio', intensity: 1, background: false, bgColor: '#000000' },
+      useCompCamera: true,
+      camera: { x: 0, y: 0, z: Math.round(compH * 1.2), tx: 0, ty: 0, tz: 0, fov: 45, orbit: 0 },
+      post: { ...DEFAULT_SCENE_POST },
+    },
   }
 }
 

@@ -254,6 +254,8 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
     // ---------------------------------------------------------------
     // After Effects default keyboard map (Windows; Cmd = Ctrl on macOS)
     // ---------------------------------------------------------------
+    const onScene3d = () => { playbackEngine.clearCache(); playbackEngine.seek(playbackEngine.currentTime) }
+    window.addEventListener('as-scene3d-ready', onScene3d)
     const onKey = (e: KeyboardEvent) => {
       const tgt = e.target as HTMLElement | null
       if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.isContentEditable || tgt.tagName === 'SELECT')) return
@@ -383,7 +385,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
       }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('as-scene3d-ready', onScene3d) }
   }, [undo, redo, setDialog, setTool, setDocks])
 
   // ---------------------------------------------------------------- menus
@@ -461,6 +463,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         { label: 'Shape Layer', action: () => newLayer('shape') },
         { label: 'Null Object', sc: 'Ctrl+Alt+Shift+Y', action: () => newLayer('null') },
         { label: 'Camera…', action: () => newLayer('camera') },
+        { label: '3D Scene (Element-style)', action: () => newLayer('scene3d') },
         { sep: true },
         { label: 'Remove All Markers (incl. beat markers)', action: () => window.dispatchEvent(new Event('as-clear-markers')) },
         { label: 'AI Video Lab (Enhance / Interpolate)…', action: () => setDialog('videolab') },

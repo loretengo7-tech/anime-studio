@@ -12,11 +12,12 @@
  */
 
 import { getLutSync } from './lutLibrary'
-import type { Precomp, PrecompClip } from './types'
+import type { Precomp, PrecompClip, Scene3DClip } from './types'
 import type { Clip, ProjectDoc, VideoClip, TextClip, AdjustmentClip, ImageClip, SolidClip, ShapeClip, CameraClip, CameraSettings, Composition, BlendMode, EffectInstance, Mask, MaskPoint, TrackMatte } from './types'
 import { evalProperty, evalEffectParam, setExpressionFps, evalKeyframeTrack } from './keyframes'
 import { evalMaskPoints } from './types'
 import { clipSourceTime, precompInnerTime } from './speed'
+import { renderScene3D } from './scene3d'
 import { EFFECT_MAP } from './effects'
 import { getPluginShaderChunk, pluginSelectionIndex, sanitizeParamKey, onPluginsChanged } from './plugins'
 import { layerHomography, type CamState } from './camera'
@@ -2047,6 +2048,10 @@ export class Compositor {
         // AE Shape layer — procedural vector canvas at comp resolution (1:1 px)
         const shc = clip as ShapeClip
         src = getShapeCanvas(shc.id, shc.shape, comp.width, comp.height)
+        if (src) { srcW = comp.width; srcH = comp.height }
+      } else if (clip.kind === 'scene3d') {
+        // 3D Scene layer (three.js, Element-3D style) — comp camera drives it when enabled
+        src = renderScene3D(clip as Scene3DClip, localTime, rw, rh, comp.width, comp.height, activeCam) as TextureSource | null
         if (src) { srcW = comp.width; srcH = comp.height }
       } else if (clip.kind === 'precomp') {
         // AE pre-comp: render the nested comp with its own compositor, use it as the layer source

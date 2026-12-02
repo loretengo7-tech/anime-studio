@@ -6,7 +6,7 @@
  * parenting, track mattes, masks, effects stack (reorder / duplicate / reset /
  * enable / keyframe), text, audio.
  */
-import type { VideoClip, EffectInstance, PrecompClip } from '@/lib/engine/types'
+import type { VideoClip, EffectInstance, PrecompClip, Scene3DClip } from '@/lib/engine/types'
 import { useEffect, useState } from 'react'
 import type { Clip, AudioClip, TextClip, SolidClip, ShapeClip, CameraClip } from '@/lib/engine/types'
 import { uid } from '@/lib/engine/types'
@@ -19,6 +19,7 @@ import { mediaManager } from '@/lib/media/mediaManager'
 import { TEXT_ANIMATIONS } from '@/lib/engine/textRenderer'
 import { allFonts, addCustomFont, deleteCustomFont, getCustomFonts, subscribeFonts, type FontOption } from '@/lib/media/fonts'
 import { SectionTitle, SliderRow, Row } from './ui-bits'
+import { Scene3DPanel } from './Scene3DPanel'
 import { Trash2, Eye, EyeOff, ArrowUp, ArrowDown, Copy, RotateCcw } from 'lucide-react'
 
 const KF_COLORS: Record<string, string> = {
@@ -301,6 +302,7 @@ export function Inspector() {
       )}
 
       {/* ---------------- Shape ---------------- */}
+      {clip.kind === 'scene3d' && <Scene3DPanel clip={clip as Scene3DClip} />}
       {clip.kind === 'shape' && (
         <>
           <SectionTitle>Shape</SectionTitle>

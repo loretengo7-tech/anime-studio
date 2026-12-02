@@ -67,6 +67,9 @@ function AIAssistantInner() {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight })
   }, [doc.aiHistory.length])
 
+  // imported 3D models (library) the AI may place with kind "model"
+  const models3d = useRef<{ id: string; name: string }[]>([])
+  useEffect(() => { void import('@/lib/engine/modelLibrary').then(m => m.listModels()).then(l => { models3d.current = l }) }, [])
   const buildContext = () => {
     const trackById = new Map(doc.tracks.map(t => [t.id, t]))
     return {
@@ -87,7 +90,12 @@ function AIAssistantInner() {
         assetDuration: c.kind === 'video' || c.kind === 'audio'
           ? doc.assets.find(a => a.id === (c as VideoClip).assetId)?.duration : undefined,
         text: c.kind === 'text' ? (c as { text?: { content: string } }).text?.content.slice(0, 40) : undefined,
+        scene3d: c.kind === 'scene3d' ? {
+          objects: c.scene.objects.map(o => ({ id: o.id, kind: o.kind, name: o.name, material: o.material, text: o.text })),
+          lights: c.scene.lights.map(l => ({ id: l.id, type: l.type })), useCompCamera: c.scene.useCompCamera,
+        } : undefined,
       })),
+      models3d: models3d.current,
       assets: doc.assets.map(a => ({ id: a.id, name: a.name, kind: a.kind, duration: Math.round(a.duration * 100) / 100 })),
       selectedClipId: useEditorStore.getState().selectedClipId,
       playhead: Math.round(playbackEngine.currentTime * 100) / 100,

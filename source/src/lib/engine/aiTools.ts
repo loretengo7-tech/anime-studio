@@ -11,7 +11,8 @@
  */
 import { z } from 'zod'
 import type { AIOperation, ProjectDoc, Clip, VideoClip, TextClip, Keyframe } from './types'
-import { uid, makeClipBase } from './types'
+import { uid, makeClipBase, makeScene3DClip } from './types'
+import { applyScenePatch } from '@/lib/ai/scene3dAI'
 import { EFFECT_MAP, defaultParams, clampParam, COLOR_PRESETS, colorPresetEffects, COLOR_LOOK_TYPES } from './effects'
 import { generateVelocityPreset, VELOCITY_PRESETS } from './speed'
 import { evalProperty } from './keyframes'
@@ -22,7 +23,10 @@ const kfSchema = z.object({
   easing: z.enum(['linear', 'hold', 'easeIn', 'easeOut', 'easeInOut', 'easeOutBack', 'easeInBack', 'easeOutElastic', 'expoOut', 'expoIn', 'circOut', 'bezier', 'expoInOut', 'easeInOutBack', 'easeOutBounce']).optional(),
 })
 
+const sceneKfs = z.array(z.object({ property: z.string().max(80), keyframes: z.array(kfSchema).min(1).max(200) })).max(80).optional()
 const opSchemas: Record<string, z.ZodTypeAny> = {
+  scene3d_create: z.object({ op: z.literal('scene3d_create'), name: z.string().max(60).optional(), start: z.number().min(0).optional(), duration: z.number().positive().optional(), scene: z.record(z.string(), z.unknown()).optional(), keyframes: sceneKfs }),
+  scene3d_update: z.object({ op: z.literal('scene3d_update'), clipId: z.string(), scene: z.record(z.string(), z.unknown()).optional(), keyframes: sceneKfs }),
   apply_effect: z.object({
     op: z.literal('apply_effect'),
     clipId: z.string(),
@@ -716,6 +720,30 @@ export function executeOperations(doc: ProjectDoc, ops: AIOperation[]): Executio
           vc.tracking = null
           d.markers.push({ id: uid('m'), time: op.startTime, label: `Tracking job: ${clip.id}→${target.id}`, color: '#8b5cf6' })
           applied.push(`Queued point tracking from ${label(d, op.targetClipId)} to drive ${label(d, op.clipId)} (runs after apply — see jobs panel)`)
+          break
+        }
+        case 'scene3d_create': {
+          const start = Math.max(0, Math.min(d.composition.duration - 0.1, op.start ?? 0))
+          const dur = Math.max(0.1, Math.min(d.composition.duration - start, op.duration ?? d.composition.duration - start))
+          const track = { id: uid('track'), kind: 'video' as const, name: op.name ?? '3D Scene', locked: false, visible: true, muted: false, height: 64 }
+          d.tracks.unshift(track)
+          const clip = { ...makeScene3DClip(track.id, start, dur, d.composition.height), id: uid('clip'), name: op.name ?? '3D Scene' }
+          if (op.scene) {
+            // a described scene replaces the starter text object
+            if (Array.isArray((op.scene as Record<string, unknown>).objects)) clip.scene.objects = []
+            applyScenePatch(clip.scene, op.scene, errors)
+          }
+          d.clips.push(clip)
+          for (const k of op.keyframes ?? []) addKfs(clip, k.property, k.keyframes)
+          applied.push(`Created 3D Scene layer "${clip.name}" with ${clip.scene.objects.length} object(s)${op.keyframes?.length ? ` and ${op.keyframes.length} animated channel(s)` : ''}`)
+          break
+        }
+        case 'scene3d_update': {
+          const clip = findClip(d, op.clipId)
+          if (!clip || clip.kind !== 'scene3d') { errors.push(`${op.op}: 3D Scene layer ${op.clipId} not found`); break }
+          if (op.scene) applyScenePatch(clip.scene, op.scene, errors)
+          for (const k of op.keyframes ?? []) addKfs(clip, k.property, k.keyframes)
+          applied.push(`Updated 3D Scene ${label(d, op.clipId)}`)
           break
         }
         case 'add_marker': {

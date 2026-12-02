@@ -4,7 +4,7 @@
  * workspace goes through these functions so they behave identically.
  */
 import type { AssetMeta, Clip, ProjectDoc, Track, VideoClip, PrecompClip, KeyframeTrack, EasingName, TrackKind } from '@/lib/engine/types'
-import { uid, makeClipBase, makeSolidClip, makeShapeClip, makeNullClip, makeCameraClip, defaultLabel } from '@/lib/engine/types'
+import { uid, makeClipBase, makeScene3DClip, makeSolidClip, makeShapeClip, makeNullClip, makeCameraClip, defaultLabel } from '@/lib/engine/types'
 import { useEditorStore } from '@/lib/store/editorStore'
 import { useUIStore } from '@/lib/store/uiStore'
 import { playbackEngine } from '@/lib/engine/playback'
@@ -57,7 +57,7 @@ function insertIndex(d: ProjectDoc): number {
   return Math.max(0, d.tracks.findIndex(t => t.id === c.trackId))
 }
 
-export type NewLayerKind = 'text' | 'solid' | 'shape' | 'ellipse' | 'null' | 'camera' | 'adjustment'
+export type NewLayerKind = 'text' | 'solid' | 'shape' | 'ellipse' | 'null' | 'camera' | 'adjustment' | 'scene3d'
 
 export function newLayer(kind: NewLayerKind) {
   let id: string | null = null
@@ -66,7 +66,7 @@ export function newLayer(kind: NewLayerKind) {
     const dur = Math.max(1, d.composition.duration - at)
     const idx = insertIndex(d)
     const realKind = kind === 'ellipse' ? 'shape' : kind
-    const names: Record<string, string> = { text: 'Text', solid: 'Solid', shape: 'Shape Layer', null: 'Null', camera: 'Camera', adjustment: 'Adjustment Layer' }
+    const names: Record<string, string> = { text: 'Text', solid: 'Solid', shape: 'Shape Layer', null: 'Null', camera: 'Camera', adjustment: 'Adjustment Layer', scene3d: '3D Scene' }
     const n = d.clips.filter(c => c.kind === realKind).length + 1
     const track = newTrackFor(d, realKind as Clip['kind'], `${names[realKind]} ${n}`, idx)
     id = uid('clip')
@@ -79,6 +79,7 @@ export function newLayer(kind: NewLayerKind) {
     }
     else if (kind === 'null') clip = { ...makeNullClip(track.id, at, dur), id, name: `Null ${n}` }
     else if (kind === 'camera') clip = { ...makeCameraClip(track.id, at, dur, d.composition.height), id, name: `Camera ${n}` }
+    else if (kind === 'scene3d') clip = { ...makeScene3DClip(track.id, at, dur, d.composition.height), id, name: `3D Scene ${n}` }
     else if (kind === 'adjustment') clip = { ...makeClipBase(track.id, `Adjustment Layer ${n}`, at, dur), id, kind: 'adjustment', affectCount: 0 }
     else {
       clip = {
