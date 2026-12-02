@@ -7,7 +7,7 @@
 type Prompt = { pos: { x: number; y: number }[]; neg?: { x: number; y: number }[]; box?: [number, number, number, number] | null }
 let forceCpu = typeof window !== 'undefined' && gpuBlocked() // set when the GPU can't run the model (e.g. storage-buffer limit)
 let loadP: Promise<{ model: any; processor: any; RawImage: any }> | null = null // eslint-disable-line @typescript-eslint/no-explicit-any
-import { loadWithFallback, gpuBlocked, blockGpu } from './mlload'
+import { loadWithFallback, gpuBlocked, blockGpu, freeTensors, isOOM } from './mlload'
 const ID = 'onnx-community/sam2.1-hiera-tiny-ONNX'
 const BP = process.env.NEXT_PUBLIC_BASE_PATH || ''
 
@@ -36,6 +36,12 @@ export function loadSam2(onProgress?: (p: number) => void) {
 /** Segment one frame. Coordinates normalized 0..1. Returns a w×h 0-255 mask + its centroid/bbox. */
 export async function sam2Segment(cv: HTMLCanvasElement, pr: Prompt) {
   try { return await sam2SegmentOnce(cv, pr) } catch (e) {
+    if (isOOM(e)) {
+      // heap exhausted: reload the model (frees its memory) and retry once
+      try { const m = (await loadP)?.model as { dispose?: () => Promise<void> } | undefined; await m?.dispose?.() } catch { /* */ }
+      loadP = null
+      return await sam2SegmentOnce(cv, pr)
+    }
     if (forceCpu) throw e
     console.warn('SAM2 GPU run failed → CPU', e)
     forceCpu = true; loadP = null; blockGpu()
@@ -56,6 +62,7 @@ async function sam2SegmentOnce(cv: HTMLCanvasElement, pr: Prompt) {
   const masks = await processor.post_process_masks(out.pred_masks, inputs.original_sizes, inputs.reshaped_input_sizes, { binarize: false })
   const scores: number[] = Array.from(out.iou_scores.data as Float32Array)
   const best = scores.indexOf(Math.max(...scores))
+  freeTensors(inputs, out)
   const m = masks[0] // [1, 3, H, W] logits
   const plane = W * H
   const data = m.data as Float32Array

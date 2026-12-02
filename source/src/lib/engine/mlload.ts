@@ -27,3 +27,15 @@ const GPU_KEY = 'as-ml-gpu-blocked'
 export function gpuBlocked(): boolean { try { return localStorage.getItem(GPU_KEY) === '1' } catch { return false } }
 /** Remember that this machine's GPU can't run the ML models (e.g. storage-buffer limit). */
 export function blockGpu() { try { localStorage.setItem(GPU_KEY, '1') } catch { /* ignore */ } }
+
+/** free ORT tensors (WASM heap is capped at 4 GB: leaked tensors end in std::bad_alloc) */
+export function freeTensors(...xs: unknown[]) {
+  for (const x of xs) {
+    if (!x || typeof x !== 'object') continue
+    const d = (x as { dispose?: () => void }).dispose
+    if (typeof d === 'function') { try { d.call(x) } catch { /* already freed */ } continue }
+    if (Array.isArray(x)) { freeTensors(...x); continue }
+    for (const v of Object.values(x as Record<string, unknown>)) if (v && typeof v === 'object' && typeof (v as { dispose?: unknown }).dispose === 'function') { try { (v as { dispose: () => void }).dispose() } catch { /* */ } }
+  }
+}
+export const isOOM = (e: unknown) => /bad_alloc|out of memory|OrtRun\(\)\. ERROR_CODE: 6/i.test(e instanceof Error ? e.message : String(e))

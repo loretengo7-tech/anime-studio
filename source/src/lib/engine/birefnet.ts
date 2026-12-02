@@ -5,7 +5,8 @@
  */
 let forceCpu = typeof window !== 'undefined' && gpuBlocked() // set when the GPU can't run the model (e.g. storage-buffer limit)
 let loadP: Promise<{ model: any; processor: any; RawImage: any; input: string; output: string }> | null = null // eslint-disable-line @typescript-eslint/no-explicit-any
-import { loadWithFallback, gpuBlocked, blockGpu } from './mlload'
+import { loadWithFallback, gpuBlocked, blockGpu, freeTensors, isOOM } from './mlload'
+let small = false // after an out-of-memory: run the matte at 512 px
 const ID = 'onnx-community/BiRefNet_lite-ONNX'
 const BP = process.env.NEXT_PUBLIC_BASE_PATH || ''
 
@@ -35,6 +36,13 @@ export function loadBiRefNet(onProgress?: (p: number) => void) {
 /** Soft alpha (0-255) at the canvas size. */
 export async function birefnetMatte(cv: HTMLCanvasElement): Promise<Uint8Array> {
   try { return await birefnetMatteOnce(cv) } catch (e) {
+    if (isOOM(e) && !small) {
+      // memory exhausted: drop the session (frees its heap) and continue at half resolution
+      console.warn('BiRefNet out of memory → reload at 512 px', e)
+      try { const m = (await loadP)?.model as { dispose?: () => Promise<void> } | undefined; await m?.dispose?.() } catch { /* */ }
+      small = true; loadP = null
+      return await birefnetMatteOnce(cv)
+    }
     if (forceCpu) throw e
     console.warn('BiRefNet GPU run failed → CPU', e)
     forceCpu = true; loadP = null; blockGpu()
@@ -43,9 +51,19 @@ export async function birefnetMatte(cv: HTMLCanvasElement): Promise<Uint8Array> 
 }
 async function birefnetMatteOnce(cv: HTMLCanvasElement): Promise<Uint8Array> {
   const { model, processor, RawImage, input, output } = await loadBiRefNet()
-  const { pixel_values } = await processor(RawImage.fromCanvas(cv))
-  const out = await model({ [input]: pixel_values })
-  const m = await RawImage.fromTensor(out[output][0].sigmoid().mul(255).to('uint8')).resize(cv.width, cv.height)
+  let src = cv
+  if (small || forceCpu) {
+    // CPU (WASM) has a 4 GB heap: feed a smaller frame (the processor still resizes to the model size)
+    const k = Math.min(1, (small ? 512 : 1024) / Math.max(cv.width, cv.height))
+    if (k < 1) { src = document.createElement('canvas'); src.width = Math.round(cv.width * k); src.height = Math.round(cv.height * k); src.getContext('2d')!.drawImage(cv, 0, 0, src.width, src.height) }
+  }
+  const proc = processor as { image_processor?: { size?: unknown } }
+  if (small && proc.image_processor) proc.image_processor.size = { width: 512, height: 512 }
+  const inp = await processor(RawImage.fromCanvas(src))
+  const out = await model({ [input]: inp.pixel_values })
+  const t1 = out[output][0], t2 = t1.sigmoid(), t3 = t2.mul(255), t4 = t3.to('uint8')
+  const m = await RawImage.fromTensor(t4).resize(cv.width, cv.height)
+  freeTensors(inp, out, t1, t2, t3, t4)
   return new Uint8Array(m.data.buffer, m.data.byteOffset, cv.width * cv.height)
 }
 
