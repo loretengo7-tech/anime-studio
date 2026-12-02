@@ -494,7 +494,10 @@ class PlaybackEngine {
           // seek-based (paused, scrubbing, remapped, reversed, extreme speed, or play() blocked)
           if (!playing && !el.paused) el.pause()
           const drift = Math.abs(el.currentTime - srcTime)
-          const threshold = playing ? 0.12 : 0.02
+          // half a SOURCE frame: slow-mo (remap / Twixtor) moves the source only a little per tick,
+          // a fixed 0.12 s left a ×10 slow-mo updating ~once a second (looked frozen)
+          const halfFrame = 0.5 / Math.max(1, doc.assets.find(a => a.id === vc.assetId)?.fps || 60)
+          const threshold = playing ? Math.min(0.12, Math.max(0.003, halfFrame)) : Math.min(0.02, halfFrame)
           if (drift > threshold && !this.seekInFlight.has(vc.id)) {
             this.seekInFlight.add(vc.id)
             mediaManager.seek(el, srcTime).finally(() => this.seekInFlight.delete(vc.id))

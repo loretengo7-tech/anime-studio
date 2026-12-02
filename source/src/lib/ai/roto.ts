@@ -70,8 +70,15 @@ export type RotoAction = { clipId: string; target: string; mode?: 'cutout' | 're
 
 export async function runRotoObject(a: RotoAction, onProgress: (msg: string) => void): Promise<string> {
   const s = useEditorStore.getState()
-  const clip = s.doc.clips.find(c => c.id === a.clipId)
+  let clip = s.doc.clips.find(c => c.id === a.clipId)
   if (!clip) throw new Error('Layer not found')
+  // pre-comp layer (e.g. "Precomp N" → "Precomp N (Twixtor)" → clip): cut the footage inside it
+  for (let i = 0; i < 5 && clip && clip.kind === 'precomp'; i++) {
+    const pc = s.doc.precomps?.find(p => p.id === (clip as { precompId: string }).precompId)
+    clip = pc?.clips.find(c => c.kind === 'video' || c.kind === 'precomp' || c.kind === 'image')
+  }
+  if (!clip || (clip.kind !== 'video' && clip.kind !== 'image')) throw new Error('Esta precomp no tiene un clip de video adentro')
+  const targetId = clip.id
   const vc = clip as VideoClip
   const src0 = clip.kind === 'video' ? vc.inPoint : 0
   const span = clip.kind === 'video' ? clip.duration * Math.max(0.05, vc.speed || 1) : 0
@@ -96,7 +103,7 @@ export async function runRotoObject(a: RotoAction, onProgress: (msg: string) => 
   }
   if (mode !== 'matte') {
     useEditorStore.getState().mutate(d => {
-      const c = d.clips.find(x => x.id === a.clipId)
+      const c = d.clips.find(x => x.id === targetId) ?? (d.precomps ?? []).flatMap(p => p.clips).find(x => x.id === targetId)
       if (!c) return
       const type = mode === 'recolor' ? 'sx_char_recolor' : 'sx_ai_matte'
       if (type === 'sx_ai_matte') c.effects = c.effects.filter(e => e.type !== 'sx_cutout')
