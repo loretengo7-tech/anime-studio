@@ -112,10 +112,20 @@ export function shareMatte(fromId: string, toId: string) {
  * Bake the cut-out for `clip`. `point` is normalised (0..1, y down) inside the
  * source frame at `atSourceTime`. The bake walks forward and backward from there.
  */
-export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number; y: number }, atSourceTime: number, onProgress: (p: number) => void, isCancelled: () => boolean, opts: { maxD?: number; merge?: boolean; anchors?: { t: number; pts: { x: number; y: number }[]; neg?: { x: number; y: number }[]; box?: [number, number, number, number] | null }[]; onStatus?: (m: string) => void } = {}): Promise<number> {
+export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number; y: number }, atSourceTime: number, onProgress: (p: number) => void, isCancelled: () => boolean, opts: { maxD?: number; merge?: boolean; anchors?: { t: number; pts: { x: number; y: number }[]; neg?: { x: number; y: number }[]; box?: [number, number, number, number] | null }[]; onStatus?: (m: string) => void; refine?: boolean } = {}): Promise<number> {
   // SAM 2 first (much cleaner edges, multi-point + box prompts); MediaPipe as fallback
   let sam: typeof import('./sam2') | null = null
   try { sam = await import('./sam2'); opts.onStatus?.('Cargando SAM 2…'); await sam.loadSam2(p => opts.onStatus?.(`Descargando SAM 2… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('SAM2 unavailable, using MediaPipe', e); sam = null }
+  let bir: typeof import('./birefnet') | null = null
+  if (opts.refine !== false) { try { bir = await import('./birefnet'); opts.onStatus?.('Cargando IA de recorte (BiRefNet)…'); await bir.loadBiRefNet(p => opts.onStatus?.(`Descargando IA de recorte… ${Math.round(p * 100)}%`)) } catch (e) { console.warn('BiRefNet unavailable', e); bir = null } }
+  // SAM picks WHICH subject; BiRefNet draws the fine edge; cleanMatte removes stains / holes
+  const refineMask = async (cv: HTMLCanvasElement, w: number, h: number, sm: Uint8Array) => {
+    if (!bir) return sm
+    const a = await bir.birefnetMatte(cv)
+    const gate = bir.dilate(sm, w, h, Math.max(2, Math.round(Math.max(w, h) * 0.02)))
+    for (let i = 0; i < a.length; i++) a[i] = Math.min(a[i], gate[i])
+    return bir.cleanMatte(a, w, h, sm)
+  }
   const seg = sam ? null as never : await getSegmenter()
   const MAXD = opts.maxD ?? 512
   const prev = opts.merge ? mattes.get(clip.id) : undefined
@@ -132,7 +142,7 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
     ctx.drawImage(src, 0, 0, w, h)
     const a0 = opts.anchors?.[0]
     const m = sam ? await sam.sam2Segment(cv, { pos: a0?.pts.length ? a0.pts : [point], neg: a0?.neg, box: a0?.box ?? null }) : runOnce(seg, cv, point, w, h)
-    const matte: Matte = mergeInto({ w, h, fps: 1, srcStart: 0, frames: [m.mask] })
+    const matte: Matte = mergeInto({ w, h, fps: 1, srcStart: 0, frames: [sam ? await refineMask(cv, w, h, m.mask) : m.mask] })
     blended.delete(clip.id); bakeGen++
     mattes.set(clip.id, matte); void persist(clip.id, matte)
     onProgress(1)
@@ -173,7 +183,7 @@ export async function bakeCutout(doc: ProjectDoc, clip: Clip, point: { x: number
       const an = anchorFull.get(i)
       if (an && an.pts.length) { pos = an.pts; neg = an.neg ?? []; box = an.box ?? box }
       const r = await sam!.sam2Segment(cv, { pos, neg, box: box ? expand(box, 0.12) : null })
-      frames[i] = r.mask
+      frames[i] = await refineMask(cv, w, h, r.mask)
       if (r.centroid && r.box && r.area > w * h * 0.001) {
         const prevC = pos[0]
         const mx = r.centroid.x - prevC.x, my = r.centroid.y - prevC.y

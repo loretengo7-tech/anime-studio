@@ -94,6 +94,8 @@ export async function runRotoObject(a: RotoAction, onProgress: (msg: string) => 
       const def = EFFECT_MAP[type]
       let fx = c.effects.find(e => e.type === type)
       if (!fx) { fx = { id: uid('fx'), type, enabled: true, params: Object.fromEntries(def.params.map(p => [p.key, p.default])), paramKeyframes: {} }; if (type === 'sx_cutout') c.effects.unshift(fx); else c.effects.push(fx) }
+      // the AI matte is already clean: no screen key / heavy morphology on top of it
+      if (type === 'sx_cutout') Object.assign(fx.params, { keyMode: 0, fill: 1, smooth: 1, grow: 0, feather: 0.06, choke: 0.5, decontam: 0.6, temporal: 0.25 })
       if (mode === 'recolor' && a.recolor) for (const [kk, v] of Object.entries(a.recolor)) if (Number.isFinite(v)) fx.params[kk] = v
     })
   }
