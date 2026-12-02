@@ -348,15 +348,21 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
       // the real camera move of the reference, frame by frame (pan + zoom + shake)
       const idx = decimate(mm.t, 240)
       const kf = (vals: number[]) => idx.map(i => ({ time: Math.min(len, mm.t[i]), value: +vals[i].toFixed(3), easing: 'linear' as const }))
-      const sc = mm.scale.map(v => Math.max(0.2, v))
-      // a layer that moves needs to be a little bigger so the frame edges never show
-      const maxOff = Math.max(...mm.x.map(Math.abs), ...mm.y.map(Math.abs))
-      const cover = 1 + Math.min(0.4, (2 * maxOff) / Math.max(1, Math.min(W, H)))
-      ops.push({ op: 'add_keyframes', clipId: id, property: 'x', keyframes: kf(mm.x) })
-      ops.push({ op: 'add_keyframes', clipId: id, property: 'y', keyframes: kf(mm.y) })
-      ops.push({ op: 'add_keyframes', clipId: id, property: 'scale', keyframes: kf(sc.map(v => v * cover)) })
+      // smooth measurement noise; tiny zoom drift is noise, not a real zoom (caused random zooms)
+      const smooth = (v: number[], r = 2) => v.map((_, i) => { let a = 0, n = 0; for (let k = Math.max(0, i - r); k <= Math.min(v.length - 1, i + r); k++) { a += v[k]; n++ } return a / n })
+      const realZoom = Math.abs(mm.zoom) > 0.03
+      const sc = realZoom ? smooth(mm.scale).map(v => Math.max(0.2, v)) : mm.scale.map(() => 1)
+      const realPan = mm.travel > 6 || mm.shake > 1.5
+      const xs = realPan ? (mm.shake > 1.5 ? mm.x : smooth(mm.x)) : mm.x.map(() => 0)
+      const ys = realPan ? (mm.shake > 1.5 ? mm.y : smooth(mm.y)) : mm.y.map(() => 0)
+      // edges are filled by Motion Tile instead of scaling the layer up (that read as an extra zoom)
+      if (realPan) ops.push({ op: 'apply_effect', clipId: id, effect: 'motion_tile', params: { output: 300, tileW: 100, mirror: 1 } })
+      if (realPan) ops.push({ op: 'add_keyframes', clipId: id, property: 'x', keyframes: kf(xs) })
+      if (realPan) ops.push({ op: 'add_keyframes', clipId: id, property: 'y', keyframes: kf(ys) })
+      if (realZoom) ops.push({ op: 'add_keyframes', clipId: id, property: 'scale', keyframes: kf(sc) })
       if (mm.shake > 1.5) ops.push({ op: 'motion_blur_from_motion', clipId: id })
-    } else {
+    } else if (!mm) {
+      // no measurement at all: fall back to the AI's guess
       if (s.camera.type !== 'none') ops.push({ op: 'camera_move', clipId: id, type: s.camera.type, intensity: s.camera.intensity })
       if (s.shake > 0.05) ops.push({ op: 'impact_shake', clipId: id, atTime: seg.start, intensity: s.shake, duration: Math.min(len, 0.25 + 0.2 * s.shake) })
     }

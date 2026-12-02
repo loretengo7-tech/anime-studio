@@ -3,6 +3,7 @@
  * ANIME STUDIO — Home (like After Effects' start screen): new project, open,
  * and the recent projects library. Every project is saved on its own.
  */
+import { applyAppearance } from '@/lib/ui/appearance'
 import { useEffect, useRef, useState } from 'react'
 import { useEditorStore, migrateDoc } from '@/lib/store/editorStore'
 import { listLibrary, loadFromLibrary, deleteFromLibrary, renameInLibrary, duplicateInLibrary, onLibraryChange, saveToLibrary, type LibraryEntry } from '@/lib/store/projectLibrary'
@@ -62,6 +63,7 @@ export function HomeScreen({ onClose }: { onClose: () => void }) {
   const [showOnStart, setShowOnStart] = useState(homeOnStart())
   const [renaming, setRenaming] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  useEffect(() => { applyAppearance() }, [])
   useEffect(() => {
     const load = () => void listLibrary().then(setItems)
     load()

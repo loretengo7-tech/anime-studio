@@ -377,7 +377,7 @@ function AnimationPresetsSection({ query }: { query: string }) {
       {menu && (
         <>
           <div className="fixed inset-0 z-[300]" onPointerDown={() => setMenu(null)} onContextMenu={e => { e.preventDefault(); setMenu(null) }} />
-          <div className="ae-menu z-[301]" style={{ position: 'fixed', left: menu.x, top: menu.y, minWidth: 190 }}>
+          <div className="ae-menu z-[301]" style={{ position: 'fixed', zIndex: 301, left: menu.x, top: menu.y, minWidth: 190 }}>
             <button className="ae-menu-item" onClick={() => { void apply(menu.id); setMenu(null) }}>Apply to Selected Layers</button>
             {list.find(x => x.id === menu.id)?.source === 'native' && <button className="ae-menu-item" onClick={() => { const e = list.find(x => x.id === menu.id); if (e) void import('@/lib/extensions/ffx').then(m => m.downloadPreset(e)); setMenu(null) }}>Export .aspreset…</button>}
             <button className="ae-menu-item" onClick={() => { void import('@/lib/extensions/ffx').then(m => m.removePreset(menu.id)); setMenu(null) }}>Remove Preset</button>

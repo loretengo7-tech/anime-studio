@@ -145,6 +145,7 @@ uniform float u_ripAmount, u_ripWave, u_ripSpeed;
 uniform float u_fisheyeAmount;
 uniform float u_kaleidoSeg, u_kaleidoRot;
 uniform float u_tiltX, u_tiltY;
+uniform float u_mtOn, u_mtTile, u_mtMirror;
 uniform float u_mirrorMode, u_mirrorPos, u_tileN, u_bzAmt, u_bzRate;
 uniform float u_keyTol, u_keySoft, u_keyHue;
 uniform float u_tsAmt, u_tsPos, u_tsWidth;
@@ -416,6 +417,12 @@ void main() {
   vec2 splitOff = vec2(0.0);
   if (u_efEnabled > 0.5 && (u_rgbSplit.x != 0.0 || u_rgbSplit.y != 0.0)) splitOff = u_rgbSplit * px;
 
+  // motion tile: wrap UVs outside the layer into mirrored / repeated copies
+  if (u_mtOn > 0.5) {
+    uv = 0.5 + (uv - 0.5) / max(u_mtTile, 0.05);
+    if (u_mtMirror > 0.5) uv = 1.0 - abs(mod(uv, 2.0) - 1.0);
+    else uv = fract(uv);
+  }
   vec3 col;
   float texA = 1.0;
   if (u_hasTex > 0.5) {
@@ -425,7 +432,7 @@ void main() {
     col = vec3(tR.r, tG.g, tB.b);
     texA = (tR.a + tG.a + tB.a) / 3.0;
     // grown quad (motion blur): nothing exists outside the layer itself
-    if (u_expand.x + u_expand.y > 0.0 && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)) { col = vec3(0.0); texA = 0.0; }
+    if (u_mtOn < 0.5 && u_expand.x + u_expand.y > 0.0 && (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0)) { col = vec3(0.0); texA = 0.0; }
   } else {
     col = vec3(0.0);
     texA = 0.0;
@@ -1109,6 +1116,7 @@ export interface LayerUniforms {
   ripAmount: number; ripWave: number; ripSpeed: number
   fisheyeAmount: number
   kaleidoSeg: number; kaleidoRot: number
+  mtOn: number; mtOut: number; mtTile: number; mtMirror: number
   mirrorMode: number; mirrorPos: number; tileN: number; bzAmt: number; bzRate: number
   keyTol: number; keySoft: number; keyHue: number
   tsAmt: number; tsPos: number; tsWidth: number
@@ -1176,6 +1184,7 @@ export function blankUniforms(): LayerUniforms {
     ripAmount: 0, ripWave: 60, ripSpeed: 1.5,
     fisheyeAmount: 0,
     kaleidoSeg: 0, kaleidoRot: 0,
+    mtOn: 0, mtOut: 1, mtTile: 1, mtMirror: 1,
     mirrorMode: 0, mirrorPos: 0.5, tileN: 1, bzAmt: 0, bzRate: 2,
     keyTol: 0, keySoft: 0.08, keyHue: 120,
     tsAmt: 0, tsPos: 0.5, tsWidth: 0.15,
@@ -1269,6 +1278,7 @@ export function computeLayerUniforms(clip: Clip, localTime: number, out: LayerUn
       case 'fisheye': u.fisheyeAmount = v('amount'); break
       case 'kaleido': u.kaleidoSeg = v('segments'); u.kaleidoRot = v('rotation'); break
       case 'mirror': u.mirrorMode = Math.round(v('mode')); u.mirrorPos = v('position'); break
+      case 'motion_tile': u.mtOn = 1; u.mtOut = Math.max(1, v('output') / 100); u.mtTile = Math.max(0.1, v('tileW') / 100); u.mtMirror = v('mirror') > 0.5 ? 1 : 0; break
       case 'tile': u.tileN = Math.round(v('count')); break
       case 'beat_zoom': u.bzAmt = v('amount'); u.bzRate = v('rate'); break
       case 'chroma_key': u.keyTol = v('tolerance'); u.keySoft = v('softness'); u.keyHue = v('hue'); break
@@ -2264,6 +2274,7 @@ export class Compositor {
       gl.uniform1i(this.loc('u_maskTex'), 5)
       const mvLen = Math.hypot(u.motionVec[0], u.motionVec[1])
       const ex = mvLen > 0.5 ? [Math.min(0.5, Math.abs(u.motionVec[0]) / rw + 0.002), Math.min(0.5, Math.abs(u.motionVec[1]) / rh + 0.002)] : [0, 0]
+      if (u.mtOn > 0.5) { const g = (u.mtOut - 1) / 2; ex[0] = Math.max(ex[0], g); ex[1] = Math.max(ex[1], g) }
       gl.uniform2f(this.loc('u_expand'), ex[0], ex[1])
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
       if (ex[0] || ex[1]) gl.uniform2f(this.loc('u_expand'), 0, 0)
@@ -2631,7 +2642,7 @@ export class Compositor {
     f('u_ripAmount', u.ripAmount); f('u_ripWave', u.ripWave); f('u_ripSpeed', u.ripSpeed)
     f('u_fisheyeAmount', u.fisheyeAmount)
     f('u_kaleidoSeg', u.kaleidoSeg); f('u_kaleidoRot', u.kaleidoRot)
-    f('u_mirrorMode', u.mirrorMode); f('u_mirrorPos', u.mirrorPos); f('u_tileN', u.tileN)
+    f('u_mirrorMode', u.mirrorMode); f('u_mirrorPos', u.mirrorPos); f('u_tileN', u.tileN); f('u_mtOn', u.mtOn); f('u_mtTile', u.mtTile); f('u_mtMirror', u.mtMirror)
     f('u_bzAmt', u.bzAmt); f('u_bzRate', u.bzRate)
     f('u_keyTol', u.keyTol); f('u_keySoft', u.keySoft); f('u_keyHue', u.keyHue)
     f('u_tsAmt', u.tsAmt); f('u_tsPos', u.tsPos); f('u_tsWidth', u.tsWidth)

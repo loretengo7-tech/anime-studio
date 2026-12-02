@@ -1006,7 +1006,7 @@ export function AETimeline() {
       {markerMenu && (
         <>
           <div className="fixed inset-0 z-[300]" onPointerDown={() => setMarkerMenu(null)} onContextMenu={e => { e.preventDefault(); setMarkerMenu(null) }} />
-          <div className="ae-menu z-[301]" style={{ position: 'fixed', left: markerMenu.x, top: markerMenu.y, minWidth: 220 }}>
+          <div className="ae-menu z-[301]" style={{ position: 'fixed', zIndex: 301, left: markerMenu.x, top: markerMenu.y, minWidth: 220 }}>
             {markerMenu.id && <button className="ae-menu-item" onClick={() => { removeMarkers(m => m.id === markerMenu.id, 'Delete marker'); setMarkerMenu(null) }}>Delete This Marker<span className="ae-sc">Del</span></button>}
             <button className="ae-menu-item" onClick={() => { removeMarkers(m => m.label === 'Beat' || m.color === '#3ccf55', 'Delete beat markers'); setMarkerMenu(null) }}>Delete All Beat Markers</button>
             <button className="ae-menu-item" onClick={() => { removeMarkers(() => true, 'Delete all markers'); setMarkerMenu(null) }}>Delete All Markers</button>

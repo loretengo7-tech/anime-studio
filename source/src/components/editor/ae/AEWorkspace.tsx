@@ -12,6 +12,7 @@
  * Panels resize with the gutters and remember their layout; floating
  * windows (Composition Settings, Render Queue, Preferences…) open from menus.
  */
+import { applyAppearance } from '@/lib/ui/appearance'
 import { t as tr, LANGS, getLang, setLang, type Lang } from '@/lib/i18n'
 import { BugReportDialog } from '../BugReportDialog'
 import { AccountPanel } from '../AccountPanel'
@@ -125,6 +126,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
   const setDialog = useUIStore(s => s.setDialog)
   // in-app bug reports: record internal errors; on the first crash, offer the report form
   const [crashMsg, setCrashMsg] = useState<string | null>(null)
+  useEffect(() => { applyAppearance() }, [])
   useEffect(() => {
     installErrorCapture()
     let offered = false
@@ -742,7 +744,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
       {tabMenu && (
         <>
           <div className="fixed inset-0 z-[300]" onPointerDown={() => setTabMenu(null)} onContextMenu={e => { e.preventDefault(); setTabMenu(null) }} />
-          <div className="ae-menu z-[301]" style={{ position: 'fixed', left: tabMenu.x, top: tabMenu.y, minWidth: 230 }}>
+          <div className="ae-menu z-[301]" style={{ position: 'fixed', zIndex: 301, left: tabMenu.x, top: tabMenu.y, minWidth: 230 }}>
             {tabMenu.side === 'right'
               ? <button className="ae-menu-item" onClick={() => { moveTab(tabMenu.id, 'left'); setTabMenu(null) }}>Move Panel to Left Column</button>
               : <button className="ae-menu-item" onClick={() => { moveTab(tabMenu.id, 'right'); setTabMenu(null) }}>Move Panel to Right Column</button>}

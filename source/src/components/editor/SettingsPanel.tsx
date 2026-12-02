@@ -8,6 +8,7 @@ import { AccountPanel } from './AccountPanel'
 import { STATIC_MODE } from '@/lib/media/staticMode'
 import { SectionTitle } from './ui-bits'
 import { User } from 'lucide-react'
+import { AppearancePanel } from './AppearancePanel'
 
 export function SettingsPanel() {
   return (
@@ -15,6 +16,8 @@ export function SettingsPanel() {
       {/* ---------------- Account ---------------- */}
       <SectionTitle><User size={11} className="inline mr-1 text-violet-400" /> Account</SectionTitle>
       <div className="-mx-3 mb-3"><AccountPanel /></div>
+
+      <AppearancePanel />
 
       {/* ---------------- Storage ---------------- */}
       <SectionTitle>Storage & projects</SectionTitle>

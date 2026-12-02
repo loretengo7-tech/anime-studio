@@ -27,6 +27,15 @@ export const EFFECT_DEFS: EffectDef[] = [
     ],
   },
   {
+    type: 'motion_tile', name: 'Motion Tile', category: 'perspective',
+    description: 'Extends the layer past its edges with mirrored/repeated copies, so shakes, zoom-outs and rotations never show black borders (like AE Motion Tile).',
+    params: [
+      { key: 'output', label: 'Output Width/Height %', min: 100, max: 400, step: 1, default: 300, uniform: 'output' },
+      { key: 'tileW', label: 'Tile Width %', min: 10, max: 200, step: 1, default: 100, uniform: 'tileW' },
+      { key: 'mirror', label: 'Mirror Edges (0/1)', min: 0, max: 1, step: 1, default: 1, uniform: 'mirror' },
+    ],
+  },
+  {
     type: 'beat_zoom', name: 'Beat Zoom', category: 'motion',
     description: 'Punch-in zoom pulse repeating at a steady rate.',
     params: [
