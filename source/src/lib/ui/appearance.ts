@@ -36,6 +36,7 @@ export function applyAppearance(a: Appearance = loadAppearance()) {
   r.setProperty('--ae-accent-2', a.accent)
   r.setProperty('--ae-accent-dim', rgba(a.accent, 0.18))
   r.setProperty('--ae-bg', a.bgImage ? 'transparent' : p.bg)
+  r.setProperty('--ae-viewer', a.bgImage ? 'transparent' : '#161616')
   r.setProperty('--ae-panel', rgba(p.panel, op))
   r.setProperty('--ae-panel-2', rgba(p.panel2, op))
   r.setProperty('--ae-panel-3', rgba(p.panel3, Math.min(1, op + 0.1)))

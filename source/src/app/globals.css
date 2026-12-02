@@ -450,8 +450,8 @@ input[type="range"].as-range::-moz-range-thumb { height: 12px; width: 12px; bord
 .ae-section-h:hover { background: #262626; }
 
 /* viewer */
-.ae-viewer { background: #161616; }
-.ae-viewer-bar { height: 28px; background: #222; border-top: 1px solid #141414; display: flex; align-items: center; gap: 2px; padding: 0 4px; font-size: 11px; color: #bdbdbd; }
+.ae-viewer { background: var(--ae-viewer, #161616); }
+.ae-viewer-bar { height: 28px; background: var(--ae-panel-2); border-top: 1px solid #141414; display: flex; align-items: center; gap: 2px; padding: 0 4px; font-size: 11px; color: #bdbdbd; }
 .ae-vb-select { background: #1a1a1a; border: 1px solid #3a3a3a; color: #d6d6d6; height: 20px; font-size: 11px; padding: 0 2px; border-radius: 2px; }
 .ae-vb-btn { height: 22px; min-width: 24px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; gap: 3px; border-radius: 2px; color: #b8b8b8; }
 .ae-vb-btn:hover { background: #363636; color: #fff; }
