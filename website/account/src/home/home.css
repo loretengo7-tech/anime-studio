@@ -1,0 +1,76 @@
+/* AnimeStudio — agregados a la home: planes y precios, contacto/legal y links del footer.
+   La home es el build original (Vite, sin su código fuente acá): esto se suma sin tocar su CSS
+   y usa sus variables (--line, --muted, --pink, --display, --mono…). build.mjs lo publica como
+   site/assets/home-<hash>.css y actualiza el <link> en site/index.html. */
+
+/* Partes de la sección de servicios web que el JS de la home todavía usa (si se borran,
+   el JS falla y se cae toda la escena 3D): quedan en el HTML pero ocultas. */
+#dev .bento,
+#hireForm { display: none !important; }
+
+/* ---------------------------------------------------------------- planes */
+.plans { display: grid; gap: 22px; scroll-margin-top: 90px; }
+.plans-head { display: grid; gap: 4px; }
+.plans-head .lead { margin-top: 10px; }
+.plan-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 12px; perspective: 1200px; }
+.plan { display: grid; gap: 10px; align-content: start; }
+.plan.full { border-color: rgba(244, 114, 182, 0.55); }
+.plan .price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.plan .price b { font: 900 clamp(40px, 5vw, 64px) var(--display); font-stretch: 125%; letter-spacing: -0.02em; line-height: 1; }
+.plan .price span { font: 500 12px var(--mono); color: var(--muted); }
+.plan .alt { font: 500 12px/1.6 var(--mono); color: var(--muted); }
+.plan .alt em { font-style: normal; color: var(--gold); margin-left: 6px; }
+.plan ul { list-style: none; display: grid; gap: 8px; margin-top: 8px; padding: 0; }
+.plan li { position: relative; padding-left: 22px; font-size: 14px; line-height: 1.55; color: var(--muted); }
+.plan li:before { content: "✓"; position: absolute; left: 0; color: var(--pink); font-weight: 700; }
+.plan li b { color: var(--text); font-weight: 600; }
+
+.plan-table { padding: 0; overflow-x: auto; }
+.plan-table table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 14px; }
+.plan-table th, .plan-table td { padding: 13px 18px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); line-height: 1.5; }
+.plan-table thead th { font: 600 10px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.plan-table thead th.full { color: var(--pink); }
+.plan-table tbody th { font-weight: 500; color: var(--text); width: 40%; }
+.plan-table td { color: var(--muted); width: 30%; }
+.plan-table td.y { color: var(--text); }
+.plan-table td.n { opacity: 0.45; }
+.plan-table tr:last-child th, .plan-table tr:last-child td { border-bottom: none; }
+
+.plans-cta { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; }
+.plans-fine { max-width: 860px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+.plans-fine b { color: var(--text); font-weight: 600; }
+
+/* ---------------------------------------------------------------- contacto y legal */
+.legal-card { display: grid; gap: 12px; align-content: start; }
+.legal-card p { font-size: 14px; line-height: 1.65; color: var(--muted); }
+.legal-card p b { color: var(--text); font-weight: 600; }
+.legal-card ul { list-style: none; display: grid; gap: 8px; padding: 0; }
+.legal-card li a { display: flex; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: #ffffff08; font: 600 13px var(--sans); transition: border-color 0.3s, background 0.3s; }
+.legal-card li a:hover { border-color: #f472b680; background: #f472b60f; }
+.legal-card li a span { font: 500 11px var(--mono); color: var(--muted); }
+
+/* links dentro de textos */
+.plans-fine a, .faq .ans a, .legal-card p a { color: var(--text); text-decoration: underline; text-decoration-color: var(--pink); text-underline-offset: 3px; }
+.plans-fine a:hover, .faq .ans a:hover, .legal-card p a:hover { color: var(--pink); }
+
+/* ---------------------------------------------------------------- footer */
+footer .f-links { margin-top: 10px; overflow-wrap: anywhere; }
+footer .f-links a { color: var(--text); }
+footer .f-links a:hover { color: var(--pink); }
+
+@media (max-width: 900px) {
+  .plan-cards { grid-template-columns: 1fr; }
+}
+/* celular: cada fila apilada (función arriba, Básico y Full abajo) en vez de deslizar la tabla */
+@media (max-width: 640px) {
+  .plan-table { overflow: visible; }
+  .plan-table table, .plan-table tbody { display: block; min-width: 0; }
+  .plan-table thead { display: none; }
+  .plan-table tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 14px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .plan-table tr:last-child { border-bottom: none; }
+  .plan-table tbody th, .plan-table td { width: auto; padding: 0; border: none; }
+  .plan-table tbody th { grid-column: 1 / -1; }
+  .plan-table td { font-size: 13px; }
+  .plan-table td:before { content: attr(data-l); display: block; margin-bottom: 2px; font: 600 9px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+  .plan-table td[data-l="Full"]:before { color: var(--pink); }
+}

@@ -3,15 +3,35 @@
 - `site/` — lo que se sube a Netlify (es el zip). La home es el build de Vite original
   (Three.js, `assets/index-*.js/css`); no está su código fuente acá.
 - `account/` — código de **/cuenta/** (login, registro, recuperar contraseña, "Mi cuenta" y
-  descarga) y del **panel /admin/** (`account/src/admin/`). `npm install && npm run build`
-  genera las dos en `site/cuenta/` y `site/admin/`.
+  descarga), del **panel /admin/** (`account/src/admin/`), de las **páginas legales**
+  (`account/src/legal/`) y de la CSS extra de la home (`account/src/home/`).
+  `npm install && npm run build` genera todo dentro de `site/`.
 - `animestudio-netlify.zip` — `site/` comprimido, listo para arrastrar a Netlify.
 
-## Qué se agregó a la home (lo único que cambió del diseño)
+## Qué se agregó a la home
 
 1. Botón **Cuenta** en el header, al lado de Contacto (dice **Mi cuenta** si hay sesión).
 2. Un script chico en el `<head>`: si un link de email de la cuenta (confirmar / recuperar
    contraseña, también los que manda la app de PC) cae en la home, lo pasa a `/cuenta/`.
+3. Para Paddle (dic 2026): la sección "Web Dev" pasó a ser **Planes** (`#planes`: precios
+   Básico/Full y tabla), el contacto muestra el email y los links legales, el FAQ dice
+   precios/reembolsos/Paddle y el footer linkea Términos, Privacidad y Reembolsos. Se sacó la
+   oferta de páginas web por encargo (Paddle no acepta servicios a medida) y se aclaró que la
+   app es solo para PC con Windows.
+   - El JS de la home (build de Vite, sin fuente) usa elementos de la vieja sección
+     (`#term`, `#hex`, `#build`, `#score`, `#spark`, `#fps`, `#hireForm`, `#curtain`…):
+     siguen en el HTML pero ocultos. Si se borran, el JS falla y se cae la escena 3D.
+   - En ese JS se cambiaron solo 2 textos ("iPhone y Android" → "PC con Windows") y por eso
+     se renombró a `assets/index-20a71e37.js` (el nombre viejo queda en caché 1 año).
+   - Los estilos nuevos están en `account/src/home/home.css`; el build los publica como
+     `assets/home-<hash>.css` y actualiza el `<link>` de `index.html`.
+
+## Páginas legales
+
+`/terminos/`, `/privacidad/` y `/reembolsos/` (castellano + versión en inglés, `#en`). Fuente en
+`account/src/legal/` (una plantilla + el texto de cada página), sin JS, con CSP estricta.
+Vendedor: Luis Caballero (Asunción, Paraguay) — tiene que coincidir con el nombre de la cuenta
+de Paddle. Paddle figura como Merchant of Record; reembolso completo dentro de 30 días de cada pago.
 
 ## Cuentas (Supabase Auth)
 
@@ -39,11 +59,13 @@
 ```bash
 cd website/account
 node test/serve.mjs ../site 8787 &      # servidor que aplica _headers como Netlify
+node test/site-e2e.cjs shots-site
 TEST_EMAIL=… TEST_PASSWORD=… node test/e2e.cjs shots
 NODE_USE_ENV_PROXY=1 TEST_EMAIL=… TEST_PASSWORD=… node test/rls-probe.mjs
 ```
 
-`e2e.cjs` usa el Supabase real (login, sesión, cambio de contraseña, link de recuperación) y
+`site-e2e.cjs` revisa la home (planes, contacto, footer, que el JS siga andando, celular) y las
+páginas legales (CSP, textos de Paddle, inglés, links). `e2e.cjs` usa el Supabase real (login, sesión, cambio de contraseña, link de recuperación) y
 simula registro / recuperar / roles / Google para no mandar emails. `rls-probe.mjs` verifica
 que un usuario común solo lea lo suyo y no pueda darse plan ni rol.
 

@@ -365,6 +365,10 @@ footer {
   color: var(--muted);
   text-align: center;
 }
+footer { display: grid; gap: 8px; }
+footer .f-links { letter-spacing: 0.08em; }
+footer a, .fine a { color: var(--text); text-decoration: underline; text-decoration-color: var(--pink); text-underline-offset: 3px; }
+footer a:hover, .fine a:hover { color: var(--pink); }
 
 @media (max-width: 900px) {
   .nav { padding: 14px 16px; }

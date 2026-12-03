@@ -1,0 +1,52 @@
+/* AnimeStudio — páginas legales (/terminos/, /privacidad/, /reembolsos/). Misma base que /cuenta/. */
+@import "../cuenta.css";
+
+.legal { max-width: 860px; }
+.legal-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 34px; }
+.legal-nav a {
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  font: 500 11px var(--mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+  transition: background 0.3s, color 0.3s, border-color 0.3s;
+}
+.legal-nav a:hover { color: var(--text); border-color: rgba(255, 255, 255, 0.35); }
+.legal-nav a[aria-current="page"] { background: #fff; color: #000; border-color: #fff; }
+
+.legal-head { display: grid; gap: 14px; margin-bottom: 30px; }
+.legal-head .h-lg { margin-top: 0; }
+.legal-head .lead { max-width: 680px; font-size: 16px; }
+.legal-head .lead b { color: var(--text); }
+.lang { font: 500 11px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; }
+.lang a { color: var(--pink); }
+
+.summary { display: grid; gap: 10px; margin-bottom: 34px; }
+.summary h2 { font: 600 10px var(--mono); letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+.summary ul { display: grid; gap: 8px; padding-left: 18px; color: var(--text); font-size: 15px; line-height: 1.6; }
+
+.doc { display: grid; gap: 26px; }
+.doc + .doc { margin-top: 64px; padding-top: 44px; border-top: 1px solid var(--line); }
+.doc > h2.lang-title { font: 900 clamp(22px, 3vw, 30px) var(--display); font-stretch: 125%; text-transform: uppercase; letter-spacing: -0.01em; }
+.doc section { display: grid; gap: 10px; }
+.doc h3 { font: 900 16px var(--display); font-stretch: 115%; text-transform: uppercase; letter-spacing: 0.02em; color: var(--text); }
+.doc h3 em { font: 500 11px var(--mono); font-style: normal; color: var(--pink); margin-right: 10px; letter-spacing: 0.06em; }
+.doc p, .doc li { font-size: 15px; line-height: 1.75; color: var(--muted); }
+.doc p b, .doc li b { color: var(--text); font-weight: 600; }
+.doc ul { display: grid; gap: 6px; padding-left: 20px; }
+.doc a, .summary a, .legal-head a:not(.btn) { color: var(--text); text-decoration: underline; text-decoration-color: var(--pink); text-underline-offset: 3px; }
+.doc a:hover, .summary a:hover { color: var(--pink); }
+.doc .mor { padding: 16px 18px; border-radius: 14px; border: 1px solid rgba(244, 114, 182, 0.4); background: rgba(244, 114, 182, 0.06); color: var(--text); }
+.updated { font: 500 11px var(--mono); letter-spacing: 0.08em; color: var(--muted); }
+
+footer { display: grid; gap: 10px; }
+footer .f-links { letter-spacing: 0.08em; }
+footer a { color: var(--text); }
+footer a:hover { color: var(--pink); }
+
+@media (max-width: 560px) {
+  .legal-nav a { padding: 8px 11px; font-size: 10px; }
+  .doc p, .doc li { font-size: 14.5px; }
+}
