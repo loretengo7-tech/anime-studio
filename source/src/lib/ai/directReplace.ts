@@ -17,7 +17,7 @@ import { createDefaultProject, makeClipBase, uid, defaultLabel } from '@/lib/eng
 import { defaultParams } from '@/lib/engine/effects'
 import { generateVelocityPreset, sampleRemap } from '@/lib/engine/speed'
 import type { EditAnalysis, TemplateSpec } from './editTemplate'
-import { buildTemplateProject } from './editTemplate'
+import { buildTemplateProject, shotVelocity } from './editTemplate'
 import { askClaude } from './aiClient'
 import { executeOperations } from '@/lib/engine/aiTools'
 import type { AIOperation } from '@/lib/engine/types'
@@ -192,6 +192,7 @@ function speedFactor(preset: string, highFps: boolean): number {
   switch (preset) {
     case 'twixtor_slow': return highFps ? 0.2 : 0.5
     case 'smooth_slow': return highFps ? 0.35 : 0.6
+    case 'decelerate': return 0.75 // 100% → 50% ramp: three quarters of the footage
     case 'velocity_hit': case 'crash_zoom': return 1.2
     case 'smooth_ramp': case 'slow_build': case 'pulse': return 1.1
     default: return 1
@@ -362,7 +363,8 @@ export async function directReplace(
     // every video clip gets the slow-motion routine: a short real moment (~0.5 s) stretched over the
     // whole shot by Twixtor (interpolated frames = smooth) + Time Remap on the outer pre-comp
     const high = asset.kind === 'video' && len > 0.3
-    const preset = s?.velocity?.preset ?? 'none'
+    const vel = shotVelocity(s, a, k)
+    const preset = vel.preset
     // 120 fps+: Twixtor slows the clip ×k inside its pre-comp (a 0.5 s clip becomes k×0.5 s), so the
     // outer pre-comp can be Time-Remapped to last seconds — the editors' "precomp → twixtor → precomp" routine
     const kSlow = high ? (Math.min(10, Math.max(2, Math.ceil(len / Math.min(SLOW_SRC, Math.max(0.05, asset.duration || len)))))) : 1
@@ -425,10 +427,10 @@ export async function directReplace(
       layer = { ...base, name: pcs.find(x => x.id === pcId)!.name, kind: 'precomp', precompId: pcId, label: 15 } as Clip
       // Time Remap in the slowed time: the editor stretches / squeezes these keys to choose how long it lasts
       const a0 = Math.min(D - 0.05, src0 * kSlow), aLen = Math.max(0.05, Math.min(D - a0, srcLen * kSlow))
-      layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, s?.velocity?.intensity ?? 1, len, a0, aLen, fps) }]
+      layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, vel.intensity, len, a0, aLen, fps) }]
     } else {
       layer = { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
-      layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, s?.velocity?.intensity ?? 1, len, src0, srcLen, fps) }]
+      layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, vel.intensity, len, src0, srcLen, fps) }]
     }
     reframeJobs.push({ layer, asset, g, src0, srcLen, len }) // any resolution: decided below from the REAL frame size
     if (refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), refColor, opts.ccAmount ?? 1)]

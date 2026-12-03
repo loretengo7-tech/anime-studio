@@ -15,7 +15,7 @@
  */
 import { z } from 'zod'
 import type Anthropic from '@anthropic-ai/sdk'
-import type { AssetMeta, Clip, ProjectDoc, Track, AIOperation } from '@/lib/engine/types'
+import type { AssetMeta, Clip, ProjectDoc, Track, AIOperation, TextClip } from '@/lib/engine/types'
 import { createDefaultProject, makeClipBase, uid, defaultLabel } from '@/lib/engine/types'
 import { EFFECT_MAP } from '@/lib/engine/effects'
 import { VELOCITY_PRESETS } from '@/lib/engine/speed'
@@ -23,6 +23,8 @@ import { executeOperations } from '@/lib/engine/aiTools'
 import { detectBeats } from '@/lib/engine/audio'
 import { askClaude } from './aiClient'
 import { estimateMotion, shotMotion, decimate, type MotionSample, type ShotMotion } from './motionMeasure'
+import { decodeAllFrames } from '@/lib/media/mp4Frames'
+import { analyzeFrames, frameFeatures, type FrameFeat, type FullMeasure, type MeasuredTransition, type TextOverlay, type SpeedRamp, type CurveKey } from './refAnalysis'
 
 // ================================================================ 1. analysis
 
@@ -42,6 +44,14 @@ export interface EditAnalysis {
   frames: { seg: number; at: number; pos: 'start' | 'mid' | 'end'; jpeg: string }[] // base64 (no data: prefix)
   /** Measured camera motion per shot (same order as segments); null when too short. */
   motion?: (ShotMotion | null)[]
+  /** True when every frame was decoded (cuts on the exact frame, transitions measured). */
+  exact?: boolean
+  /** Frame-exact only: transitions as curves (slide + bounce, flash, blur, lens-blur pulse). */
+  transitions?: MeasuredTransition[]
+  /** Frame-exact only: text / graphic overlays that stay across cuts. */
+  texts?: TextOverlay[]
+  /** Frame-exact only: content speed per shot (same order as segments). */
+  speed?: (SpeedRamp | null)[]
 }
 export interface AnalysisProgress { phase: string; progress: number }
 
@@ -56,6 +66,35 @@ function seek(el: HTMLVideoElement, t: number): Promise<void> {
 }
 const median = (a: number[]) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] }
 
+/**
+ * Decode EVERY frame (WebCodecs, no seeks) and measure the edit frame by frame: exact cuts,
+ * camera (pan / zoom / rotation), transitions as curves, overlays and content speed.
+ * Returns null when the file can't be decoded this way (the caller falls back to seeking).
+ */
+async function measureExact(asset: AssetMeta, vw: number, vh: number, onProgress: (p: AnalysisProgress) => void, isCancelled: () => boolean): Promise<(FullMeasure & { diff: number[] }) | null> {
+  if (typeof VideoDecoder === 'undefined' || !asset.url) return null
+  let blob: Blob
+  try { blob = await (await fetch(asset.url)).blob() } catch { return null }
+  const fw = 192, fh = Math.max(16, Math.round(192 * vh / Math.max(1, vw) / 2) * 2)
+  const cv = document.createElement('canvas'); cv.width = fw; cv.height = fh
+  const ctx = cv.getContext('2d', { willReadFrequently: true })
+  if (!ctx) return null
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'
+  const feats: FrameFeat[] = []
+  const MAX = 9000 // ≈ 2.5 min at 60 fps; luma is ~16 KB per frame
+  const r = await decodeAllFrames(blob, f => {
+    if (feats.length >= MAX) return
+    ctx.drawImage(f, 0, 0, fw, fh)
+    feats.push(frameFeatures(ctx.getImageData(0, 0, fw, fh).data, fw, fh))
+  }, { isCancelled, onProgress: p => onProgress({ phase: 'Reading every frame…', progress: 0.03 + 0.3 * p }) })
+  if (!r.count || feats.length < 8 || !(r.fps > 0)) return null
+  const m = await analyzeFrames(feats, r.fps, fw / 2, fh / 2, Math.round(vw / 2) * 2, Math.round(vh / 2) * 2,
+    p => onProgress({ phase: 'Measuring cuts, camera, transitions and text…', progress: 0.33 + 0.27 * p }), isCancelled)
+  const diff = [0]
+  for (let k = 1; k < feats.length; k++) { const a = feats[k - 1].lum, b = feats[k].lum; let s = 0; for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); diff.push(s / a.length / 255) }
+  return { ...m, diff }
+}
+
 export async function analyzeReference(asset: AssetMeta, onProgress: (p: AnalysisProgress) => void, isCancelled: () => boolean = () => false): Promise<EditAnalysis> {
   const el = document.createElement('video')
   el.muted = true; el.playsInline = true; el.preload = 'auto'; el.crossOrigin = 'anonymous'
@@ -67,88 +106,110 @@ export async function analyzeReference(asset: AssetMeta, onProgress: (p: Analysi
   })
   const duration = Math.max(0.2, el.duration || asset.duration)
   const vw = el.videoWidth || asset.width, vh = el.videoHeight || asset.height
-  // sampling: 12 samples/s up to ~900 samples
-  // 24 samples/s catches shakes up to ~12 Hz; long references get fewer samples
-  const rate = Math.max(3, Math.min(24, 900 / duration))
-  const n = Math.max(2, Math.floor(duration * rate))
-  const W = 64, H = Math.max(8, Math.round(64 * vh / Math.max(1, vw)))
-  const small = document.createElement('canvas'); small.width = W; small.height = H
-  const sctx = small.getContext('2d', { willReadFrequently: true })!
-  const lum: Float32Array[] = []
-  const bright: number[] = [], diff: number[] = [0]
-  for (let k = 0; k < n; k++) {
-    if (isCancelled()) throw new Error('Cancelled')
-    await seek(el, Math.min(duration - 0.01, (k + 0.5) / rate))
-    sctx.drawImage(el, 0, 0, W, H)
-    const d = sctx.getImageData(0, 0, W, H).data
-    const l = new Float32Array(W * H)
-    let sum = 0
-    for (let i = 0; i < l.length; i++) { l[i] = (d[i * 4] * 0.2126 + d[i * 4 + 1] * 0.7152 + d[i * 4 + 2] * 0.0722) / 255; sum += l[i] }
-    bright.push(sum / l.length)
-    if (k > 0) { const p = lum[k - 1]; let s = 0; for (let i = 0; i < l.length; i++) s += Math.abs(l[i] - p[i]); diff.push(s / l.length) }
-    lum.push(l)
-    if (k % 6 === 0) onProgress({ phase: 'Reading the edit frame by frame…', progress: 0.05 + 0.55 * (k / n) })
-  }
-  // flashes: brightness spike above the local median that falls back quickly
-  const flashes: number[] = []
-  for (let k = 1; k < n - 1; k++) {
-    const win = bright.slice(Math.max(0, k - 6), Math.min(n, k + 7))
-    if (bright[k] - median(win) > 0.22 && bright[k] > 0.6 && bright[k] >= bright[k - 1] && bright[k] >= bright[k + 1]) {
-      const t = (k + 0.5) / rate
-      if (!flashes.length || t - flashes[flashes.length - 1] > 0.2) flashes.push(+t.toFixed(3))
+  let cuts: number[], flashes: number[], segments: Segment[], motion: (ShotMotion | null)[]
+  let exact: (FullMeasure & { diff: number[] }) | null = null
+  try { exact = await measureExact(asset, vw, vh, onProgress, isCancelled) } catch (e) { if ((e as Error)?.message === 'Cancelled') throw e; exact = null }
+  if (exact) {
+    const ex = exact
+    cuts = ex.cuts; flashes = ex.flashes
+    const B = ex.bounds.length >= 2 ? ex.bounds : [0, ...ex.cuts, duration]
+    segments = []
+    for (let j = 0; j < B.length - 1; j++) {
+      const k0 = Math.round(B[j] * ex.fps) + 1, k1 = Math.round(B[j + 1] * ex.fps)
+      let dm = 0, br = 0, n = 0
+      for (let k = k0; k < k1 && k < ex.diff.length; k++) { dm += ex.diff[k]; br += ex.luma[k] ?? 0; n++ }
+      segments.push({ i: j, start: +B[j].toFixed(3), end: +B[j + 1].toFixed(3), motion: +(n ? dm / n * 100 : 0).toFixed(2), brightness: +(n ? br / n : ex.luma[Math.min(ex.luma.length - 1, k0)] ?? 0).toFixed(2) })
     }
+    motion = segments.map((_, j) => ex.camera[j] ?? null)
+  } else {
+    const r = await measureBySeeking()
+    cuts = r.cuts; flashes = r.flashes; segments = r.segments; motion = r.motion
   }
-  // cuts: big frame difference vs the clip's typical motion (flash frames excluded)
-  const md = median(diff.slice(1))
-  const thr = Math.max(0.09, md * 3.5)
-  const cuts: number[] = []
-  const frameDiff = (x: number, y: number) => { const p = lum[x], q = lum[y]; let s = 0; for (let i = 0; i < p.length; i++) s += Math.abs(p[i] - q[i]); return s / p.length }
-  for (let k = 1; k < n; k++) {
-    const t = k / rate
-    if (diff[k] < thr) continue
-    if (flashes.some(f => Math.abs(f - t) < 0.12)) continue
-    if (!cuts.length || t - cuts[cuts.length - 1] > 0.15) cuts.push(+t.toFixed(3))
-  }
-  // AMV classic: a white flash hides the cut — compare the picture before and after the flash
-  for (const f of flashes) {
-    const k = Math.round(f * rate - 0.5)
-    let a = k - 1, b = k + 1
-    while (b < n - 1 && bright[b] - median(bright.slice(Math.max(0, k - 6), Math.min(n, k + 7))) > 0.15) b++
-    if (a < 0 || b >= n) continue
-    if (frameDiff(a, b) > thr) {
-      const t = +(b / rate).toFixed(3)
-      if (!cuts.some(c => Math.abs(c - t) < 0.15)) cuts.push(t)
+  async function measureBySeeking(): Promise<{ cuts: number[]; flashes: number[]; segments: Segment[]; motion: (ShotMotion | null)[] }> {
+    // sampling: 12 samples/s up to ~900 samples
+    // 24 samples/s catches shakes up to ~12 Hz; long references get fewer samples
+    const rate = Math.max(3, Math.min(24, 900 / duration))
+    const n = Math.max(2, Math.floor(duration * rate))
+    const W = 64, H = Math.max(8, Math.round(64 * vh / Math.max(1, vw)))
+    const small = document.createElement('canvas'); small.width = W; small.height = H
+    const sctx = small.getContext('2d', { willReadFrequently: true })!
+    const lum: Float32Array[] = []
+    const bright: number[] = [], diff: number[] = [0]
+    for (let k = 0; k < n; k++) {
+      if (isCancelled()) throw new Error('Cancelled')
+      await seek(el, Math.min(duration - 0.01, (k + 0.5) / rate))
+      sctx.drawImage(el, 0, 0, W, H)
+      const d = sctx.getImageData(0, 0, W, H).data
+      const l = new Float32Array(W * H)
+      let sum = 0
+      for (let i = 0; i < l.length; i++) { l[i] = (d[i * 4] * 0.2126 + d[i * 4 + 1] * 0.7152 + d[i * 4 + 2] * 0.0722) / 255; sum += l[i] }
+      bright.push(sum / l.length)
+      if (k > 0) { const p = lum[k - 1]; let s = 0; for (let i = 0; i < l.length; i++) s += Math.abs(l[i] - p[i]); diff.push(s / l.length) }
+      lum.push(l)
+      if (k % 6 === 0) onProgress({ phase: 'Reading the edit frame by frame…', progress: 0.05 + 0.55 * (k / n) })
     }
+    // flashes: brightness spike above the local median that falls back quickly
+    const flashes: number[] = []
+    for (let k = 1; k < n - 1; k++) {
+      const win = bright.slice(Math.max(0, k - 6), Math.min(n, k + 7))
+      if (bright[k] - median(win) > 0.22 && bright[k] > 0.6 && bright[k] >= bright[k - 1] && bright[k] >= bright[k + 1]) {
+        const t = (k + 0.5) / rate
+        if (!flashes.length || t - flashes[flashes.length - 1] > 0.2) flashes.push(+t.toFixed(3))
+      }
+    }
+    // cuts: big frame difference vs the clip's typical motion (flash frames excluded)
+    const md = median(diff.slice(1))
+    const thr = Math.max(0.09, md * 3.5)
+    const cuts: number[] = []
+    const frameDiff = (x: number, y: number) => { const p = lum[x], q = lum[y]; let s = 0; for (let i = 0; i < p.length; i++) s += Math.abs(p[i] - q[i]); return s / p.length }
+    for (let k = 1; k < n; k++) {
+      const t = k / rate
+      if (diff[k] < thr) continue
+      if (flashes.some(f => Math.abs(f - t) < 0.12)) continue
+      if (!cuts.length || t - cuts[cuts.length - 1] > 0.15) cuts.push(+t.toFixed(3))
+    }
+    // AMV classic: a white flash hides the cut — compare the picture before and after the flash
+    for (const f of flashes) {
+      const k = Math.round(f * rate - 0.5)
+      let a = k - 1, b = k + 1
+      while (b < n - 1 && bright[b] - median(bright.slice(Math.max(0, k - 6), Math.min(n, k + 7))) > 0.15) b++
+      if (a < 0 || b >= n) continue
+      if (frameDiff(a, b) > thr) {
+        const t = +(b / rate).toFixed(3)
+        if (!cuts.some(c => Math.abs(c - t) < 0.15)) cuts.push(t)
+      }
+    }
+    cuts.sort((x, y) => x - y)
+    // segments between cuts (merge the shortest when there are too many for one request)
+    let bounds = [0, ...cuts, duration]
+    while (bounds.length - 1 > 48) {
+      let mi = 1, ml = Infinity
+      for (let j = 1; j < bounds.length - 1; j++) { const l = bounds[j + 1] - bounds[j - 1]; if (l < ml) { ml = l; mi = j } }
+      bounds.splice(mi, 1)
+    }
+    const segments: Segment[] = []
+    for (let j = 0; j < bounds.length - 1; j++) {
+      const a = bounds[j], b = bounds[j + 1]
+      const ks: number[] = []; for (let k = Math.ceil(a * rate) + 1; k < Math.floor(b * rate); k++) ks.push(k)
+      const motion = ks.length ? ks.reduce((s, k) => s + diff[k], 0) / ks.length : 0
+      const br = ks.length ? ks.reduce((s, k) => s + bright[k], 0) / ks.length : bright[Math.min(n - 1, Math.floor(a * rate))]
+      segments.push({ i: j, start: +a.toFixed(3), end: +b.toFixed(3), motion: +(motion * 100).toFixed(2), brightness: +br.toFixed(2) })
+    }
+    // measured camera motion (global pan / zoom between consecutive samples)
+    onProgress({ phase: 'Measuring camera moves and shakes…', progress: 0.6 })
+    const samples: MotionSample[] = new Array(n)
+    for (let k = 1; k < n; k++) {
+      if (diff[k] >= thr) continue // a cut, not a camera move
+      samples[k] = estimateMotion(lum[k - 1], lum[k], W, H)
+      if (k % 40 === 0) { if (isCancelled()) throw new Error('Cancelled'); await new Promise(r => setTimeout(r, 0)) }
+    }
+    const pxScale = (Math.round(vw / 2) * 2) / W // analysis px → template comp px (comp = reference size)
+    const motion = segments.map(s => {
+      const k0 = Math.ceil(s.start * rate), k1 = Math.floor(s.end * rate) - 1
+      return k1 - k0 >= 3 ? shotMotion(samples, k0, k1, rate, pxScale) : null
+    })
+    return { cuts, flashes, segments, motion }
   }
-  cuts.sort((x, y) => x - y)
-  // segments between cuts (merge the shortest when there are too many for one request)
-  let bounds = [0, ...cuts, duration]
-  while (bounds.length - 1 > 48) {
-    let mi = 1, ml = Infinity
-    for (let j = 1; j < bounds.length - 1; j++) { const l = bounds[j + 1] - bounds[j - 1]; if (l < ml) { ml = l; mi = j } }
-    bounds.splice(mi, 1)
-  }
-  const segments: Segment[] = []
-  for (let j = 0; j < bounds.length - 1; j++) {
-    const a = bounds[j], b = bounds[j + 1]
-    const ks: number[] = []; for (let k = Math.ceil(a * rate) + 1; k < Math.floor(b * rate); k++) ks.push(k)
-    const motion = ks.length ? ks.reduce((s, k) => s + diff[k], 0) / ks.length : 0
-    const br = ks.length ? ks.reduce((s, k) => s + bright[k], 0) / ks.length : bright[Math.min(n - 1, Math.floor(a * rate))]
-    segments.push({ i: j, start: +a.toFixed(3), end: +b.toFixed(3), motion: +(motion * 100).toFixed(2), brightness: +br.toFixed(2) })
-  }
-  // measured camera motion (global pan / zoom between consecutive samples)
-  onProgress({ phase: 'Measuring camera moves and shakes…', progress: 0.6 })
-  const samples: MotionSample[] = new Array(n)
-  for (let k = 1; k < n; k++) {
-    if (diff[k] >= thr) continue // a cut, not a camera move
-    samples[k] = estimateMotion(lum[k - 1], lum[k], W, H)
-    if (k % 40 === 0) { if (isCancelled()) throw new Error('Cancelled'); await new Promise(r => setTimeout(r, 0)) }
-  }
-  const pxScale = (Math.round(vw / 2) * 2) / W // analysis px → template comp px (comp = reference size)
-  const motion = segments.map(s => {
-    const k0 = Math.ceil(s.start * rate), k1 = Math.floor(s.end * rate) - 1
-    return k1 - k0 >= 3 ? shotMotion(samples, k0, k1, rate, pxScale) : null
-  })
   // frames for Claude: start/mid/end of each shot (≤ 40 images, 256 px wide JPEG)
   onProgress({ phase: 'Picking key frames…', progress: 0.62 })
   const fw = 256, fh = Math.max(16, Math.round(256 * vh / Math.max(1, vw)))
@@ -178,7 +239,10 @@ export async function analyzeReference(asset: AssetMeta, onProgress: (p: Analysi
   let beats: number[] = [], bpm = 0
   try { const r = await detectBeats(asset.url); beats = r.beats.map(b => +b.toFixed(3)); bpm = Math.round(r.bpm) } catch { /* no audio track */ }
   onProgress({ phase: 'Analysis done', progress: 1 })
-  return { assetId: asset.id, name: asset.name, duration: +duration.toFixed(3), fps: asset.fps || 30, width: vw, height: vh, cuts, flashes, beats, bpm, segments, frames, motion }
+  return {
+    assetId: asset.id, name: asset.name, duration: +duration.toFixed(3), fps: exact ? +exact.fps.toFixed(3) : asset.fps || 30, width: vw, height: vh, cuts, flashes, beats, bpm, segments, frames, motion,
+    ...(exact ? { exact: true, transitions: exact.transitions, texts: exact.texts, speed: exact.speed } : {}),
+  }
 }
 
 // ================================================================ 2. Claude
@@ -247,6 +311,8 @@ export async function requestTemplate(a: EditAnalysis, userNotes: string, signal
     duration: a.duration, fps: a.fps, size: `${a.width}x${a.height}`, bpm: a.bpm,
     beats: a.beats.slice(0, 400), cuts: a.cuts, flashes: a.flashes,
     shots: a.segments.map((s, k) => ({ i: s.i, start: s.start, end: s.end, length: +(s.end - s.start).toFixed(3), motion: s.motion, brightness: s.brightness, measuredCamera: a.motion?.[k] ? { travelPx: a.motion[k]!.travel, zoomChange: a.motion[k]!.zoom, shakePx: a.motion[k]!.shake } : null })),
+    ...(a.transitions?.length ? { measuredTransitions: a.transitions.map(t => ({ type: t.type, start: t.start, end: t.end, cut: t.cut })) } : {}),
+    ...(a.texts?.length ? { measuredTextOverlays: a.texts.map(t => ({ start: t.start, end: t.end, box: t.box, glow: t.glow > 0.05 })), textNote: 'These overlays are rebuilt automatically at the measured place and time: put their exact words in "text" of the shot where each overlay starts (same casing), and no other text.' } : {}),
   }
   const content: Anthropic.ContentBlockParam[] = [{ type: 'text', text: `MEASURED STRUCTURE:\n${JSON.stringify(measured)}` }]
   for (const f of a.frames) {
@@ -273,6 +339,14 @@ function measuredNotes(a: EditAnalysis): string[] {
   const zo = (a.motion ?? []).map((m, i) => (m && Math.abs(m.zoom) > 0.02 ? `${a.segments[i].start.toFixed(1)}s (${m.zoom > 0 ? '+' : ''}${Math.round(m.zoom * 100)}%)` : '')).filter(Boolean)
   if (zo.length) out.push(`Zooms en: ${zo.slice(0, 10).join(', ')}.`)
   if (a.flashes.length) out.push(`${a.flashes.length} flashes blancos (en la pista Flashes).`)
+  if (a.transitions?.length) {
+    const c: Record<string, number> = {}
+    for (const t of a.transitions) c[t.type] = (c[t.type] || 0) + 1
+    const name: Record<string, string> = { slide_bounce: 'deslizamiento con rebote', flash: 'flash de exposición', blur: 'blur direccional', lens_blur_pulse: 'pulso de lens blur' }
+    out.push(`Transiciones medidas cuadro a cuadro (pista Transiciones): ${Object.entries(c).map(([k, n]) => `${n}× ${name[k] ?? k}`).join(', ')}.`)
+  }
+  if (a.texts?.length) out.push(`Texto medido: ${a.texts.map(t => `${t.start.toFixed(2)}–${t.end.toFixed(2)}s${t.glow > 0.05 ? ' con glow' : ''}`).join(', ')}.`)
+  if (a.speed?.some(x => x?.frozen)) out.push('El contenido va en cámara súper lenta: los slots desaceleran (rampa 100% → 50%, receta Twixtor).')
   if (a.bpm) out.push(`Música a ${a.bpm} BPM, ${a.cuts.length} cortes: ${a.cuts.length && a.beats.length ? 'los cortes caen sobre el beat' : 'revisá que los cortes caigan en el beat'}.`)
   return out
 }
@@ -317,6 +391,32 @@ function sanitize(t: TemplateSpec, a: EditAnalysis): TemplateSpec {
 
 // ================================================================ 3. build
 
+/**
+ * Speed ramp of shot k: the measured ramp of the content when it can be seen; footage in
+ * heavy slow motion (no ramp visible in the pixels) gets the editor's recipe — a slow clip
+ * that decelerates 100% → 50% (Twixtor ramp). Otherwise the AI's choice.
+ */
+export function shotVelocity(s: { velocity?: { preset: string; intensity: number } } | undefined, a: EditAnalysis, k: number): { preset: string; intensity: number; baseSpeed?: number } {
+  const ai = { preset: s?.velocity?.preset ?? 'none', intensity: s?.velocity?.intensity ?? 1 }
+  if (!a.speed?.length) return ai
+  let spd = a.speed[k]
+  if (!spd) {
+    // too short to measure: follow the rest of the edit (one editor, one routine)
+    const m = a.speed.filter((x): x is SpeedRamp => !!x)
+    if (m.length >= 3 && m.filter(x => x.frozen).length > m.length / 2) spd = { ratio: null, conf: 0, curve: [], level: 0, frozen: true }
+    else return ai
+  }
+  if (spd.ratio !== null && spd.conf >= 0.3) {
+    if (spd.ratio < 0.85) return { preset: 'decelerate', intensity: Math.min(1.7, Math.max(0.2, (1 - spd.ratio) / 0.5)) }
+    if (spd.ratio > 1.2) return { preset: 'slow_build', intensity: 1 }
+    return { preset: 'none', intensity: 1 }
+  }
+  if (spd.frozen) return { preset: 'decelerate', intensity: 1, baseSpeed: 0.35 }
+  return ai
+}
+
+/** Measured rotation is clockwise +; the engine's rotation property is counter-clockwise + (y-up). */
+const ROT_SIGN = -1
 const SLOT_COLORS = ['#3a4a6b', '#4b3a6b', '#3a6b5a', '#6b4a3a', '#5a3a6b', '#3a5f6b', '#6b3a4f', '#4f6b3a']
 
 export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: AssetMeta): ProjectDoc {
@@ -334,16 +434,23 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
   doc.clips.push({ ...makeClipBase(tMusic.id, `${ref.name} (music)`, 0, a.duration), kind: 'audio', assetId: ref.id, inPoint: 0, fadeIn: 0, fadeOut: 0, volume: 1, label: defaultLabel('audio') } as Clip)
   // slots
   const ops: AIOperation[] = []
+  const texts = a.texts ?? []
+  const overlayOn = (t0: number, t1: number) => texts.some(o => o.start < t1 - 0.05 && o.end > t0 + 0.05)
+  const range = (v: number[] | undefined) => (v && v.length ? Math.max(...v) - Math.min(...v) : 0)
   t.segments.forEach((s, k) => {
     const seg = a.segments[k]
     const id = uid('clip')
     const len = Math.max(0.05, seg.end - seg.start)
+    // speed: measured ramp of the content; footage in heavy slow motion (where no ramp can be
+    // seen) gets the editor's recipe — slow clip that decelerates 100% → 50% (Twixtor ramp)
+    const { preset: vel, intensity: vInt, baseSpeed } = shotVelocity(s, a, k)
     doc.clips.push({
       ...makeClipBase(tSlots.id, `Slot ${k + 1} · ${s.slotHint}`, seg.start, len), id, kind: 'solid', color: SLOT_COLORS[k % SLOT_COLORS.length], label: 8,
-      templateSlot: { index: k, role: s.role, hint: s.slotHint, velocity: s.velocity.preset, velocityIntensity: s.velocity.intensity },
+      templateSlot: { index: k, role: s.role, hint: s.slotHint, velocity: vel, velocityIntensity: vInt, ...(baseSpeed ? { baseSpeed } : {}) },
     } as Clip)
     const mm = a.motion?.[k]
-    const measured = !!mm && (mm.travel > 6 || Math.abs(mm.zoom) > 0.02 || mm.shake > 1.5)
+    const shakeOn = !!mm && (mm.shakeOn ?? mm.shake > 1.5)
+    const measured = !!mm && (mm.travel > 6 || Math.abs(mm.zoom) > 0.02 || shakeOn || range(mm.rot) > 0.5)
     if (measured && mm) {
       // the real camera move of the reference, frame by frame (pan + zoom + shake)
       const idx = decimate(mm.t, 240)
@@ -352,26 +459,85 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
       const smooth = (v: number[], r = 2) => v.map((_, i) => { let a = 0, n = 0; for (let k = Math.max(0, i - r); k <= Math.min(v.length - 1, i + r); k++) { a += v[k]; n++ } return a / n })
       const realZoom = Math.abs(mm.zoom) > 0.03
       const sc = realZoom ? smooth(mm.scale).map(v => Math.max(0.2, v)) : mm.scale.map(() => 1)
-      const realPan = mm.travel > 6 || mm.shake > 1.5
-      const xs = realPan ? (mm.shake > 1.5 ? mm.x : smooth(mm.x)) : mm.x.map(() => 0)
-      const ys = realPan ? (mm.shake > 1.5 ? mm.y : smooth(mm.y)) : mm.y.map(() => 0)
+      const realPan = mm.travel > 6 || shakeOn
+      const xs = realPan ? (shakeOn ? mm.x : smooth(mm.x)) : mm.x.map(() => 0)
+      const ys = realPan ? (shakeOn ? mm.y : smooth(mm.y)) : mm.y.map(() => 0)
+      const realRot = range(mm.rot) > 0.5
       // edges are filled by Motion Tile instead of scaling the layer up (that read as an extra zoom)
-      if (realPan) ops.push({ op: 'apply_effect', clipId: id, effect: 'motion_tile', params: { output: 300, tileW: 100, mirror: 1 } })
+      if (realPan || realRot || (realZoom && Math.min(...sc) < 0.999)) ops.push({ op: 'apply_effect', clipId: id, effect: 'motion_tile', params: { output: 300, tileW: 100, mirror: 1 } })
       if (realPan) ops.push({ op: 'add_keyframes', clipId: id, property: 'x', keyframes: kf(xs) })
       if (realPan) ops.push({ op: 'add_keyframes', clipId: id, property: 'y', keyframes: kf(ys) })
       if (realZoom) ops.push({ op: 'add_keyframes', clipId: id, property: 'scale', keyframes: kf(sc) })
-      if (mm.shake > 1.5) ops.push({ op: 'motion_blur_from_motion', clipId: id })
+      if (realRot && mm.rot) ops.push({ op: 'add_keyframes', clipId: id, property: 'rotation', keyframes: kf(smooth(mm.rot).map(v => ROT_SIGN * v)) })
+      // motion blur on every fast move (3D layer + motion blur switch in AE), not only shakes
+      if (shakeOn || (mm.peakSpeed ?? 0) > 6) ops.push({ op: 'motion_blur_from_motion', clipId: id })
     } else if (!mm) {
       // no measurement at all: fall back to the AI's guess
       if (s.camera.type !== 'none') ops.push({ op: 'camera_move', clipId: id, type: s.camera.type, intensity: s.camera.intensity })
       if (s.shake > 0.05) ops.push({ op: 'impact_shake', clipId: id, atTime: seg.start, intensity: s.shake, duration: Math.min(len, 0.25 + 0.2 * s.shake) })
     }
     for (const e of s.effects) ops.push({ op: 'apply_effect', clipId: id, effect: e.type, params: e.params })
-    if (s.text?.content) ops.push({ op: 'add_text', text: s.text.content.slice(0, 80), start: seg.start, duration: len, animation: s.text.animation, trackId: tText.id })
+    // measured overlays are rebuilt below at their real place and time
+    if (s.text?.content && !overlayOn(seg.start, seg.end)) ops.push({ op: 'add_text', text: s.text.content.slice(0, 80), start: seg.start, duration: len, animation: s.text.animation, trackId: tText.id })
   })
+  // text overlays measured in the reference: same box, same time, glow when it glows
+  for (const o of texts) {
+    const at = (x: { i: number }) => a.segments[x.i]
+    const own = t.segments.find(x => x.text?.content && at(x) && at(x).start <= o.start + 0.05 && o.start < at(x).end)
+      ?? t.segments.find(x => x.text?.content && at(x) && at(x).start < o.end && at(x).end > o.start)
+    const content = (own?.text?.content ?? 'TEXT').slice(0, 80)
+    const bw = (o.box[2] - o.box[0]) * W, bh = (o.box[3] - o.box[1]) * H
+    const size = Math.round(Math.max(12, Math.min(bh * 0.68, bw / Math.max(1, content.length * 0.58))))
+    const tid = uid('clip')
+    doc.clips.push({
+      ...makeClipBase(tText.id, content.slice(0, 24), o.start, Math.max(0.2, o.end - o.start)), id: tid, kind: 'text',
+      x: Math.round(((o.box[0] + o.box[2]) / 2 - 0.5) * W), y: Math.round((0.5 - (o.box[1] + o.box[3]) / 2) * H),
+      text: {
+        content, font: 'Arial, sans-serif', size, color: '#ffffff', strokeColor: '#000000', strokeWidth: 0, weight: 800, align: 'center', letterSpacing: 0,
+        shadow: true, shadowColor: '#000000', shadowBlur: Math.round(size * 0.3), shadowOffsetX: 0, shadowOffsetY: Math.round(size * 0.08),
+        animation: 'none', animationDuration: 0.3,
+      },
+    } as TextClip)
+    if (o.glow > 0.05) ops.push({ op: 'apply_effect', clipId: tid, effect: 'glow', params: { threshold: 0.3, intensity: 1.3, radius: Math.max(8, Math.round(size * 0.25)) } })
+  }
+  // transitions measured frame by frame → adjustment layers with keyframed effects
+  if (a.transitions?.length) {
+    const tTr = tr('adjustment', 'Transitions', 36)
+    doc.tracks.splice(doc.tracks.indexOf(tSlots), 0, tTr)
+    const F = 1 / (a.fps || 30)
+    const NAME: Record<MeasuredTransition['type'], string> = { slide_bounce: 'Slide + bounce', flash: 'Flash', blur: 'Blur', lens_blur_pulse: 'Lens blur pulse' }
+    for (const x of a.transitions) {
+      const st = Math.max(0, x.start), len = Math.max(2 * F, Math.min(a.duration, x.end + F) - st)
+      const id = uid('clip')
+      doc.clips.push({ ...makeClipBase(tTr.id, NAME[x.type], st, len), id, kind: 'adjustment', affectCount: 0, label: defaultLabel('adjustment') } as Clip)
+      const rel = (keys: CurveKey[], f: (v: number) => number) => {
+        const out = keys.map(q => ({ time: +(q.t - st).toFixed(4), value: +f(q.v).toFixed(3), easing: 'linear' as const })).filter(q => q.time >= -1e-6 && q.time <= len + 1e-6)
+        // settle to rest at the end of the layer
+        if (out.length && out[out.length - 1].time < len - F / 2) out.push({ time: +len.toFixed(4), value: 0, easing: 'linear' })
+        return out
+      }
+      const slide = x.offsetY ?? x.offsetX
+      if (slide?.length) {
+        const pk: Record<string, { time: number; value: number; easing: 'linear' }[]> = {}
+        if (x.offsetX) pk.shiftX = rel(x.offsetX, v => v / W * 100)
+        if (x.offsetY) pk.shiftY = rel(x.offsetY, v => v / H * 100)
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'offset', params: { shiftX: 0, shiftY: 0, wrap: 1 }, paramKeyframes: pk })
+      }
+      if (x.exposure?.length) ops.push({ op: 'apply_effect', clipId: id, effect: 'exposure', params: { stops: 0 }, paramKeyframes: { stops: rel(x.exposure, v => Math.max(-3, Math.min(3, v))) } })
+      if (x.blur?.length && (x.type === 'lens_blur_pulse' || x.blurAngle === -1)) {
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'gaussian_blur', params: { amount: 0 }, paramKeyframes: { amount: rel(x.blur, v => Math.min(40, v / 2)) } })
+      } else if (x.blur?.length) {
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'directional_blur', params: { amount: 0, angle: x.blurAngle ?? 90 }, paramKeyframes: { amount: rel(x.blur, v => Math.min(60, v)) } })
+      } else if (slide?.length) {
+        // no blur measured: smear along the slide from its speed (the BCC directional blur of the recipe)
+        const sp: CurveKey[] = slide.map((q, i) => ({ t: q.t, v: Math.abs(q.v - (slide[i - 1]?.v ?? 0)) * 0.6 }))
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'directional_blur', params: { amount: 0, angle: x.offsetY ? 90 : 0 }, paramKeyframes: { amount: rel(sp, v => Math.min(60, v)) } })
+      }
+    }
+  }
   // white flashes: measured ones + shots that start with a flash
   const flashTimes: number[] = []
-  for (const x of [...a.flashes, ...t.segments.filter(s => s.flashIn).map(s => a.segments[s.i]?.start ?? 0)].sort((p, q) => p - q)) {
+  for (const x of [...a.flashes, ...(a.exact ? [] : t.segments.filter(s => s.flashIn).map(s => a.segments[s.i]?.start ?? 0))].sort((p, q) => p - q)) {
     if (!flashTimes.length || x - flashTimes[flashTimes.length - 1] > 0.15) flashTimes.push(+x.toFixed(3)) // one flash per moment
   }
   for (const ft of flashTimes) {
@@ -403,7 +569,8 @@ export function fillTemplate(doc: ProjectDoc, clipAssets: AssetMeta[], opts: { s
   slots.forEach((slot, k) => {
     const a = pool[k % pool.length]
     const c = d.clips.find(x => x.id === slot.id)!
-    const sp = c.templateSlot!.velocity !== 'none' ? 1.6 : 1 // velocity ramps eat more source
+    const bs = c.templateSlot!.baseSpeed
+    const sp = bs ?? (c.templateSlot!.velocity !== 'none' ? 1.6 : 1) // velocity ramps eat more source
     const need = c.duration * sp
     const room = Math.max(0, (a.duration || need) - need)
     const inPoint = a.kind === 'video' ? +(room * (opts.shuffle ? Math.random() : 0.35)).toFixed(3) : 0
@@ -411,7 +578,7 @@ export function fillTemplate(doc: ProjectDoc, clipAssets: AssetMeta[], opts: { s
     delete base.color; delete base.assetId; delete base.inPoint; delete base.timeRemap
     const next = (a.kind === 'image'
       ? { ...base, kind: 'image', assetId: a.id, timeRemap: null }
-      : { ...base, kind: 'video', assetId: a.id, inPoint, tracking: null, trackingTarget: null, timeRemap: null }) as unknown as Clip
+      : { ...base, kind: 'video', assetId: a.id, inPoint, tracking: null, trackingTarget: null, timeRemap: null, ...(bs ? { speed: bs } : {}) }) as unknown as Clip
     d.clips[d.clips.indexOf(c)] = next
     if (a.kind === 'video' && next.templateSlot!.velocity !== 'none') ops.push({ op: 'apply_velocity_preset', clipId: c.id, preset: next.templateSlot!.velocity, intensity: next.templateSlot!.velocityIntensity })
   })

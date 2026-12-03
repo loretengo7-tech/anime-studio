@@ -215,6 +215,13 @@ function AITemplatesInner() {
           {(result.analysis.motion?.filter(Boolean).length ?? 0) > 0 && (
             <div className="text-[11px] text-emerald-300/90">Camera moves measured frame by frame in {result.analysis.motion!.filter(m => m && (m.travel > 6 || Math.abs(m.zoom) > 0.02 || m.shake > 1.5)).length} shots — rebuilt as real keyframes.</div>
           )}
+          {result.analysis.exact && (
+            <div className="text-[11px] text-emerald-300/90">
+              Cuadro a cuadro: {result.analysis.cuts.length} cortes exactos · {result.analysis.transitions?.length ?? 0} transiciones copiadas (slide + rebote, flash, blur, lens blur)
+              {result.analysis.texts?.length ? ` · ${result.analysis.texts.length} texto${result.analysis.texts.length > 1 ? 's' : ''} en su lugar` : ''}
+              {result.analysis.speed?.some(x => x?.frozen) ? ' · cámara lenta con desaceleración' : ''}
+            </div>
+          )}
           {result.spec.instructions?.length > 0 && (
             <div className="rounded border border-white/10 p-2">
               <div className="text-[11px] text-violet-200 font-semibold mb-1">Cómo armarlo</div>

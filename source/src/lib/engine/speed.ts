@@ -16,6 +16,7 @@ export const VELOCITY_PRESETS: Record<string, { label: string; description: stri
   crash_zoom: { label: 'Crash Zoom Feel', description: 'Extreme fast → normal' },
   smooth_slow: { label: 'Smooth Slow Mo', description: 'Constant smooth slow motion' },
   twixtor_slow: { label: 'Smooth Slow-Mo 20%', description: '20% speed with interpolation' },
+  decelerate: { label: 'Decelerate', description: 'Linear ramp 100% → 50% across the clip (Twixtor ramp); intensity 1 ends at 50%, 1.6 at 20%' },
 }
 
 /**
@@ -58,6 +59,14 @@ export function generateVelocityPreset(
     case 'smooth_slow':
       points = pts([[0, 0], [0.5, 0.5], [1, 1]])
       break
+    case 'decelerate': {
+      // speed falls linearly from 1 to (1 - d): position = (u - d u² / 2) / (1 - d / 2)
+      const d = Math.min(0.85, 0.5 * k)
+      const p: [number, number][] = []
+      for (let i = 0; i <= 8; i++) { const u = i / 8; p.push([u, (u - d * u * u / 2) / (1 - d / 2)]) }
+      points = pts(p)
+      break
+    }
     case 'twixtor_slow':
       points = pts([[0, 0], [0.5, 0.5], [1, 1]])
       break

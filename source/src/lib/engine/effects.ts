@@ -52,6 +52,15 @@ export const EFFECT_DEFS: EffectDef[] = [
     ],
   },
   {
+    type: 'offset', name: 'Offset (Wrap)', category: 'perspective',
+    description: 'Shifts the picture and wraps it around the edges (AE Offset / S_BlurMoCurves shift). Keyframe the shift for slide transitions with a bounce; on an adjustment layer it slides everything below.',
+    params: [
+      { key: 'shiftX', label: 'Shift X (% width)', min: -200, max: 200, step: 0.1, default: 0, uniform: 'shiftX' },
+      { key: 'shiftY', label: 'Shift Y (% height, up +)', min: -200, max: 200, step: 0.1, default: 0, uniform: 'shiftY' },
+      { key: 'wrap', label: 'Edges', min: 0, max: 2, step: 1, default: 1, uniform: 'wrap', choices: ['Transparent', 'Wrap', 'Mirror'] },
+    ],
+  },
+  {
     type: 'beat_zoom', name: 'Beat Zoom', category: 'motion',
     description: 'Punch-in zoom pulse repeating at a steady rate.',
     params: [

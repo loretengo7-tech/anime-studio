@@ -21,6 +21,10 @@ export interface ShotMotion {
   /** Total smooth travel (px) and zoom change — how much "camera move" there is. */
   travel: number
   zoom: number
+  /** Frame-exact analysis only: rotation (deg, clockwise +), peak speed (comp px/frame), real shake. */
+  rot?: number[]
+  peakSpeed?: number
+  shakeOn?: boolean
 }
 
 /** Mean absolute difference of cur vs prev warped by (sx, sy, s) around the center; cropped border. */
