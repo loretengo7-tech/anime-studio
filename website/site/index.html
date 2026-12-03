@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>AnimeStudio — Luis Caballero · Editor & Web Dev</title>
+<meta name="description" content="Luis Caballero: creador de AnimeStudio, el After Effects para anime, y desarrollador web. Páginas animadas, 3D e interactivas. Asunción, Paraguay.">
+<meta name="theme-color" content="#05050a">
+<meta property="og:title" content="AnimeStudio — Luis Caballero">
+<meta property="og:description" content="El After Effects para anime y webs animadas 3D. Asunción, Paraguay.">
+<link rel="icon" type="image/svg+xml" href="./favicon.svg">
+<link rel="preconnect" href="https://d8j0ntlcm91z4.cloudfront.net" crossorigin>
+<script>
+/* Links de los emails de la cuenta (confirmar / recuperar contraseña) que llegan a la home → /cuenta/ */
+(function(){var h=location.hash,q=location.search;if(/(^#|&)(access_token|error_description|error_code)=/.test(h)||/[?&](token_hash|error_description)=/.test(q))location.replace('/cuenta/'+q+h)})();
+</script>
+<style>
+.nav-end{justify-self:end;display:flex;align-items:center;gap:8px}
+@media (max-width:420px){.nav-end{gap:6px}.nav-end .cta-pill{padding:8px 8px 8px 12px;gap:8px}}
+</style>
+  <script type="module" crossorigin src="./assets/index-EXER5btB.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-C8zgFh-K.css">
+</head>
+<body>
+<canvas id="gl" aria-hidden="true"></canvas>
+<div class="vignette" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<!-- ============ INTRO / LOADER ============ -->
+<div class="intro" id="intro" aria-hidden="true">
+  <svg class="intro-svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice">
+    <g class="guides">
+      <line x1="0" y1="450" x2="1600" y2="450"/><line x1="800" y1="0" x2="800" y2="900"/>
+      <line x1="0" y1="250" x2="1600" y2="250"/><line x1="0" y1="650" x2="1600" y2="650"/>
+      <line x1="560" y1="0" x2="560" y2="900"/><line x1="1040" y1="0" x2="1040" y2="900"/>
+      <line x1="300" y1="900" x2="800" y2="-80"/><line x1="1300" y1="900" x2="800" y2="-80"/>
+      <circle cx="800" cy="470" r="250"/><circle cx="800" cy="470" r="330"/><circle cx="800" cy="470" r="160"/>
+      <rect x="520" y="190" width="560" height="560"/>
+    </g>
+    <g class="mark" transform="translate(800 470) scale(5.2) translate(-50 -52)">
+      <path d="M50 6 L94 92 L76 92 L50 40 L24 92 L6 92 Z"/>
+      <path class="kf" d="M50 57 L61 68 L50 79 L39 68 Z"/>
+    </g>
+  </svg>
+  <div class="intro-meta">
+    <span>ANIMESTUDIO / SYS.BOOT</span>
+    <b id="ldPct">000</b>
+    <span id="ldTxt">CARGANDO ESCENAS</span>
+  </div>
+  <div class="intro-flash"></div>
+</div>
+
+<div class="cur" id="cur" aria-hidden="true"><div class="ring"></div><div class="dot"></div></div>
+
+<!-- ============ CHROME ============ -->
+<header class="nav">
+  <a class="brand" href="#hero" data-magnetic>
+    <svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="kfN" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a855f7"/><stop offset=".55" stop-color="#f472b6"/><stop offset="1" stop-color="#fcd34d"/></linearGradient></defs><path class="a" d="M50 6 L94 92 L76 92 L50 40 L24 92 L6 92 Z"/><path d="M50 57 L61 68 L50 79 L39 68 Z" fill="url(#kfN)"/></svg>
+    <span>ANIMESTUDIO</span>
+  </a>
+  <nav class="menu" id="menu">
+    <a href="#creative" data-k="creative">Yo</a>
+    <a href="#deck" data-k="deck">Editor</a>
+    <a href="#dev" data-k="dev">Web Dev</a>
+    <a href="#faq" data-k="faq">FAQ</a>
+  </nav>
+  <div class="nav-end">
+    <a class="cta-pill" href="/cuenta/" id="navAccount" data-magnetic><span>Cuenta</span><i>↗</i></a>
+    <a class="cta-pill" href="#contacto" data-magnetic><span>Contacto</span><i>↗</i></a>
+  </div>
+</header>
+<script>try{if(localStorage.getItem('animestudio-web:auth'))document.querySelector('#navAccount span').textContent='Mi cuenta'}catch(e){}</script>
+
+<div class="gyro" id="gyro" aria-hidden="true">
+  <div class="gyro-ring"><i class="gx"></i><i class="gy"></i><i class="gz"></i><i class="gw"></i><span></span></div>
+  <div class="gyro-val"><span>CAM.QUAT</span><b id="gyroV">x 0.00  y 0.00  z 0.00</b></div>
+</div>
+<div class="rail" id="rail" aria-hidden="true"></div>
+<div class="sbar" aria-hidden="true"><i id="sbar"></i></div>
+<div class="hud" aria-hidden="true"><span id="hudS">01 · HERO</span><br><span id="hudF">60 FPS · WEBGL</span></div>
+<a class="ig-float" href="https://www.instagram.com/lufffwtx" target="_blank" rel="noopener"><svg viewBox="0 0 24 24"><path d="M12 2.16c3.2 0 3.58.01 4.85.07 3.25.15 4.77 1.69 4.92 4.92.06 1.27.07 1.65.07 4.85s-.01 3.58-.07 4.85c-.15 3.23-1.66 4.77-4.92 4.92-1.27.06-1.64.07-4.85.07s-3.58-.01-4.85-.07c-3.26-.15-4.77-1.7-4.92-4.92C2.17 15.58 2.16 15.2 2.16 12s.01-3.58.07-4.85C2.38 3.92 3.9 2.38 7.15 2.23 8.42 2.17 8.8 2.16 12 2.16zM12 0C8.74 0 8.33.01 7.05.07 2.7.27.27 2.69.07 7.05.01 8.33 0 8.74 0 12s.01 3.67.07 4.95c.2 4.36 2.62 6.78 6.98 6.98C8.33 23.99 8.74 24 12 24s3.67-.01 4.95-.07c4.35-.2 6.78-2.62 6.98-6.98.06-1.28.07-1.69.07-4.95s-.01-3.67-.07-4.95C23.73 2.7 21.31.27 16.95.07 15.67.01 15.26 0 12 0zm0 5.84A6.16 6.16 0 1 0 18.16 12 6.16 6.16 0 0 0 12 5.84zm0 10.15A4 4 0 1 1 16 12a4 4 0 0 1-4 3.99zm6.41-11.85a1.44 1.44 0 1 0 1.44 1.44 1.44 1.44 0 0 0-1.44-1.44z"/></svg>@lufffwtx</a>
+<button class="music" id="musicBtn" data-magnetic>♪ LO-FI OFF</button>
+<iframe id="musicFrame" class="music-frame" src="https://www.youtube.com/embed/UJs6__K7gSY?enablejsapi=1&loop=1&playlist=UJs6__K7gSY" allow="autoplay; encrypted-media" title="Lo-fi" tabindex="-1"></iframe>
+
+<main id="main">
+
+<!-- ============ 01 HERO ============ -->
+<section id="hero" class="pin" data-label="HERO" style="--h:260vh">
+  <div class="stick">
+    <h1 class="sr">AnimeStudio — Luis Caballero</h1>
+    <div class="hero-top">
+      <span class="tag" data-reveal>Luis Caballero · Asunción, PY · 2026</span>
+      <ul class="news" data-reveal>
+        <li><time>2026.11</time><span>AnimeStudio v18 — interfaz tipo After Effects</span></li>
+        <li><time>2026.10</time><span>Studio FX: 21 efectos multi-pase para anime</span></li>
+        <li><time>2026.09</time><span>Webs animadas 3D por encargo — agenda abierta</span></li>
+      </ul>
+    </div>
+    <div class="hero-row">
+      <div class="me" data-reveal><img src="https://i.postimg.cc/4xvtpfsN/IMG-0006.jpg" alt="Luis Caballero" width="46" height="46"><div><b>Luis Caballero</b><small>Editor de anime · Desarrollador web</small></div></div>
+      <div class="chips" data-reveal><span>AE para anime</span><span>Web 3D</span><span>IA</span><span>Motion</span></div>
+      <div class="scroll-hint" data-reveal><i></i>SCROLL</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 02 CREATIVE ============ -->
+<section id="creative" class="pin" data-label="YO" style="--h:240vh">
+  <div class="stick">
+    <h2 class="sr">Experiencias digitales creativas</h2>
+    <div class="side" data-reveal>
+      <span class="tag">Sobre mí</span>
+      <p><b>Hola, soy Luis.</b> 20 años. IA, ciencia y anime.</p>
+      <p>Construyo <b>AnimeStudio</b> — el After Effects para anime — y diseño <b>páginas web animadas</b> como esta, para marcas, artistas y creadores.</p>
+      <p class="arrows">→ Editor &nbsp;·&nbsp; → Web dev &nbsp;·&nbsp; → Motion</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 03 DECK (curved 3D carousel) ============ -->
+<section id="deck" class="pin" data-label="EDITOR" style="--h:640vh">
+  <div class="stick">
+    <div class="deck-head">
+      <span class="tag">Proyecto 01 · AnimeStudio</span>
+      <h2 class="h-xl" data-scramble>El After Effects<br><span class="grad">para anime</span></h2>
+    </div>
+    <div class="deck-info" id="deckInfo">
+      <div class="deck-meta"><time id="deckNum">01 / 07</time><mark id="deckTag">ANIMESTUDIO · v18</mark></div>
+      <h3 id="deckTitle">INTERFAZ AE</h3>
+      <p id="deckDesc">Menús, herramientas y timeline de capas como After Effects.</p>
+      <div class="deck-chips" id="deckChips"></div>
+    </div>
+    <div class="deck-dots" id="deckDots"></div>
+    <a class="more" href="#editor">Ver el editor ↗</a>
+  </div>
+</section>
+
+<!-- ============ 04 EDITOR (exploded screenshot) ============ -->
+<section id="editor" data-label="ANIMESTUDIO">
+  <div class="pin explode" id="explode" style="--h:620vh">
+    <div class="stick">
+      <div class="ex-head">
+        <span class="tag">Captura real · v18</span>
+        <h2 class="h-xl" data-scramble>Te sentís<br><span class="grad">en casa</span></h2>
+      </div>
+      <div class="ex-step" id="exStep"><time>00</time><b>Interfaz completa</b><p>Menús, herramientas, timeline de capas y los mismos atajos de After Effects.</p></div>
+      <div class="ex-labels" id="exLabels"></div>
+      <div class="ex-progress"><i id="exBar"></i></div>
+    </div>
+  </div>
+  <div class="wrap">
+    <p class="lead" data-reveal>Menús, herramientas, timeline de capas y los mismos atajos de After Effects. En PC (app .exe), iPhone y Android.</p>
+    <div class="feat">
+      <div class="glass" data-tilt data-reveal><span class="ico">⌘ 01</span><b>Interfaz tipo AE</b><p>Project, Effect Controls, Composition, Info, Preview, espacios de trabajo y atajos idénticos.</p></div>
+      <div class="glass" data-tilt data-reveal><span class="ico">✦ 02</span><b>Studio FX</b><p>21 efectos multi-pase: Deep Glow, Light Rays, Lens Flare, Shockwave, Impact Frame, VHS…</p></div>
+      <div class="glass" data-tilt data-reveal><span class="ico">♪ 03</span><b>Beat Sync</b><p>Analiza la canción y pone zooms, shakes, flashes y cortes en cada golpe.</p></div>
+      <div class="glass" data-tilt data-reveal><span class="ico">◎ 04</span><b>AI Cut-out</b><p>Tocás al personaje y se recorta en todo el clip. Texto detrás del personaje en 1 click.</p></div>
+      <div class="glass" data-tilt data-reveal><span class="ico">⚡ 05</span><b>RAM Preview</b><p>Renderiza a memoria y reproduce en tiempo real. Motion blur, expresiones y precomps.</p></div>
+      <div class="glass" data-tilt data-reveal><span class="ico">▶ 06</span><b>Export 240 fps</b><p>MP4 real, MKV en la app de escritorio, vertical para TikTok o 4K para YouTube.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 05 WEB DEV ============ -->
+<section id="dev" data-label="WEB DEV">
+  <!-- white manifesto -->
+  <div class="pin manifesto" id="manifesto" style="--h:300vh">
+    <div class="stick">
+      <div class="curtain" id="curtain">
+        <svg class="m-logo" viewBox="0 0 100 100" aria-hidden="true">
+          <path d="M50 6 L94 92 L76 92 L50 40 L24 92 L6 92 Z"/>
+          <path d="M50 57 L61 68 L50 79 L39 68 Z"/>
+        </svg>
+        <div class="m-grid" aria-hidden="true"></div>
+        <div class="m-copy">
+          <span class="tag dark">Proyecto 02 · Desarrollo web</span>
+          <h2 class="labels"><span data-line>También</span><span data-line>creo páginas</span><span data-line>como esta</span></h2>
+          <p class="lead dark" data-line>Landing pages, portfolios, tiendas y webs con animaciones 3D, partículas y scroll cinematográfico — como la que estás viendo. Si querés tu propia página, <b>escribime</b>.</p>
+        </div>
+        <div class="m-corner tl">WEB / 3D / MOTION</div>
+        <div class="m-corner tr" id="mCoord">X 0.000 · Y 0.000</div>
+        <div class="m-corner bl">SCROLL ↓</div>
+        <div class="m-corner br">ASUNCIÓN — PY</div>
+      </div>
+      <div class="iri" id="iri"></div>
+    </div>
+  </div>
+
+  <!-- kinetic type -->
+  <div class="kinetic" id="kinetic" aria-hidden="true">
+    <div class="k-row" data-speed="1"><span>LANDING PAGES · WEBS 3D · PORTFOLIOS · TIENDAS · </span><span>LANDING PAGES · WEBS 3D · PORTFOLIOS · TIENDAS · </span></div>
+    <div class="k-row out" data-speed="-1.4"><span>WEBGL · MOTION · SCROLL · PARTÍCULAS · </span><span>WEBGL · MOTION · SCROLL · PARTÍCULAS · </span></div>
+    <div class="k-row mirror" data-speed="1"><span>LANDING PAGES · WEBS 3D · PORTFOLIOS · TIENDAS · </span><span>LANDING PAGES · WEBS 3D · PORTFOLIOS · TIENDAS · </span></div>
+  </div>
+
+  <div class="wrap">
+    <div class="bento">
+      <div class="glass b-term" data-tilt data-reveal><div class="g-title">luis@studio: ~/tu-pagina <i></i></div><div class="term" id="term"></div></div>
+      <div class="glass b-score" data-tilt data-reveal><div class="g-title">Lighthouse · Performance <i></i></div><div class="bignum grad" id="score">00</div>
+        <div class="meters">
+          <div class="meter">Performance<b><i data-w="98"></i></b><span>98</span></div>
+          <div class="meter">Accesibilidad<b><i data-w="100"></i></b><span>100</span></div>
+          <div class="meter">SEO<b><i data-w="100"></i></b><span>100</span></div>
+          <div class="meter">Buenas prácticas<b><i data-w="96"></i></b><span>96</span></div>
+        </div>
+      </div>
+      <div class="glass b-hex" data-tilt data-reveal><div class="g-title">GPU buffer <i></i></div><div class="hex" id="hex"></div></div>
+      <div class="glass b-fps" data-tilt data-reveal><div class="g-title">Render loop <i></i></div><div class="bignum" id="fps">60</div><canvas class="spark" id="spark"></canvas></div>
+      <div class="glass b-build" data-tilt data-reveal><div class="g-title">Deploy <i></i></div><div class="build" id="build"></div></div>
+      <div class="glass b-svc" data-reveal>
+        <div class="g-title">Lo que hago <i></i></div>
+        <div class="svc">
+          <div data-tilt><em>01</em><b>Landing pages</b><p>Para lanzar un producto, un evento o tu marca. Rápidas y que convierten.</p></div>
+          <div data-tilt><em>02</em><b>Webs animadas 3D</b><p>Partículas, WebGL, scroll cinematográfico y micro-interacciones.</p></div>
+          <div data-tilt><em>03</em><b>Portfolios</b><p>Para artistas, editores, fotógrafos y creadores de contenido.</p></div>
+          <div data-tilt><em>04</em><b>Tiendas & apps</b><p>Catálogos, pedidos por WhatsApp, PWA instalable en el celular.</p></div>
+        </div>
+        <div class="steps">
+          <div><b>01</b>Me contás tu idea y te paso una propuesta.</div>
+          <div><b>02</b>Diseño y te muestro avances en vivo.</div>
+          <div><b>03</b>Desarrollo, animaciones y pruebas en celu y PC.</div>
+          <div><b>04</b>Publicamos con tu dominio. Listo.</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="contact" id="contacto">
+      <div data-reveal>
+        <span class="tag">Contacto</span>
+        <h3 class="h-lg" data-scramble>¿Querés<br><span class="grad">tu página?</span></h3>
+        <p class="lead">Contame qué necesitás. Te respondo por Instagram o TikTok — escribís, armamos la propuesta y arrancamos.</p>
+        <div class="socials left">
+          <a href="https://ig.me/m/lufffwtx" target="_blank" rel="noopener" data-magnetic>DM @lufffwtx ↗</a>
+          <a href="https://www.tiktok.com/@novawtxs" target="_blank" rel="noopener" data-magnetic>TikTok @novawtxs ↗</a>
+        </div>
+      </div>
+      <form class="glass form" id="hireForm" data-reveal>
+        <div class="g-title">Nuevo proyecto <i></i></div>
+        <input id="fName" placeholder="Tu nombre" required autocomplete="name">
+        <select id="fType"><option>Landing page</option><option>Web animada 3D</option><option>Portfolio</option><option>Tienda / catálogo</option><option>Otra cosa</option></select>
+        <textarea id="fMsg" placeholder="Contame tu idea, tu marca y para cuándo la necesitás" required></textarea>
+        <button class="btn" type="submit" data-magnetic>Enviar por Instagram →</button>
+        <div class="msg" id="fOut"></div>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 06 FAQ ============ -->
+<section id="faq" data-label="FAQ">
+  <div class="wrap">
+    <span class="tag" data-reveal>Preguntas</span>
+    <h2 class="h-xl" data-scramble>FAQ</h2>
+    <div class="faq" data-reveal>
+      <details><summary><em>01</em>¿Qué es AnimeStudio? <i>+</i></summary><div class="ans"><p>Un editor de video y motion graphics para anime con la interfaz de After Effects: timeline de capas, keyframes, efectos, Beat Sync y recorte con IA. Funciona en el navegador, en PC (.exe), iPhone y Android.</p></div></details>
+      <details><summary><em>02</em>¿Hacés páginas web por encargo? <i>+</i></summary><div class="ans"><p>Sí. Landing pages, portfolios, tiendas y webs animadas 3D como esta. Escribime por Instagram (@lufffwtx) o usá el formulario de contacto y te paso una propuesta.</p></div></details>
+      <details><summary><em>03</em>¿Cuánto tarda una página? <i>+</i></summary><div class="ans"><p>Una landing simple, días. Una web animada 3D completa, un par de semanas. Te muestro avances en vivo durante todo el proceso.</p></div></details>
+      <details><summary><em>04</em>¿Cuándo sale AnimeStudio? <i>+</i></summary><div class="ans"><p>Muy pronto. Seguime en Instagram o TikTok y te enterás primero.</p></div></details>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 07 FINALE ============ -->
+<section id="finale" class="pin" data-label="COMING SOON" style="--h:300vh">
+  <div class="stick">
+    <div class="fin-copy">
+      <span class="tag" id="finTag">AnimeStudio · animestudio.online</span>
+      <h2 class="h-giant" id="finTitle">Coming<br><span>soon</span></h2>
+      <div class="socials">
+        <a href="https://www.instagram.com/lufffwtx" target="_blank" rel="noopener" data-magnetic>Instagram @lufffwtx</a>
+        <a href="https://www.tiktok.com/@novawtxs" target="_blank" rel="noopener" data-magnetic>TikTok @novawtxs</a>
+        <a href="https://www.youtube.com/@Avariptia" target="_blank" rel="noopener" data-magnetic>YouTube Avariptia</a>
+      </div>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="f-logo"><svg viewBox="0 0 100 100" aria-hidden="true"><path d="M50 6 L94 92 L76 92 L50 40 L24 92 L6 92 Z" fill="currentColor"/><path d="M50 57 L61 68 L50 79 L39 68 Z" fill="url(#kfN)"/></svg>ANIMESTUDIO</div>
+  <p>ANIMESTUDIO © 2026 — LUIS CABALLERO · ASUNCIÓN, PARAGUAY<br>EDITOR DE ANIME · DESARROLLADOR WEB · ANIMESTUDIO.ONLINE</p>
+  <p class="dim">Esta página: Three.js, shaders GLSL propios y scroll cinematográfico.</p>
+</footer>
+
+</body>
+</html>
