@@ -263,7 +263,7 @@ const SegZ = z.object({
   velocity: z.object({ preset: z.string().default('none'), intensity: z.number().default(1) }).default({ preset: 'none', intensity: 1 }),
   flashIn: z.boolean().default(false),
   effects: z.array(EffectZ).default([]),
-  text: z.object({ content: z.string(), animation: z.string().optional() }).nullable().optional(),
+  text: z.object({ content: z.string(), animation: z.string().optional(), position: z.string().optional(), size: z.string().optional(), glow: z.boolean().optional() }).nullable().optional(),
 })
 export const TemplateZ = z.object({
   name: z.string().default('AI Template'),
@@ -295,7 +295,7 @@ Rules:
 - "global.effects": looks applied to the WHOLE edit (overall color grade, grain, vignette).
 - "slotHint": the kind of clip that fits that shot, short (e.g. "close-up face, calm", "fast action / attack", "wide scenery", "character turning").
 - "role": one of intro, build, drop, impact, calm, outro.
-- "text": only if the frames show on-screen text (copy it); otherwise null.
+- "text": only if the frames show on-screen text (copy it); otherwise null. Say where it sits ("position": top / center / bottom) and how big it is ("size": small = a signature, watermark or logo; medium = a caption; large = a title filling the width), and "glow": true when the letters have a soft halo. An editor's name or logo is usually small and centred.
 - "name": a short catchy template name; "summary": one sentence about the style; "style": 2-5 tags.
 - "measuredCamera" per shot is the REAL measured pan (travelPx), zoom (zoomChange, 0.1 = +10%) and shake (shakePx). The app rebuilds those moves exactly from the measurement; use them to understand the shot, and only set "camera"/"shake" for shots without a measurement.
 - "instructions": 3-8 short, practical steps (in the language of USER NOTES, Spanish if none) telling the user how to recreate this edit with the template: which kind of scenes to pick for which part, where the drop is, what to keep in sync with the beat.
@@ -320,7 +320,7 @@ export async function requestTemplate(a: EditAnalysis, userNotes: string, signal
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.jpeg } })
   }
   content.push({ type: 'text', text: `${userNotes.trim() ? `USER NOTES: ${userNotes.trim()}\n` : ''}Answer ONLY with JSON (no markdown) of this shape:
-{"name": string, "summary": string, "style": string[], "instructions": string[], "global": {"effects": [{"type": string, "params": {..}}]}, "segments": [{"i": number, "role": string, "slotHint": string, "camera": {"type": string, "intensity": number}, "shake": number, "velocity": {"preset": string, "intensity": number}, "flashIn": boolean, "effects": [{"type": string, "params": {..}}], "text": {"content": string, "animation": string} | null}]}` })
+{"name": string, "summary": string, "style": string[], "instructions": string[], "global": {"effects": [{"type": string, "params": {..}}]}, "segments": [{"i": number, "role": string, "slotHint": string, "camera": {"type": string, "intensity": number}, "shake": number, "velocity": {"preset": string, "intensity": number}, "flashIn": boolean, "effects": [{"type": string, "params": {..}}], "text": {"content": string, "animation": string, "position": "top"|"center"|"bottom", "size": "small"|"medium"|"large", "glow": boolean} | null}]}` })
   const raw = await askClaude({ kind: 'template', system: SYSTEM + catalog(), messages: [{ role: 'user', content }], maxTokens: 32000, signal })
   const i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}')
   if (i0 < 0 || i1 <= i0) throw new Error('Claude did not return a template (no JSON in the answer).')
@@ -438,6 +438,8 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
   const overlayOn = (t0: number, t1: number) => texts.some(o => o.start < t1 - 0.05 && o.end > t0 + 0.05)
   const range = (v: number[] | undefined) => (v && v.length ? Math.max(...v) - Math.min(...v) : 0)
   const slotIds: string[] = []
+  const TEXT_ANIMS = ['fadeIn', 'slideUp', 'slideLeft', 'pop', 'zoomIn', 'typewriter', 'shake', 'bounce', 'wave', 'trackingIn', 'rotateIn', 'blurIn']
+  const aiTexts: { k: number; text: NonNullable<TemplateSpec['segments'][number]['text']>; start: number; end: number }[] = []
   t.segments.forEach((s, k) => {
     const seg = a.segments[k]
     const id = uid('clip')
@@ -480,8 +482,32 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
     }
     for (const e of s.effects) ops.push({ op: 'apply_effect', clipId: id, effect: e.type, params: e.params })
     // measured overlays are rebuilt below at their real place and time
-    if (s.text?.content && !overlayOn(seg.start, seg.end)) ops.push({ op: 'add_text', text: s.text.content.slice(0, 80), start: seg.start, duration: len, animation: s.text.animation, trackId: tText.id })
+    if (s.text?.content && !overlayOn(seg.start, seg.end)) aiTexts.push({ k, text: s.text, start: seg.start, end: seg.end })
   })
+  // text the AI read in the frames (no measured box): where / how big it said, the same words
+  // over consecutive shots as ONE layer (a signature stays put through the cuts)
+  for (let i = 0; i < aiTexts.length;) {
+    const q = aiTexts[i]
+    let j = i
+    while (j + 1 < aiTexts.length && aiTexts[j + 1].text.content === q.text.content && Math.abs(aiTexts[j + 1].start - aiTexts[j].end) < 0.05) j++
+    const content = q.text.content.slice(0, 80)
+    const sz = (q.text.size ?? 'small').toLowerCase(), pos = (q.text.position ?? 'center').toLowerCase()
+    const size = Math.round(Math.max(14, Math.min(H * (sz.startsWith('l') ? 0.1 : sz.startsWith('m') ? 0.06 : 0.035), W * 0.9 / Math.max(1, content.length * 0.6))))
+    const glowOn = q.text.glow ?? sz.startsWith('s')
+    const anim = TEXT_ANIMS.includes(q.text.animation ?? '') ? q.text.animation! : 'none'
+    const tid = uid('clip')
+    doc.clips.push({
+      ...makeClipBase(tText.id, content.slice(0, 24), q.start, Math.max(0.2, aiTexts[j].end - q.start)), id: tid, kind: 'text',
+      x: 0, y: Math.round((pos.startsWith('t') ? 0.36 : pos.startsWith('b') ? -0.36 : 0) * H),
+      text: {
+        content, font: 'Arial, sans-serif', size, color: '#ffffff', strokeColor: '#000000', strokeWidth: 0, weight: 800, align: 'center', letterSpacing: sz.startsWith('s') ? Math.round(size * 0.15) : 0,
+        shadow: true, shadowColor: '#000000', shadowBlur: Math.round(size * 0.3), shadowOffsetX: 0, shadowOffsetY: Math.round(size * 0.08),
+        animation: anim as TextClip['text']['animation'], animationDuration: 0.3,
+      },
+    } as TextClip)
+    if (glowOn) ops.push({ op: 'apply_effect', clipId: tid, effect: 'glow', params: { threshold: 0.3, intensity: 1.3, radius: Math.max(8, Math.round(size * 0.25)) } })
+    i = j + 1
+  }
   // text overlays measured in the reference: same box, same time, glow when it glows
   for (const o of texts) {
     const at = (x: { i: number }) => a.segments[x.i]

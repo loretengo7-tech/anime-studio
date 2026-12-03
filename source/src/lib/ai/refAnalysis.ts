@@ -194,6 +194,9 @@ const invertFeat = (f: FrameFeat): FrameFeat => {
   return { ...f, lum, mean: 1 - f.mean, r: 1 - f.r, g: 1 - f.g, b: 1 - f.b }
 }
 
+/** How much a registered pair tells about the camera: 1 for a clean match, 0 when the residual
+ *  shows the picture changed by itself (clean camera moves stay under ~0.04). */
+const pairTrust = (err: number) => Math.max(0, Math.min(1, (0.09 - err) / 0.05))
 const median = (a: number[]) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] }
 const lin = (x: number) => Math.pow(Math.max(1e-4, x), 2.2)
 function linFit(xs: number[], ys: number[]): { a: number; b: number } {
@@ -452,14 +455,17 @@ export async function analyzeFrames(frames0: FrameFeat[], fps: number, W: number
       if (i0 < 0 || i1 >= N) continue
       const across = registerPair(frames[i0].lum, frames[i1].lum, W, H).err
       // how much the same shot changes over as many frames, before and after the pulse
-      const refs: number[] = []
-      if (i0 - g >= 0 && !cutsK.some(c => c > i0 - g && c <= i0)) refs.push(registerPair(frames[i0 - g].lum, frames[i0].lum, W, H).err)
-      if (i1 + g < N && !cutsK.some(c => c > i1 && c <= i1 + g)) refs.push(registerPair(frames[i1].lum, frames[i1 + g].lum, W, H).err)
+      // the same shot over as many frames before / after (a window that itself spans a cut — one
+      // not found yet — says nothing about how much the shot changes: left out)
+      const refs: number[] = [], cRefs: number[] = []
+      for (const [x0, x1] of [[i0 - g, i0], [i1, i1 + g]]) {
+        if (x0 < 0 || x1 >= N || cutsK.some(c => c > x0 && c <= x1)) continue
+        const cr = lumaCorr(frames[x0].lum, frames[x1].lum)
+        if (cr < 0.35) continue
+        cRefs.push(cr); refs.push(registerPair(frames[x0].lum, frames[x1].lum, W, H).err)
+      }
       const ref = refs.length ? Math.max(...refs) : 0.03
       const cAcross = lumaCorr(frames[i0].lum, frames[i1].lum)
-      const cRefs: number[] = []
-      if (i0 - g >= 0) cRefs.push(lumaCorr(frames[i0 - g].lum, frames[i0].lum))
-      if (i1 + g < N) cRefs.push(lumaCorr(frames[i1].lum, frames[i1 + g].lum))
       // a smear along one axis inside the "pulse" = a slide transition, so a cut is in it
       const out = [...frames.slice(Math.max(0, a - pulseR), a), ...frames.slice(b + 1, b + 1 + pulseR)]
       const mgx = median(out.map(f => f.gx)) || 1e-9, mgy = median(out.map(f => f.gy)) || 1e-9
@@ -469,8 +475,10 @@ export async function analyzeFrames(frames0: FrameFeat[], fps: number, W: number
       const hidden = cAcross < 0.7 && ((across > 0.1 && across > 2.5 * ref) || (cRefs.length > 0 && cAcross < Math.min(...cRefs) - 0.15) || directional)
       if (hidden) {
         // the biggest change inside the pulse (an un-inverted invert frame is not exact: skip those)
+        // (an exposure flicker keeps the picture: weigh the change by how little of it survives)
+        const chg = (k: number) => diff[k] * (1 - Math.max(0, corrPrev[k]))
         let bk = -1
-        for (let k = Math.max(1, a); k <= Math.min(N - 1, b + 1); k++) if (!wasInv[k] && !wasInv[k - 1] && (bk < 0 || diff[k] > diff[bk])) bk = k
+        for (let k = Math.max(1, a - 1); k <= Math.min(N - 1, b + 1); k++) if (!wasInv[k] && !wasInv[k - 1] && !cutsK.includes(k) && (bk < 0 || chg(k) > chg(bk))) bk = k
         if (bk > 0 && !cutsK.includes(bk)) { cutsK.push(bk); added = true }
       }
     }
@@ -488,6 +496,7 @@ export async function analyzeFrames(frames0: FrameFeat[], fps: number, W: number
     pm[k] = registerPair(frames[k - 1].lum, frames[k].lum, W, H)
     if (k % 24 === 0) { if (isCancelled()) throw new Error('Cancelled'); onProgress(0.85 * k / N); await new Promise(r => setTimeout(r, 0)) }
   }
+  const flatSharp = 0.05 * median(sharp)
   // per-shot axis sharpness reference (for the blur direction on a cut)
   const shotRefG = (ka: number, kb: number) => {
     const xs: number[] = [], ys: number[] = []
@@ -505,11 +514,18 @@ export async function analyzeFrames(frames0: FrameFeat[], fps: number, W: number
     if (len < 4) { camera.push(null); speed.push(null); continue }
     // cumulative similarity (complex form around the centre): z' = c + B (z - c) + D
     const cum: { ar: number; ai: number; dx: number; dy: number }[] = [{ ar: 1, ai: 0, dx: 0, dy: 0 }]
+    let trustSum = 0, trustN = 0
     for (let k = ka + 1; k < kb; k++) {
       const m = pm[k], prev = cum[cum.length - 1]
       if (!m) { cum.push({ ...prev }); continue }
-      const br = m.ds * Math.cos(m.dr), bi = m.ds * Math.sin(m.dr)
-      cum.push({ ar: br * prev.ar - bi * prev.ai, ai: br * prev.ai + bi * prev.ar, dx: br * prev.dx - bi * prev.dy + m.dx, dy: br * prev.dy + bi * prev.dx + m.dy })
+      // a pair the similarity does not explain (big residual: the picture changed by itself —
+      // characters, 3D game cameras, flash frames) says little about the editor's camera;
+      // a black / flat picture has nothing to register at all
+      const w = Math.min(sharp[k - 1], sharp[k]) < flatSharp ? 0 : pairTrust(m.err)
+      trustSum += w; trustN++
+      const ds = Math.exp(Math.log(m.ds) * w), dr = m.dr * w
+      const br = ds * Math.cos(dr), bi = ds * Math.sin(dr)
+      cum.push({ ar: br * prev.ar - bi * prev.ai, ai: br * prev.ai + bi * prev.ar, dx: br * prev.dx - bi * prev.dy + m.dx * w, dy: br * prev.dy + bi * prev.dx + m.dy * w })
     }
     const X = cum.map(c => c.dx * toComp), Y = cum.map(c => -c.dy * toComp)
     const S = cum.map(c => Math.hypot(c.ar, c.ai)), Rd = cum.map(c => Math.atan2(c.ai, c.ar) * 180 / Math.PI)
@@ -586,6 +602,28 @@ export async function analyzeFrames(frames0: FrameFeat[], fps: number, W: number
         for (let i = 0; i <= wT && i < P.length; i++) P[i] = P[Math.min(wT, P.length - 1)]
         const p0 = P[0]
         for (let i = 0; i < P.length; i++) P[i] -= p0
+      }
+    }
+    // ---- what an editor can have keyed ----
+    // footage that moves by itself (3D game cameras, characters turning, kaleidoscopes) leaves most
+    // pairs unexplained: what the registration followed is the content, not the editor's null.
+    // Keep only a gentle, smooth zoom there. Elsewhere editors rotate a few degrees and pan inside
+    // the layer's overscan: a bigger measured rotation / pan is the content's own motion.
+    const reliable = trustN === 0 || trustSum / trustN >= 0.75
+    {
+      const rad = Math.max(2, Math.round(fps * 0.2))
+      const smo = (arr: number[]) => arr.map((_, i) => { let s = 0, n = 0; for (let j = Math.max(0, i - rad); j <= Math.min(arr.length - 1, i + rad); j++) { s += arr[j]; n++ } return s / n })
+      if (!reliable) {
+        const ls0 = smo(S.map(v => Math.log(v)))
+        for (let i = 0; i < S.length; i++) { X[i] = 0; Y[i] = 0; Rd[i] = 0; S[i] = Math.exp(Math.max(-0.22, Math.min(0.22, ls0[i] - ls0[0]))) }
+      } else {
+        const rMax = Math.max(...Rd.map(Math.abs))
+        if (rMax > 8) for (let i = 0; i < Rd.length; i++) Rd[i] *= 8 / rMax
+        const lx = smo(X), ly = smo(Y)
+        if (Math.max(...lx.map(Math.abs)) > 0.3 * compW || Math.max(...ly.map(Math.abs)) > 0.3 * compH) {
+          // keep the shake (fast part), drop the drift
+          for (let i = 0; i < X.length; i++) { X[i] -= lx[i] - lx[0]; Y[i] -= ly[i] - ly[0] }
+        }
       }
     }
     // ---- camera summary ----
@@ -822,6 +860,9 @@ function findOverlays(frames: FrameFeat[], W: number, H: number, cutsK: number[]
       if (d <= 1) { ring += L[p]; rn++ } else if (d >= 3) { far += L[p]; fn++ }
     }
     const glow = rn && fn ? Math.max(0, (ring / rn - far / fn) / 255) : 0
+    // titles / signatures are light letters; a dark steady blob is part of the picture
+    const bright = br / Math.max(1, idx.length) / 255
+    if (bright < 0.35) continue
     const prev = out[out.length - 1]
     const bx: [number, number, number, number] = [x0 / W, y0 / H, (x1 + 1) / W, (y1 + 1) / H]
     if (prev) {
@@ -830,7 +871,7 @@ function findOverlays(frames: FrameFeat[], W: number, H: number, cutsK: number[]
       const iou = ix * iy / Math.max(1e-6, ar(prev.box) + ar(bx) - ix * iy)
       if (iou > 0.5 && a / fps <= prev.end + 0.5) { prev.end = Math.max(prev.end, +((b + 1) / fps).toFixed(3)); prev.start = Math.min(prev.start, +(a / fps).toFixed(3)); prev.glow = Math.max(prev.glow, +glow.toFixed(3)); continue }
     }
-    out.push({ start: +(a / fps).toFixed(3), end: +((b + 1) / fps).toFixed(3), box: [+(x0 / W).toFixed(3), +(y0 / H).toFixed(3), +((x1 + 1) / W).toFixed(3), +((y1 + 1) / H).toFixed(3)], glow: +glow.toFixed(3), bright: +(br / Math.max(1, idx.length) / 255).toFixed(2) })
+    out.push({ start: +(a / fps).toFixed(3), end: +((b + 1) / fps).toFixed(3), box: [+(x0 / W).toFixed(3), +(y0 / H).toFixed(3), +((x1 + 1) / W).toFixed(3), +((y1 + 1) / H).toFixed(3)], glow: +glow.toFixed(3), bright: +bright.toFixed(2) })
   }
   return out
 }

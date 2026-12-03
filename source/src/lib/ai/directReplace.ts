@@ -302,6 +302,53 @@ export function reframeLayer(layer: Clip, sw: number, sh: number, W: number, H: 
     { property: 'y', keyframes: pts.map((p, i) => ({ id: uid('kf'), time: +tl(p.t).toFixed(3), value: Y[i], easing: 'easeInOut' as const })) }]
 }
 
+// ------------------------------------------------------------------ coverage
+type KeyTrack = { property: string; keyframes: { time: number; value: number }[] }
+function evalKeys(tracks: KeyTrack[], prop: string, t: number, dflt: number): number {
+  const k = tracks.find(x => x.property === prop)?.keyframes
+  if (!k?.length) return dflt
+  if (t <= k[0].time) return k[0].value
+  for (let i = 1; i < k.length; i++) if (t <= k[i].time) { const u = (t - k[i - 1].time) / Math.max(1e-6, k[i].time - k[i - 1].time); return k[i - 1].value + u * (k[i].value - k[i - 1].value) }
+  return k[k.length - 1].value
+}
+const MAX_OVERSCAN = 1.2
+/** The same camera move, `amt` as strong (zoom in log scale; pan and turn linear). */
+function softenCamera<T extends KeyTrack>(cam: T[], amt: number): T[] {
+  return cam.map(tr => ({ ...tr, keyframes: tr.keyframes.map(k => ({ ...k, value: +(tr.property === 'scale' ? Math.exp(Math.log(Math.max(0.05, k.value)) * amt) : k.value * amt).toFixed(4) })) }))
+}
+/**
+ * Extra scale a layer needs so that, moved / zoomed / turned by the camera null it is parented
+ * to, its picture still covers the whole frame at every key (the editor's overscan: no black
+ * corners). 1 when it already covers, or when it never covered (letterboxed on purpose).
+ */
+export function coverScale(cam: KeyTrack[], layer: Clip, half: [number, number], W: number, H: number): number {
+  const sc = layer.scale ?? 1
+  const own = (layer.keyframes ?? []) as unknown as KeyTrack[]
+  const times = new Set<number>([0, layer.duration])
+  for (const tr of [...cam, ...own]) for (const k of tr.keyframes) times.add(k.time)
+  const need = (t: number, withCam: boolean) => {
+    const cx = evalKeys(own, 'x', t, layer.x ?? 0), cy = evalKeys(own, 'y', t, layer.y ?? 0)
+    const hx = half[0] * sc, hy = half[1] * sc
+    const nx = withCam ? evalKeys(cam, 'x', t, 0) : 0, ny = withCam ? evalKeys(cam, 'y', t, 0) : 0
+    const ns = withCam ? Math.max(0.05, evalKeys(cam, 'scale', t, 1)) : 1, nr = withCam ? evalKeys(cam, 'rotation', t, 0) * Math.PI / 180 : 0
+    const c = Math.cos(nr), s = Math.sin(nr)
+    let k = 0
+    for (const [px, py] of [[-W / 2, -H / 2], [W / 2, -H / 2], [-W / 2, H / 2], [W / 2, H / 2]]) {
+      // the frame corner in the null's space (translation before or after the turn: the worse of the two)
+      for (const [ux, uy] of [[(px - nx), (py - ny)], [px, py]]) {
+        let qx = (c * ux + s * uy) / ns, qy = (-s * ux + c * uy) / ns
+        if (ux === px && uy === py && withCam) { qx -= nx; qy -= ny }
+        k = Math.max(k, Math.abs(qx - cx) / hx, Math.abs(qy - cy) / hy)
+      }
+    }
+    return k
+  }
+  let still = 0, moved = 0
+  for (const t of times) { still = Math.max(still, need(t, false)); moved = Math.max(moved, need(t, true)) }
+  if (still > 1.02) return 1
+  return Math.max(1, moved)
+}
+
 // ------------------------------------------------------------------ main
 export async function directReplace(
   spec: TemplateSpec, a: EditAnalysis, ref: AssetMeta, clips: AssetMeta[], opts: DirectReplaceOptions, onProgress: Progress,
@@ -446,6 +493,15 @@ export async function directReplace(
     if (shake > 0.05) camOps.push({ op: 'impact_shake', clipId: layer.id, atTime: seg.start, intensity: shake, duration: Math.min(len, 0.25 + 0.2 * shake) } as AIOperation)
   })
   // ---- auto reframe: vertical edit + horizontal clips (or the other way) → follow the character
+  // half size (comp px) of the picture each layer shows, around the layer's position: what has
+  // to keep covering the frame when the template's camera moves the layer
+  const contentHalf = new Map<string, [number, number]>()
+  for (const j of reframeJobs) {
+    const [sw, sh] = await realSize(j.asset)
+    if (!sw || !sh) continue
+    const contain = Math.min(W / sw, H / sh)
+    contentHalf.set(j.layer.id, [sw * contain / 2, sh * contain / 2])
+  }
   if (opts.reframe !== false && reframeJobs.length) {
     const found = new Map<string, { t: number; x: number; y: number }[]>() // scene+window → points (repeats reuse them)
     for (let i = 0; i < reframeJobs.length; i++) {
@@ -474,7 +530,8 @@ export async function directReplace(
     for (const slot of tpl.clips.filter(c => c.templateSlot)) {
       const layer = layerOf.get(slot.templateSlot!.index)
       if (!layer) continue
-      layer.effects = [...(layer.effects ?? []), ...slot.effects.map(e => ({ ...e, id: uid('fx') }))]
+      // edges: the layer is scaled to keep covering the frame (below), no mirrored tiles
+      layer.effects = [...(layer.effects ?? []), ...slot.effects.filter(e => e.type !== 'motion_tile').map(e => ({ ...e, id: uid('fx') }))]
       // everything else the slot carries: motion blur switch, blend mode, opacity & effect keys
       if (slot.motionBlur) layer.motionBlur = true
       if (slot.blendMode && slot.blendMode !== 'normal') layer.blendMode = slot.blendMode
@@ -482,7 +539,17 @@ export async function directReplace(
       if (rest.length) layer.keyframes = [...(layer.keyframes ?? []).filter(k => !rest.some(r => r.property === k.property)), ...rest]
       const cam = slot.keyframes.filter(k => ['x', 'y', 'scale', 'rotation'].includes(k.property) && k.keyframes.length)
       if (cam.length) {
-        const nul = { ...makeClipBase(tCam.id, `Cámara ${slot.templateSlot!.index + 1}`, slot.start, slot.duration), kind: 'null', keyframes: cam, label: defaultLabel('null') } as unknown as Clip
+        // the clip must keep covering the frame through the move (no black corners), and the
+        // extra zoom that takes stays small (cropping more of the clip than the editor would is
+        // worse than a gentler move): past MAX_OVERSCAN the move itself is softened
+        let keys = cam
+        const half = contentHalf.get(layer.id)
+        if (half) {
+          let amt = 1, k = coverScale(keys, layer, half, W, H)
+          while (k > MAX_OVERSCAN && amt > 0.15) { amt = +(amt - 0.1).toFixed(2); keys = softenCamera(cam, amt); k = coverScale(keys, layer, half, W, H) }
+          if (k > 1.002) layer.scale = +((layer.scale ?? 1) * Math.min(k, MAX_OVERSCAN) * 1.01).toFixed(4)
+        }
+        const nul = { ...makeClipBase(tCam.id, `Cámara ${slot.templateSlot!.index + 1}`, slot.start, slot.duration), kind: 'null', keyframes: keys, label: defaultLabel('null') } as unknown as Clip
         doc.clips.push(nul); layer.parentId = nul.id; camUsed = true
       }
     }
