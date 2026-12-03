@@ -42,7 +42,7 @@ function watch(page, bag) {
     const res = await page.goto(BASE + '/', { waitUntil: 'load' })
     ok(res.status() === 200, 'home: 200')
     await page.waitForTimeout(6000) // intro + escena 3D
-    ok(/After Effects para anime/.test(await page.title()), 'home: título nuevo', await page.title())
+    ok(/Motion graphics para anime/.test(await page.title()), 'home: título nuevo', await page.title())
 
     const visible = await page.evaluate(() => document.body.innerText)
     const bad = visible.match(BANNED)

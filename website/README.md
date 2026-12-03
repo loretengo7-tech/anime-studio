@@ -21,8 +21,12 @@
    - El JS de la home (build de Vite, sin fuente) usa elementos de la vieja sección
      (`#term`, `#hex`, `#build`, `#score`, `#spark`, `#fps`, `#hireForm`, `#curtain`…):
      siguen en el HTML pero ocultos. Si se borran, el JS falla y se cae la escena 3D.
-   - En ese JS se cambiaron solo 2 textos ("iPhone y Android" → "PC con Windows") y por eso
-     se renombró a `assets/index-20a71e37.js` (el nombre viejo queda en caché 1 año).
+   - En ese JS se cambiaron solo textos ("iPhone y Android" → "PC con Windows", "Interfaz AE" →
+     "Interfaz PRO", "Deep Glow" → "Ultra Glow") y por eso se renombró a
+     `assets/index-72bbab2b.js` (cada nombre queda en caché 1 año: renombrar si se vuelve a tocar).
+   - Marcas: el eslogan es "Motion graphics para anime"; After Effects se nombra solo para
+     describir compatibilidad ("estilo After Effects") y el footer y los Términos aclaran que
+     AnimeStudio no está afiliado a Adobe.
    - Los estilos nuevos están en `account/src/home/home.css`; el build los publica como
      `assets/home-<hash>.css` y actualiza el `<link>` de `index.html`.
 

@@ -45,6 +45,7 @@ footer { display: grid; gap: 10px; }
 footer .f-links { letter-spacing: 0.08em; }
 footer a { color: var(--text); }
 footer a:hover { color: var(--pink); }
+footer .tm { letter-spacing: 0.04em; text-transform: none; opacity: 0.7; }
 
 @media (max-width: 560px) {
   .legal-nav a { padding: 8px 11px; font-size: 10px; }
