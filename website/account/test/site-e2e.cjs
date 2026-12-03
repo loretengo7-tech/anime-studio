@@ -1,6 +1,6 @@
 /**
  * Prueba en el navegador de la home (planes, contacto, footer) y de las páginas legales,
- * lo que revisa Paddle antes de aprobar el dominio. Uso:
+ * lo que revisa Polar antes de aprobar el dominio. Uso:
  *   node test/serve.mjs ../site 8787 &
  *   node test/site-e2e.cjs [shotsDir]
  */
@@ -56,7 +56,7 @@ function watch(page, bag) {
     await page.waitForTimeout(2500)
     const plans = await page.locator('#planes').innerText()
     for (const p of ['US$ 13', 'US$ 129', 'US$ 25', 'US$ 219']) ok(plans.includes(p), `planes: precio ${p}`)
-    ok(/Paddle\.com/.test(plans) && /Merchant of Record/.test(plans), 'planes: menciona Paddle como Merchant of Record')
+    ok(/Polar/.test(plans) && /Merchant of Record/.test(plans), 'planes: menciona Polar como Merchant of Record')
     ok((await page.locator('.plan-table tbody tr').count()) === 16, 'planes: tabla con las 16 filas')
     const revealed = await page.evaluate(() => [...document.querySelectorAll('#planes [data-reveal]')].filter((e) => e.classList.contains('in')).length)
     ok(revealed >= 3, 'planes: aparecen con la animación de la home', `${revealed} visibles`)
@@ -74,7 +74,7 @@ function watch(page, bag) {
 
     // faq
     const faq = await page.locator('#faq').textContent()
-    ok(/US\$ 13 por mes/.test(faq) && /30 días/.test(faq) && /Paddle/.test(faq), 'FAQ: precio, reembolso y Paddle')
+    ok(/US\$ 13 por mes/.test(faq) && /30 días/.test(faq) && /Polar/.test(faq), 'FAQ: precio, reembolso y Polar')
 
     // footer
     for (const l of LEGAL) ok(await page.locator(`footer a[href="${l.path}"]`).count() === 1, `footer: link a ${l.path}`)
@@ -142,11 +142,11 @@ function watch(page, bag) {
         ok((await page.locator('h1').innerText()).replace(/\s+/g, ' ').toLowerCase() === l.h1.toLowerCase(), `${tag}: título`, await page.locator('h1').innerText())
         ok(await page.locator(`.legal-nav a[href="${l.path}"][aria-current="page"]`).count() === 1, `${tag}: marca la página actual`)
         const text = await page.locator('main').innerText()
-        ok(/Merchant of Record/.test(text) || l.path === '/privacidad/', `${tag}: Paddle como Merchant of Record`)
+        ok(/Merchant of Record/.test(text) || l.path === '/privacidad/', `${tag}: Polar como Merchant of Record`)
         ok(text.includes('developeravaritia@gmail.com') && /Luis Caballero/.test(text), `${tag}: responsable y contacto`)
         ok(await page.locator('#en').count() === 1 && (await page.locator('#en h2').textContent()).includes(l.en), `${tag}: versión en inglés`)
         if (l.path === '/reembolsos/') ok(/30 días/.test(text) && /30 days/.test(text), `${tag}: 30 días`)
-        if (l.path === '/terminos/') ok(/Our order process is conducted by our online reseller Paddle\.com/.test(text), `${tag}: texto estándar de Paddle (inglés)`)
+        if (l.path === '/terminos/') ok(/Our order process is conducted by our online reseller Polar/.test(text), `${tag}: texto estándar de Polar (inglés)`)
         // fuentes y estilos propios cargados
         const font = await page.evaluate(() => document.fonts.check('900 16px "Archivo Variable"'))
         ok(font, `${tag}: fuente de la home cargada`)
