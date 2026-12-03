@@ -609,11 +609,17 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'turbulent_displace', name: 'Turbulent Displace', category: 'distortion',
-    description: 'Fractal-noise UV warping — heat haze, water, energy.',
+    description: 'Fractal-noise warp like AE Turbulent Displace — heat haze, water, energy, liquid text. Displacement types (turbulent, smoother, horizontal, vertical, bulge, twist, cross), complexity, evolution, offset and edge pinning.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 60, step: 0.5, default: 12, uniform: 'turbAmount' },
-      { key: 'scale', label: 'Scale', min: 1, max: 20, step: 0.1, default: 6, uniform: 'turbScale' },
+      { key: 'amount', label: 'Amount (px)', min: 0, max: 200, step: 0.5, default: 12, uniform: 'turbAmount' },
+      { key: 'scale', label: 'Scale (detail)', min: 0.5, max: 40, step: 0.1, default: 6, uniform: 'turbScale' },
+      { key: 'complexity', label: 'Complexity', min: 1, max: 10, step: 0.1, default: 4, uniform: 'turbCx' },
+      { key: 'evolution', label: 'Evolution (deg)', min: -3600, max: 3600, step: 1, default: 0, uniform: 'turbEvo' },
       { key: 'speed', label: 'Evolution Speed', min: 0, max: 3, step: 0.01, default: 0.6, uniform: 'turbSpeed' },
+      { key: 'offsetX', label: 'Offset X (px)', min: -4000, max: 4000, step: 1, default: 0, uniform: 'turbOffX' },
+      { key: 'offsetY', label: 'Offset Y (px)', min: -4000, max: 4000, step: 1, default: 0, uniform: 'turbOffY' },
+      { key: 'type', label: 'Type (0 Turb · 1 Smooth · 2 Horiz · 3 Vert · 4 Bulge · 5 Twist · 6 Cross)', min: 0, max: 6, step: 1, default: 0, uniform: 'turbType' },
+      { key: 'pinning', label: 'Pin Edges (0 off · 1 on)', min: 0, max: 1, step: 1, default: 0, uniform: 'turbPin' },
     ],
   },
   {

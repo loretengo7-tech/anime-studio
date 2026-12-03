@@ -190,7 +190,7 @@ uniform float u_cbR, u_cbG, u_cbB;
 uniform float u_scAmount, u_scPivot;
 uniform float u_sharpenAmount, u_sharpenRadius;
 uniform float u_cartoonMix, u_cartoonLevels, u_cartoonEdge;
-uniform float u_turbAmount, u_turbScale, u_turbSpeed;
+uniform float u_turbAmount, u_turbScale, u_turbSpeed, u_turbCx, u_turbEvo, u_turbType, u_turbPin, u_turbOffX, u_turbOffY;
 
 // ---- plugin system (AE-style third-party effects)
 uniform float u_pluginSel;
@@ -250,6 +250,18 @@ float fbm(vec2 p) {
   }
   return v;
 }
+// fractal noise with a variable (fractional) number of octaves — AE "Complexity"
+float fbmN(vec2 p, float oct) {
+  float v = 0.0, a = 0.5, norm = 0.0;
+  for (int i = 0; i < 10; i++) {
+    float w = clamp(oct - float(i), 0.0, 1.0);
+    if (w <= 0.0) break;
+    v += a * w * noise2(p); norm += a * w;
+    p = p * 2.02 + vec2(17.3, 9.1);
+    a *= 0.5;
+  }
+  return norm > 0.0 ? v / norm * 0.9375 : 0.5;
+}
 vec3 hueShift(vec3 c, float deg) {
   float a = deg * PI / 180.0;
   vec3 k = vec3(0.57735);
@@ -291,11 +303,24 @@ void main() {
   if (u_efEnabled > 0.5) {
     // turbulent displace (fractal noise warp)
     if (u_turbAmount > 0.01) {
-      float evo = u_time * u_turbSpeed;
-      vec2 np = uv * max(u_turbScale, 0.5);
-      float nx = fbm(np + vec2(evo, -evo * 0.7));
-      float ny = fbm(np + vec2(5.2 - evo, 1.3 + evo * 0.9));
-      uv += (vec2(nx, ny) - 0.5) * (u_turbAmount * px * 2.0);
+      float evo = u_time * u_turbSpeed + u_turbEvo / 360.0;
+      vec2 np = (uv + vec2(u_turbOffX, u_turbOffY) * px) * max(u_turbScale, 0.5);
+      float ty = floor(u_turbType + 0.5);
+      // "smoother": fewer fine octaves
+      float oct = ty == 1.0 ? max(1.0, u_turbCx - 2.0) : u_turbCx;
+      float nx = fbmN(np + vec2(evo, -evo * 0.7), oct);
+      float ny = fbmN(np + vec2(5.2 - evo, 1.3 + evo * 0.9), oct);
+      vec2 amt = u_turbAmount * px * 2.0;
+      vec2 dsp = (vec2(nx, ny) - 0.5) * amt;
+      vec2 q = uv - 0.5;
+      if (ty == 2.0) dsp.y = 0.0;                       // horizontal
+      else if (ty == 3.0) dsp.x = 0.0;                  // vertical
+      else if (ty == 4.0) dsp = (length(q) > 1e-5 ? q / length(q) : vec2(0.0)) * (nx - 0.5) * amt * 2.0; // bulge
+      else if (ty == 5.0) { float ang = (nx - 0.5) * u_turbAmount * 0.02; dsp = vec2(cos(ang) * q.x - sin(ang) * q.y, sin(ang) * q.x + cos(ang) * q.y) - q; } // twist
+      else if (ty == 6.0) dsp = vec2(nx - 0.5) * amt;   // cross
+      // pinning: the edges stay put (AE "Pin All")
+      if (u_turbPin > 0.5) dsp *= smoothstep(0.0, 0.08, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+      uv += dsp;
     }
     // CRT curve
     if (u_crtCurve > 0.001) {
@@ -1167,7 +1192,7 @@ export interface LayerUniforms {
   sharpenAmount: number; sharpenRadius: number
   cartoonMix: number; cartoonLevels: number; cartoonEdge: number
   // distortion extra
-  turbAmount: number; turbScale: number; turbSpeed: number
+  turbAmount: number; turbScale: number; turbSpeed: number; turbCx: number; turbEvo: number; turbType: number; turbPin: number; turbOffX: number; turbOffY: number
   // plugin dispatch
   pluginSel: number
   pluginParams: Record<string, number>
@@ -1230,7 +1255,7 @@ export function blankUniforms(): LayerUniforms {
     scAmount: 0, scPivot: 0.5,
     sharpenAmount: 0, sharpenRadius: 1,
     cartoonMix: 0, cartoonLevels: 5, cartoonEdge: 0,
-    turbAmount: 0, turbScale: 6, turbSpeed: 0.6,
+    turbAmount: 0, turbScale: 6, turbSpeed: 0.6, turbCx: 4, turbEvo: 0, turbType: 0, turbPin: 0, turbOffX: 0, turbOffY: 0,
     pluginSel: 0,
     pluginParams: {},
     maskEnabled: 0, maskType: 0, maskX: 0, maskY: 0, maskW: 1, maskH: 1, maskFeather: 0.08, maskInvert: 0,
@@ -1335,7 +1360,7 @@ export function computeLayerUniforms(clip: Clip, localTime: number, out: LayerUn
       case 'sharpen': u.sharpenAmount = v('amount'); u.sharpenRadius = v('radius'); break
       case 'cartoon': u.cartoonMix = v('mix'); u.cartoonLevels = v('levels'); u.cartoonEdge = v('edge'); break
       // ---- distortion extra
-      case 'turbulent_displace': u.turbAmount = v('amount'); u.turbScale = v('scale'); u.turbSpeed = v('speed'); break
+      case 'turbulent_displace': u.turbAmount = v('amount'); u.turbScale = v('scale'); u.turbSpeed = v('speed'); u.turbCx = v('complexity'); u.turbEvo = v('evolution'); u.turbType = v('type'); u.turbPin = v('pinning'); u.turbOffX = v('offsetX'); u.turbOffY = v('offsetY'); break
       // ---- time extra (posterize_time is applied CPU-side in the render loop)
       case 'posterize_time': break
       // ---- plugin effects (AE-style third-party)
@@ -2271,7 +2296,7 @@ export class Compositor {
             const m = matteAt(clip.id, st, cut ? (evalEffectParam(cut, 'temporal', localTime) ?? 0.35) : 0)
             if (m) matte = this.uploadMatte(clip.id, m)
           }
-          fxTex = this.fx.apply(t0.tex, t0.w || srcW, t0.h || srcH, Math.max(rw, rh) * 1.25, clip.effects, localTime, time, { matte })
+          fxTex = this.fx.apply(t0.tex, t0.w || srcW, t0.h || srcH, Math.max(rw, rh) * 1.25, clip.effects, localTime, time, { matte, key: clip.id })
           // restore the main program state the pack passes changed
           gl.useProgram(this.prog)
           gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVBO)
@@ -2484,7 +2509,7 @@ export class Compositor {
     let fxTex: WebGLTexture | null = null
     if (efOn && FxChain.wants(clip.effects)) {
       this.fx ??= new FxChain(gl as WebGLRenderingContext)
-      fxTex = this.fx.apply(srcPP.tex, rw, rh, Math.max(rw, rh) * 1.25, clip.effects, localTime, time, {})
+      fxTex = this.fx.apply(srcPP.tex, rw, rh, Math.max(rw, rh) * 1.25, clip.effects, localTime, time, { key: clip.id })
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, dstPP.fbo)
     gl.viewport(0, 0, rw, rh)
@@ -2741,6 +2766,7 @@ export class Compositor {
     f('u_sharpenAmount', u.sharpenAmount); f('u_sharpenRadius', u.sharpenRadius)
     f('u_cartoonMix', u.cartoonMix); f('u_cartoonLevels', u.cartoonLevels); f('u_cartoonEdge', u.cartoonEdge)
     f('u_turbAmount', u.turbAmount); f('u_turbScale', u.turbScale); f('u_turbSpeed', u.turbSpeed)
+    f('u_turbCx', u.turbCx); f('u_turbEvo', u.turbEvo); f('u_turbType', u.turbType); f('u_turbPin', u.turbPin); f('u_turbOffX', u.turbOffX); f('u_turbOffY', u.turbOffY)
     // plugin dispatch + params
     f('u_pluginSel', u.pluginSel)
     for (const [name, val] of Object.entries(u.pluginParams)) {

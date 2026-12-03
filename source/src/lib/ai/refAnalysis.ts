@@ -178,6 +178,22 @@ export function registerPair(prevL: Uint8Array, curL: Uint8Array, W: number, H: 
 
 // ------------------------------------------------------------------ helpers
 
+/** Pearson correlation of two luma images (gain / offset invariant: an exposure jump keeps ≈ 1, a cut drops). */
+export function lumaCorr(a: Uint8Array, b: Uint8Array): number {
+  const n = a.length
+  let sa = 0, sb = 0
+  for (let i = 0; i < n; i++) { sa += a[i]; sb += b[i] }
+  const ma = sa / n, mb = sb / n
+  let c = 0, va = 0, vb = 0
+  for (let i = 0; i < n; i++) { const x = a[i] - ma, y = b[i] - mb; c += x * y; va += x * x; vb += y * y }
+  return c / Math.sqrt(va * vb + 1e-9)
+}
+const invertFeat = (f: FrameFeat): FrameFeat => {
+  const lum = new Uint8Array(f.lum.length)
+  for (let i = 0; i < lum.length; i++) lum[i] = 255 - f.lum[i]
+  return { ...f, lum, mean: 1 - f.mean, r: 1 - f.r, g: 1 - f.g, b: 1 - f.b }
+}
+
 const median = (a: number[]) => { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)] }
 const lin = (x: number) => Math.pow(Math.max(1e-4, x), 2.2)
 function linFit(xs: number[], ys: number[]): { a: number; b: number } {
@@ -194,7 +210,9 @@ function linFit(xs: number[], ys: number[]): { a: number; b: number } {
 
 export interface CurveKey { t: number; v: number }
 export interface MeasuredTransition {
-  type: 'slide_bounce' | 'lens_blur_pulse' | 'flash' | 'blur'
+  type: 'slide_bounce' | 'lens_blur_pulse' | 'flash' | 'blur' | 'dissolve' | 'invert' | 'glitch'
+  /** Slide axis (when known); for a slide whose shift is too small to measure it comes from the blur direction. */
+  axis?: 'x' | 'y'
   /** Absolute times (s): first affected frame, peak, last affected frame; the cut it sits on. */
   start: number; peak: number; end: number; cut: number | null
   /** Screen-space shift (comp px, x right / y up) per frame, absolute times; 0 when settled. */
@@ -240,11 +258,31 @@ export interface FullMeasure {
  * `frames[k]` is frame k at `fps`; W×H the luma size; compW×compH the reference size.
  * `onProgress` gets 0..1 (registration dominates).
  */
-export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number, H: number, compW: number, compH: number,
+export async function analyzeFrames(frames0: FrameFeat[], fps: number, W: number, H: number, compW: number, compH: number,
   onProgress: (p: number) => void = () => { }, isCancelled: () => boolean = () => false): Promise<FullMeasure> {
-  const N = frames.length
+  const N = frames0.length
   const F = 1 / fps
   const toComp = compW / W
+  const transitions: MeasuredTransition[] = []
+  // ---------------- inverted frames (invert flashes of 1-4 frames) ----------------
+  // a negative of the picture flips the luma (correlation ≈ -1 with the frame before) and
+  // flips back a few frames later: no cut, an "invert" accent. The rest of the analysis
+  // sees those frames un-inverted.
+  const frames = frames0.slice()
+  const wasInv = new Uint8Array(N)
+  const corrPrev = new Array<number>(N).fill(1)
+  for (let k = 1; k < N; k++) corrPrev[k] = lumaCorr(frames0[k - 1].lum, frames0[k].lum)
+  for (let k = 1; k < N - 1; k++) {
+    if (corrPrev[k] > -0.5) continue
+    const maxJ = Math.max(2, Math.round(fps * 0.07))
+    for (let j = 1; j <= maxJ && k + j < N; j++) if (corrPrev[k + j] < -0.5) {
+      for (let q = k; q < k + j; q++) { frames[q] = invertFeat(frames0[q]); wasInv[q] = 1 }
+      transitions.push({ type: 'invert', start: +(k * F).toFixed(3), peak: +(k * F).toFixed(3), end: +((k + j - 1) * F).toFixed(3), cut: null })
+      corrPrev[k] = lumaCorr(frames[k - 1].lum, frames[k].lum); corrPrev[k + j] = lumaCorr(frames[k + j - 1].lum, frames[k + j].lum)
+      k += j
+      break
+    }
+  }
   const luma = frames.map(f => f.mean)
   // ---------------- cuts (exact frame) ----------------
   const diff = new Array<number>(N).fill(0)
@@ -264,12 +302,17 @@ export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number,
       if (!flashes.length || t - flashes[flashes.length - 1] > 0.2) flashes.push(+t.toFixed(3))
     }
   }
-  const cand: number[] = []
+  const cand: number[] = [], flick: number[] = []
   for (let k = 1; k < N; k++) {
     const loc: number[] = []
     for (let j = Math.max(1, k - half); j <= Math.min(N - 1, k + half); j++) if (Math.abs(j - k) > 2) loc.push(diff[j])
     const md = median(loc)
-    if (diff[k] > Math.max(0.05, 4 * md)) cand.push(k)
+    if (diff[k] > Math.max(0.05, 4 * md)) {
+      // the same picture brighter / darker / slightly displaced (exposure jump, glitch
+      // flicker) keeps its structure: no cut
+      if (corrPrev[k] > 0.95) flick.push(k)
+      else cand.push(k)
+    }
   }
   // one cut per cluster (a transition touches the frame before the cut): the biggest change
   const cutsK: number[] = []
@@ -300,6 +343,141 @@ export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number,
     }
     i = j + 1
   }
+  // ---------------- glitch bursts ----------------
+  // several "flicker" frames (structure kept, big change) within a fraction of a second,
+  // usually right before a cut: a glitch accent (Twitch / RGB split / block shift)
+  {
+    const gap = Math.max(3, Math.round(fps * 0.15))
+    for (let i = 0; i < flick.length;) {
+      let j = i
+      while (j + 1 < flick.length && flick[j + 1] - flick[j] <= gap) j++
+      if (j > i) {
+        const k0 = flick[i], k1 = flick[j]
+        const cut = cutsK.find(c => c > k1 - 1 && c <= k1 + gap)
+        const end = cut !== undefined ? cut - 1 : k1
+        transitions.push({ type: 'glitch', start: +(k0 * F).toFixed(3), peak: +(((k0 + end) / 2) * F).toFixed(3), end: +(end * F).toFixed(3), cut: cut !== undefined ? +(cut * F).toFixed(3) : null })
+      }
+      i = j + 1
+    }
+  }
+  // ---------------- dissolves (cross-fades) ----------------
+  // a frame inside a dissolve is a mix of the pictures a few frames before and after it,
+  // with a mix weight that grows steadily through the transition. One cut per dissolve
+  // (where the new shot passes 50 %).
+  {
+    const d = Math.max(3, Math.round(fps * 0.1))
+    const al = new Float32Array(N).fill(-1)
+    for (let k = d; k < N - d; k++) {
+      const A = frames[k - d].lum, B = frames[k + d].lum, C = frames[k].lum
+      let D = 0
+      for (let i = 0; i < C.length; i += 2) D += Math.abs(B[i] - A[i])
+      if (D / (C.length / 2) / 255 < 0.1) continue
+      let num = 0, den = 0
+      for (let i = 0; i < C.length; i++) { const ba = B[i] - A[i]; num += (C[i] - A[i]) * ba; den += ba * ba }
+      const x = num / (den + 1e-9)
+      if (x < 0.1 || x > 0.9) continue
+      let em = 0, ea = 0, eb = 0
+      for (let i = 0; i < C.length; i++) { em += Math.abs(C[i] - (A[i] + x * (B[i] - A[i]))); ea += Math.abs(C[i] - A[i]); eb += Math.abs(C[i] - B[i]) }
+      if (em / Math.max(1e-6, Math.min(ea, eb)) < 0.5) al[k] = x
+    }
+    const minRun = Math.max(4, Math.round(fps * 0.08))
+    for (let k = 0; k < N;) {
+      if (al[k] < 0) { k++; continue }
+      let e = k; while (e + 1 < N && al[e + 1] >= 0) e++
+      const ks: number[] = [], vs: number[] = []
+      for (let q = k; q <= e; q++) { ks.push(q); vs.push(al[q]) }
+      const f = linFit(ks, vs)
+      const span = vs[vs.length - 1] - vs[0]
+      // a real dissolve: long enough, the mix moves from the old shot to the new one
+      // (a collage / double exposure keeps a constant mix)
+      if (e - k + 1 >= minRun && span >= 0.3 && f.b > 0 && !cutsK.some(c => c > k - d && c <= e + d)) {
+        const s0 = Math.max(0, Math.round(-f.a / f.b)), s1 = Math.min(N - 1, Math.round((1 - f.a) / f.b))
+        const mid = Math.min(e + d, Math.max(k, Math.round((0.5 - f.a) / f.b)))
+        transitions.push({ type: 'dissolve', start: +(Math.max(s0, k - d) * F).toFixed(3), peak: +(mid * F).toFixed(3), end: +(Math.min(s1, e + d) * F).toFixed(3), cut: +(mid * F).toFixed(3) })
+        cutsK.push(mid)
+      }
+      k = e + 1
+    }
+    cutsK.sort((x, y) => x - y)
+  }
+  // ---------------- blur pulses (lens-blur "breaths" on a cut or mid-shot) ----------------
+  // sharpness of every frame vs the sharpest frames of ITS OWN shot nearby (shots differ in detail)
+  const sharp = frames.map(f => f.gx + f.gy)
+  const ls = sharp.map(v => Math.log(v + 1e-9))
+  const pulseR = Math.max(3, Math.round(fps * 0.3))
+  const featToComp = compW / (W * 2)
+  const blurPx = (ratio: number) => +(Math.sqrt(Math.max(0, 1 / Math.max(0.02, ratio) - 1)) * 1.6 * featToComp).toFixed(1)
+  const inDissolve = (k: number) => transitions.some(x => x.type === 'dissolve' && k * F >= x.start - 2 * F && k * F <= x.end + 2 * F)
+  const findPulses = () => {
+    const shotOf = new Int32Array(N)
+    const bk = [0, ...cutsK, N]
+    for (let si = 0; si < bk.length - 1; si++) for (let k = bk[si]; k < bk[si + 1]; k++) shotOf[k] = si
+    const ref90 = ls.map((_, k) => { const w: number[] = []; for (let j = Math.max(0, k - pulseR); j <= Math.min(N - 1, k + pulseR); j++) if (shotOf[j] === shotOf[k]) w.push(ls[j]); w.sort((x, y) => x - y); return w[Math.min(w.length - 1, Math.floor(w.length * 0.9))] })
+    const dip = ls.map((v, k) => Math.min(1, Math.exp(v - ref90[k])))
+    const list: MeasuredTransition[] = []
+    const mark = new Uint8Array(N)
+    for (let k = 2; k < N - 2; k++) {
+      if (dip[k] > 0.55 || dip[k] > dip[k - 1] || dip[k] > dip[k + 1]) continue
+      let a = k, b = k
+      while (a > 0 && dip[a - 1] < 0.85) a--
+      while (b < N - 1 && dip[b + 1] < 0.85) b++
+      if (b - a < 3) continue
+      // a dissolve softens the picture too: not a pulse
+      if (inDissolve(k)) { k = b; continue }
+      // a pulse is blurred on both sides of its peak; a transition that starts on a cut is not
+      const cut = cutsK.find(c => c >= a - 1 && c <= b + 1)
+      if (cut !== undefined && (cut - a < 3 || b - cut < 3)) { k = b; continue }
+      const around = [...luma.slice(Math.max(0, a - pulseR), a), ...luma.slice(b + 1, b + 1 + pulseR)]
+      const ref = Math.log(lin(median(around.length ? around : [luma[k]])))
+      const exposure: CurveKey[] = [], blur: CurveKey[] = []
+      for (let j = a; j <= b; j++) {
+        exposure.push({ t: +(j * F).toFixed(4), v: +((Math.log(lin(luma[j])) - ref) / Math.LN2).toFixed(2) })
+        blur.push({ t: +(j * F).toFixed(4), v: blurPx(dip[j]) })
+        mark[j] = 1
+      }
+      list.push({ type: 'lens_blur_pulse', start: +(a * F).toFixed(3), peak: +(k * F).toFixed(3), end: +(b * F).toFixed(3), cut: cut !== undefined ? +(cut * F).toFixed(3) : null, exposure, blur, blurAngle: -1 })
+      k = b
+    }
+    return { list, mark }
+  }
+  let pulses = findPulses()
+  // a cut hidden inside a pulse / time slice (the blur hides the change on every frame):
+  // the pictures just before and just after the pulse are different shots
+  {
+    let added = false
+    for (const p of pulses.list) {
+      if (p.cut !== null) continue
+      const a = Math.round(p.start / F), b = Math.round(p.end / F)
+      const i0 = a - 2, i1 = b + 2, g = i1 - i0
+      if (i0 < 0 || i1 >= N) continue
+      const across = registerPair(frames[i0].lum, frames[i1].lum, W, H).err
+      // how much the same shot changes over as many frames, before and after the pulse
+      const refs: number[] = []
+      if (i0 - g >= 0 && !cutsK.some(c => c > i0 - g && c <= i0)) refs.push(registerPair(frames[i0 - g].lum, frames[i0].lum, W, H).err)
+      if (i1 + g < N && !cutsK.some(c => c > i1 && c <= i1 + g)) refs.push(registerPair(frames[i1].lum, frames[i1 + g].lum, W, H).err)
+      const ref = refs.length ? Math.max(...refs) : 0.03
+      const cAcross = lumaCorr(frames[i0].lum, frames[i1].lum)
+      const cRefs: number[] = []
+      if (i0 - g >= 0) cRefs.push(lumaCorr(frames[i0 - g].lum, frames[i0].lum))
+      if (i1 + g < N) cRefs.push(lumaCorr(frames[i1].lum, frames[i1 + g].lum))
+      // a smear along one axis inside the "pulse" = a slide transition, so a cut is in it
+      const out = [...frames.slice(Math.max(0, a - pulseR), a), ...frames.slice(b + 1, b + 1 + pulseR)]
+      const mgx = median(out.map(f => f.gx)) || 1e-9, mgy = median(out.map(f => f.gy)) || 1e-9
+      let an = 0, an_n = 0
+      for (let k = a; k <= b; k++) { const rx = frames[k].gx / mgx, ry = frames[k].gy / mgy; if (Math.min(rx, ry) < 0.3) { an += Math.log((rx + 2e-3) / (ry + 2e-3)); an_n++ } }
+      const directional = an_n >= 2 && Math.abs(an / an_n) > 0.9
+      const hidden = cAcross < 0.7 && ((across > 0.1 && across > 2.5 * ref) || (cRefs.length > 0 && cAcross < Math.min(...cRefs) - 0.15) || directional)
+      if (hidden) {
+        // the biggest change inside the pulse (an un-inverted invert frame is not exact: skip those)
+        let bk = -1
+        for (let k = Math.max(1, a); k <= Math.min(N - 1, b + 1); k++) if (!wasInv[k] && !wasInv[k - 1] && (bk < 0 || diff[k] > diff[bk])) bk = k
+        if (bk > 0 && !cutsK.includes(bk)) { cutsK.push(bk); added = true }
+      }
+    }
+    if (added) { cutsK.sort((x, y) => x - y); pulses = findPulses() }
+  }
+  transitions.push(...pulses.list)
+  const inPulse = pulses.mark
   const cuts = cutsK.map(k => +(k * F).toFixed(3))
   const boundsK = [0, ...cutsK, N]
   // ---------------- per-frame registration ----------------
@@ -310,38 +488,13 @@ export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number,
     pm[k] = registerPair(frames[k - 1].lum, frames[k].lum, W, H)
     if (k % 24 === 0) { if (isCancelled()) throw new Error('Cancelled'); onProgress(0.85 * k / N); await new Promise(r => setTimeout(r, 0)) }
   }
-  // ---------------- blur pulses (lens-blur "breaths" on a cut or mid-shot) ----------------
-  // sharpness of every frame vs the sharpest frames of ITS OWN shot nearby (shots differ in detail)
-  const shotOf = new Int32Array(N)
-  for (let si = 0; si < boundsK.length - 1; si++) for (let k = boundsK[si]; k < boundsK[si + 1]; k++) shotOf[k] = si
-  const sharp = frames.map(f => f.gx + f.gy)
-  const ls = sharp.map(v => Math.log(v + 1e-9))
-  const pulseR = Math.max(3, Math.round(fps * 0.3))
-  const ref90 = ls.map((_, k) => { const w: number[] = []; for (let j = Math.max(0, k - pulseR); j <= Math.min(N - 1, k + pulseR); j++) if (shotOf[j] === shotOf[k]) w.push(ls[j]); w.sort((x, y) => x - y); return w[Math.min(w.length - 1, Math.floor(w.length * 0.9))] })
-  const dip = ls.map((v, k) => Math.min(1, Math.exp(v - ref90[k])))
-  const transitions: MeasuredTransition[] = []
-  const inPulse = new Uint8Array(N)
-  const featToComp = compW / (W * 2)
-  const blurPx = (ratio: number) => +(Math.sqrt(Math.max(0, 1 / Math.max(0.02, ratio) - 1)) * 1.6 * featToComp).toFixed(1)
-  for (let k = 2; k < N - 2; k++) {
-    if (dip[k] > 0.55 || dip[k] > dip[k - 1] || dip[k] > dip[k + 1]) continue
-    let a = k, b = k
-    while (a > 0 && dip[a - 1] < 0.85) a--
-    while (b < N - 1 && dip[b + 1] < 0.85) b++
-    if (b - a < 3) continue
-    // a pulse is blurred on both sides of its peak; a transition that starts on a cut is not
-    const cut = cutsK.find(c => c >= a - 1 && c <= b + 1)
-    if (cut !== undefined && (cut - a < 3 || b - cut < 3)) { k = b; continue }
-    const around = [...luma.slice(Math.max(0, a - pulseR), a), ...luma.slice(b + 1, b + 1 + pulseR)]
-    const ref = Math.log(lin(median(around.length ? around : [luma[k]])))
-    const exposure: CurveKey[] = [], blur: CurveKey[] = []
-    for (let j = a; j <= b; j++) {
-      exposure.push({ t: +(j * F).toFixed(4), v: +((Math.log(lin(luma[j])) - ref) / Math.LN2).toFixed(2) })
-      blur.push({ t: +(j * F).toFixed(4), v: blurPx(dip[j]) })
-      inPulse[j] = 1
-    }
-    transitions.push({ type: 'lens_blur_pulse', start: +(a * F).toFixed(3), peak: +(k * F).toFixed(3), end: +(b * F).toFixed(3), cut: cut !== undefined ? +(cut * F).toFixed(3) : null, exposure, blur, blurAngle: -1 })
-    k = b
+  // per-shot axis sharpness reference (for the blur direction on a cut)
+  const shotRefG = (ka: number, kb: number) => {
+    const xs: number[] = [], ys: number[] = []
+    for (let k = ka; k < kb; k++) if (!inPulse[k]) { xs.push(frames[k].gx); ys.push(frames[k].gy) }
+    if (xs.length < 3) for (let k = ka; k < kb; k++) { xs.push(frames[k].gx); ys.push(frames[k].gy) }
+    xs.sort((p, q) => p - q); ys.sort((p, q) => p - q)
+    return { gx: xs[Math.floor(xs.length * 0.9)] || 1e-9, gy: ys[Math.floor(ys.length * 0.9)] || 1e-9 }
   }
   // ---------------- transitions around each cut + camera per shot ----------------
   const camera: (ShotCamera | null)[] = []
@@ -367,9 +520,24 @@ export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number,
     const settled: number[] = []
     for (let i = wEnd; i < Math.min(len, wEnd + Math.round(fps * 0.3)); i++) if (!inPulse[ka + i]) settled.push(i)
     let offX: CurveKey[] = [], offY: CurveKey[] = []
-    let bounce = false
-    const pulseOnCut = transitions.some(x => x.type === 'lens_blur_pulse' && x.cut !== null && Math.abs(x.cut - ka * F) < 1.5 * F)
-    if (si > 0 && settled.length >= 3 && wEnd < len) {
+    let bounce = false, slideAxis: 'x' | 'y' | null = null
+    // blur direction right after the cut, against the shot's own sharpness per axis:
+    // a slide smears along its axis (directional blur), a lens-blur pulse softens evenly
+    let dirAxis: 'x' | 'y' | null = null
+    if (si > 0 && len >= 6) {
+      const rg = shotRefG(ka + Math.min(len - 1, Math.max(4, Math.round(fps * 0.25))), kb)
+      let acc = 0, n = 0, soft = 1
+      for (let i = 0; i <= 3 && i < len; i++) {
+        const k = ka + i, rx = frames[k].gx / rg.gx, ry = frames[k].gy / rg.gy
+        acc += Math.log((rx + 2e-3) / (ry + 2e-3)); n++; soft = Math.min(soft, Math.max(rx, ry))
+      }
+      const an = acc / Math.max(1, n)
+      if (soft < 0.5) dirAxis = an < -0.9 ? 'x' : an > 0.9 ? 'y' : null
+    }
+    const pulseIdx = () => transitions.findIndex(x => x.type === 'lens_blur_pulse' && x.cut !== null && Math.abs(x.cut - ka * F) < 1.5 * F)
+    if (dirAxis && pulseIdx() >= 0) transitions.splice(pulseIdx(), 1)
+    const pulseOnCut = pulseIdx() >= 0
+    if (si > 0 && !pulseOnCut && settled.length >= 3 && wEnd < len) {
       const lobes = (P: number[], vs: number) => {
         const out: { sum: number; i0: number; i1: number; pk: number }[] = []
         let cur: { sum: number; i0: number; i1: number; pk: number } | null = null
@@ -395,18 +563,29 @@ export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number,
         const fast = Math.abs(M.sum) > 0.05 * side && M.pk > 0.015 * side && M.i0 <= 3
         const back = L.some((l, i) => i !== mi && Math.sign(l.sum) !== Math.sign(M.sum) && Math.abs(l.sum) > 0.1 * Math.abs(M.sum))
         if (fast && (back || (M.i1 - M.i0 + 1) / fps <= 0.12)) {
-          bounce = true
+          bounce = true; slideAxis = axis
           // offset relative to the settled camera path, 0 at the end of the window
           const P = axis === 'y' ? Y : X, vs = axis === 'y' ? fy.b : fx.b
           const r: number[] = []
           for (let i = 0; i <= wEnd; i++) r.push(P[i] - P[wEnd] - vs * (i - wEnd))
           const keys = r.map((v, i) => ({ t: +((ka + i) * F).toFixed(4), v: +v.toFixed(1) }))
           if (axis === 'y') offY = keys; else offX = keys
-          // the camera keeps only the smooth part inside the window
-          for (let i = 0; i <= wEnd; i++) P[i] -= r[i]
-          const p0 = P[0]
-          for (let i = 0; i < P.length; i++) P[i] -= p0
         }
+      }
+    }
+    // inside a slide the registration follows the shift and the smear, not the camera:
+    // the camera holds still through the transition (the editor's nulls only zoom / rotate there)
+    if (si > 0 && (bounce || dirAxis)) {
+      let wT = wEnd
+      if (!bounce) {
+        const rg = shotRefG(ka + Math.min(len - 1, Math.max(4, Math.round(fps * 0.25))), kb)
+        wT = 0
+        while (wT < Math.min(wEnd, len - 1) && Math.min(frames[ka + wT].gx / rg.gx, frames[ka + wT].gy / rg.gy) < 0.7) wT++
+      }
+      for (const P of [X, Y]) {
+        for (let i = 0; i <= wT && i < P.length; i++) P[i] = P[Math.min(wT, P.length - 1)]
+        const p0 = P[0]
+        for (let i = 0; i < P.length; i++) P[i] -= p0
       }
     }
     // ---- camera summary ----
@@ -436,11 +615,25 @@ export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number,
     // framing changes with the zoom (a shot that starts zoomed in is softer and has other
     // tones): model luma and sharpness as a function of the measured scale on the calm part
     // of the shot, then what the model cannot explain right after the cut is the transition
-    if (si > 0 && bounce && pulseOnCut) {
-      const pi = transitions.findIndex(x => x.type === 'lens_blur_pulse' && x.cut !== null && Math.abs(x.cut - ka * F) < 1.5 * F)
-      if (pi >= 0) transitions.splice(pi, 1)
+    // a dissolve already is the transition of this cut
+    const dissolveCut = transitions.some(x => x.type === 'dissolve' && x.cut !== null && Math.abs(x.cut - ka * F) < 1.5 * F)
+    // the edit ends into black: the last frames before it flash (brighter + smeared)
+    const blackShot = median(luma.slice(ka, kb)) < 0.02
+    if (si > 0 && blackShot && ka >= 8) {
+      const refS = median(sharp.slice(Math.max(0, ka - 14), ka - 4))
+      let k0 = ka
+      while (k0 - 1 > ka - Math.round(fps * 0.3) && sharp[k0 - 1] < 0.2 * refS) k0--
+      if (k0 < ka) {
+        const lr = Math.log(lin(median(luma.slice(Math.max(0, k0 - 10), k0))))
+        const exposure: CurveKey[] = [], blur: CurveKey[] = []
+        for (let k = k0; k < ka; k++) {
+          exposure.push({ t: +(k * F).toFixed(4), v: +((Math.log(lin(luma[k])) - lr) / Math.LN2).toFixed(2) })
+          blur.push({ t: +(k * F).toFixed(4), v: blurPx(sharp[k] / Math.max(1e-9, refS)) })
+        }
+        transitions.push({ type: 'flash', start: +(k0 * F).toFixed(3), peak: +(k0 * F).toFixed(3), end: +((ka - 1) * F).toFixed(3), cut: +(ka * F).toFixed(3), exposure, blur, blurAngle: -1 })
+      }
     }
-    if (si > 0 && (!pulseOnCut || bounce)) {
+    if (si > 0 && !pulseOnCut && !dissolveCut && !blackShot) {
       const calm: number[] = []
       for (let i = Math.max(4, Math.round(fps * 0.12)); i < len; i++) if (!inPulse[ka + i]) calm.push(i)
       if (calm.length < 3) for (let i = Math.max(0, len - 3); i < len; i++) calm.push(i)
@@ -450,7 +643,7 @@ export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number,
       // only trust the scale model inside the range of scales it was fitted on (±25 %)
       const clampS = (i: number) => { const v = Math.log(S[i]); const lo = Math.min(...lsS), hi = Math.max(...lsS); return Math.max(lo - 0.25, Math.min(hi + 0.25, v)) }
       const exp: CurveKey[] = [], blr: CurveKey[] = []
-      let e0 = 0, minB = 1, angAcc = 0, angN = 0
+      let e0 = 0, minB = 1, angV = 0, angH = 0, angN = 0
       // the last frame of the previous shot belongs to the transition when it is brighter / blurrier than its own past
       const kp = ka - 1
       let preE = 0, preB = 1
@@ -473,23 +666,27 @@ export async function analyzeFrames(frames: FrameFeat[], fps: number, W: number,
         blr.push({ t: +(k * F).toFixed(4), v: b })
         if (i === 0) e0 = e
         minB = Math.min(minB, b)
-        if (b < 0.6) { angAcc += by < bx * 0.6 ? 1 : 0; angN++ }
+        if (b < 0.6) { angV += by < bx * 0.6 ? 1 : 0; angH += bx < by * 0.6 ? 1 : 0; angN++ }
       }
       // a flash: clearly brighter on the cut than the shot explains, fading out
       const hasExp = Math.max(e0, preE) > 0.4
       // a transition blur: very soft on the cut (motion blur of the camera alone stays above ~0.3)
       const hasBlur = Math.min(minB, preB) < 0.25
-      if (bounce || hasExp || (hasBlur && preB < 0.5)) {
+      // a slide too small to measure still smears along its axis (with a flash, usually)
+      const dirSlide = !!dirAxis && (hasBlur || hasExp)
+      if (bounce || dirSlide || hasExp || (hasBlur && preB < 0.5)) {
         const blurKeys = hasBlur ? trimTail(blr.map(k => ({ t: k.t, v: blurPx(k.v) })), 0.5) : undefined
         const expKeys = hasExp || bounce ? trimTail(exp, 0.05) : undefined
         const all = [...(offX.length ? offX : offY), ...(expKeys || []), ...(blurKeys || [])].map(k => k.t)
         const tStart = Math.min(...all, ka * F), tEnd = Math.max(...all, ka * F)
+        const axis = slideAxis ?? dirAxis ?? undefined
+        const ang = dirAxis === 'x' ? 0 : dirAxis === 'y' ? 90 : angN && angV / angN > 0.6 ? 90 : angN && angH / angN > 0.6 ? 0 : -1
         transitions.push({
-          type: bounce ? 'slide_bounce' : hasExp ? 'flash' : 'blur',
+          type: bounce || dirSlide ? 'slide_bounce' : hasExp ? 'flash' : 'blur', ...(axis && (bounce || dirSlide) ? { axis } : {}),
           start: +tStart.toFixed(3), peak: +(ka * F).toFixed(3), end: +tEnd.toFixed(3), cut: +(ka * F).toFixed(3),
           ...(offX.length ? { offsetX: offX } : {}), ...(offY.length ? { offsetY: offY } : {}),
           ...(expKeys ? { exposure: expKeys } : {}),
-          ...(blurKeys ? { blur: blurKeys, blurAngle: angN && angAcc / angN > 0.6 ? 90 : angN && angAcc / angN < 0.2 ? 0 : -1 } : {}),
+          ...(blurKeys ? { blur: blurKeys, blurAngle: ang } : {}),
         })
       }
     }
@@ -609,7 +806,9 @@ function findOverlays(frames: FrameFeat[], W: number, H: number, cutsK: number[]
     let a = k0, b = k0
     for (let k = k0 - 1, miss = 0; k >= 0 && miss <= gap; k--) { if (present(k)) { a = k; miss = 0 } else miss++ }
     for (let k = k0 + 1, miss = 0; k < frames.length && miss <= gap; k++) { if (present(k)) { b = k; miss = 0 } else miss++ }
-    if ((b - a + 1) / fps < 0.3) continue
+    if ((b - a + 1) / fps < 0.4) continue
+    // a box over a third of the frame is a frame / border / collage, not a title
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 0.35 * W * H) continue
     // the overlay stayed across these cuts
     for (let j = i; j < masks.length; j++) if (masks[j].k <= b + 1) used[j] = 1
     // glow: the ring around bright overlay pixels is brighter than further out

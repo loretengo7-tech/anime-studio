@@ -10,9 +10,11 @@
 import type { EffectDef, EffectInstance } from './types'
 import { evalEffectParam } from './keyframes'
 
-type Src = 'orig' | 'prev' | 'matte' | number // number = output of pass N; 'matte' = AI cut-out matte
+// number = output of pass N; 'matte' = AI cut-out matte; 'hist' = this layer's input one frame earlier
+type Src = 'orig' | 'prev' | 'matte' | 'hist' | number
 interface Pass { fs: string; scale?: number; input?: Src; aux?: Src; dir?: [number, number]; radius?: (p: Record<string, number>) => number }
-interface PackEffect { def: EffectDef; passes: Pass[] }
+/** `history`: the effect reads the previous frame of its input ('hist'), kept per layer. */
+interface PackEffect { def: EffectDef; passes: Pass[]; history?: boolean }
 
 const P = (key: string, label: string, min: number, max: number, step: number, def: number) => ({ key, label, min, max, step, default: def, uniform: key })
 
@@ -60,7 +62,88 @@ const blurPair = (scale: number, radius: (p: Record<string, number>) => number):
   { fs: BLUR, scale, dir: [0, 1], radius },
 ]
 
+// ------------------------------------------------------------- RSMB-style pixel motion blur
+// Motion of every pixel between the previous frame and this one (optical flow: block
+// matching at 1/16 res, then two Lucas-Kanade refinements at 1/4 res), then a blur along
+// that motion, centred on the frame like a real shutter. Flow is stored in full-res px:
+// rg = 0.5 + d / 256 (±128 px), where hist(x + d) ≈ cur(x), i.e. the content moved by -d.
+const RSMB_PACK = HEAD + `
+void main(){
+  vec2 fp = 1.0 / u_res; float a = 0.0, b = 0.0;
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    vec2 uv = v_uv + ((vec2(float(i), float(j)) + 0.5) / 4.0 - 0.5) * fp;
+    a += luma(T(u_orig, uv).rgb); b += luma(T(u_aux, uv).rgb);
+  }
+  gl_FragColor = vec4(a / 16.0, b / 16.0, 0.0, 1.0);
+}`
+const RSMB_MATCH = HEAD + `
+void main(){
+  vec2 px = 1.0 / u_res; float best = 1e9; vec2 bd = vec2(0.0);
+  for (int dy = -5; dy <= 5; dy++) for (int dx = -5; dx <= 5; dx++) {
+    vec2 d = vec2(float(dx), float(dy)); float s = 0.0;
+    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+      vec2 q = v_uv + vec2(float(i), float(j)) * px;
+      s += abs(T(u_tex, q).r - T(u_tex, q + d * px).g);
+    }
+    s += 0.004 * dot(d, d); // still wins a tie (flat areas, noise)
+    if (s < best) { best = s; bd = d; }
+  }
+  gl_FragColor = vec4(clamp(0.5 + bd / u_dir.x / 256.0, 0.0, 1.0), 0.0, 1.0);
+}`
+const RSMB_LK = HEAD + `
+void main(){
+  float sc = u_dir.x; vec2 px = 1.0 / u_res;
+  vec2 d0 = (T(u_aux, v_uv).rg - 0.5) * 256.0 * sc;
+  float a11 = 1e-4, a12 = 0.0, a22 = 1e-4, b1 = 0.0, b2 = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {
+    vec2 q = v_uv + vec2(float(i), float(j)) * px, qh = q + d0 * px;
+    float hx = (T(u_tex, qh + vec2(px.x, 0.0)).g - T(u_tex, qh - vec2(px.x, 0.0)).g) * 0.5;
+    float hy = (T(u_tex, qh + vec2(0.0, px.y)).g - T(u_tex, qh - vec2(0.0, px.y)).g) * 0.5;
+    float e = T(u_tex, q).r - T(u_tex, qh).g;
+    a11 += hx * hx; a12 += hx * hy; a22 += hy * hy; b1 += hx * e; b2 += hy * e;
+  }
+  float det = a11 * a22 - a12 * a12;
+  vec2 dd = clamp(vec2(a22 * b1 - a12 * b2, a11 * b2 - a12 * b1) / max(det, 1e-12), -2.0, 2.0);
+  gl_FragColor = vec4(clamp(0.5 + (d0 + dd) / sc / 256.0, 0.0, 1.0), 0.0, 1.0);
+}`
+const RSMB_BLUR = HEAD + `
+uniform float u_p_amount, u_p_samples, u_p_sensitivity, u_p_maxblur;
+void main(){
+  vec2 px = 1.0 / u_res;
+  vec2 m = -(T(u_aux, v_uv).rg - 0.5) * 256.0 * u_p_amount;
+  float L = length(m);
+  // motion sensitivity: grain / tiny jitter is not smeared
+  float thr = (100.0 - u_p_sensitivity) * 0.04;
+  vec4 o = T(u_orig, v_uv);
+  if (L <= thr) { gl_FragColor = o; return; }
+  if (L > u_p_maxblur) m *= u_p_maxblur / L;
+  m *= smoothstep(thr, thr + 2.0, L);
+  vec4 acc = vec4(0.0); float n = 0.0;
+  for (int i = 0; i < 64; i++) {
+    if (float(i) >= u_p_samples) break;
+    acc += T(u_orig, v_uv + m * ((float(i) + 0.5) / u_p_samples - 0.5) * px); n += 1.0;
+  }
+  gl_FragColor = acc / max(n, 1.0);
+}`
+const RSMB_FX: PackEffect = {
+  history: true,
+  def: {
+    type: 'pro_rsmb', name: 'RSMB Pixel Motion Blur', category: 'stylize', heavy: true,
+    description: 'ReelSmart Motion Blur style: measures how every pixel moves from the previous frame (optical flow) and blurs along it — real motion blur on footage, anime and whole comps (use it on an adjustment layer). Needs consecutive frames: shows while playing and in the export.',
+    params: [P('amount', 'Blur Amount', 0, 2, 0.01, 0.5), P('samples', 'Quality (samples)', 4, 64, 1, 16), P('sensitivity', 'Motion Sensitivity', 0, 100, 1, 50), P('maxblur', 'Max Blur (px)', 0, 400, 1, 200)],
+  },
+  passes: [
+    { input: 'orig', aux: 'hist', scale: 1 / 16, fs: RSMB_PACK },
+    { input: 0, scale: 1 / 16, dir: [1 / 16, 0], fs: RSMB_MATCH },
+    { input: 'orig', aux: 'hist', scale: 0.25, fs: RSMB_PACK },
+    { input: 2, aux: 1, scale: 0.25, dir: [0.25, 0], fs: RSMB_LK },
+    { input: 2, aux: 3, scale: 0.25, dir: [0.25, 0], fs: RSMB_LK },
+    { input: 'orig', aux: 4, scale: 1, fs: RSMB_BLUR },
+  ],
+}
+
 const EFFECTS: PackEffect[] = [
+  RSMB_FX,
   // ------------------------------------------------------------- glows
   {
     def: {
@@ -1363,6 +1446,54 @@ export class FxChain {
     return t
   }
 
+  private mkTarget(w: number, h: number): Target {
+    const gl = this.gl
+    const tex = gl.createTexture()!
+    gl.bindTexture(gl.TEXTURE_2D, tex)
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    const fbo = gl.createFramebuffer()!
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0)
+    return { fbo, tex, w, h }
+  }
+  private freeTarget(t: Target) { this.gl.deleteTexture(t.tex); this.gl.deleteFramebuffer(t.fbo) }
+
+  /** Last two inputs of each history effect (cur = this frame, prev = the frame before). */
+  private hist = new Map<string, { cur: Target; prev: Target; tc: number; tp: number }>()
+  /**
+   * Remember `input` as the frame at time `t` of `key` and return the frame before it,
+   * or null when the previous render was not the previous frame (seek, scrub, first frame).
+   */
+  private history(key: string, input: WebGLTexture, w: number, h: number, t: number): WebGLTexture | null {
+    const gl = this.gl
+    let e = this.hist.get(key)
+    if (e && (e.cur.w !== w || e.cur.h !== h)) { this.freeTarget(e.cur); this.freeTarget(e.prev); this.hist.delete(key); e = undefined }
+    if (!e) {
+      e = { cur: this.mkTarget(w, h), prev: this.mkTarget(w, h), tc: NaN, tp: NaN }
+      this.hist.set(key, e)
+      if (this.hist.size > 12) { const [k0, old] = this.hist.entries().next().value!; this.freeTarget(old.cur); this.freeTarget(old.prev); this.hist.delete(k0) }
+    }
+    if (!(Math.abs(t - e.tc) < 1e-4)) {
+      // a new frame: the stored one becomes the previous frame
+      const x = e.prev; e.prev = e.cur; e.cur = x; e.tp = e.tc; e.tc = t
+      const pr = this.prog(HEAD + 'void main(){ gl_FragColor = texture2D(u_tex, v_uv); }')
+      if (pr) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, e.cur.fbo)
+        gl.viewport(0, 0, w, h)
+        gl.useProgram(pr.p)
+        if (!pr.loc.has('u_tex')) pr.loc.set('u_tex', gl.getUniformLocation(pr.p, 'u_tex'))
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, input); gl.uniform1i(pr.loc.get('u_tex')!, 0)
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      }
+    }
+    const dt = e.tc - e.tp
+    return dt > 1e-4 && dt <= 0.1 ? e.prev.tex : null
+  }
+
   /** True when the layer has at least one enabled pack effect. */
   static wants(effects: EffectInstance[]) { return effects.some(e => e.enabled && BY_TYPE.has(e.type)) }
 
@@ -1370,7 +1501,7 @@ export class FxChain {
    * Run all enabled pack effects of the layer, in stack order, on `src`.
    * Returns the processed texture (valid until the next apply()).
    */
-  apply(src: WebGLTexture, srcW: number, srcH: number, maxW: number, effects: EffectInstance[], localTime: number, compTime: number, extra: { matte?: WebGLTexture | null } = {}): WebGLTexture {
+  apply(src: WebGLTexture, srcW: number, srcH: number, maxW: number, effects: EffectInstance[], localTime: number, compTime: number, extra: { matte?: WebGLTexture | null; key?: string } = {}): WebGLTexture {
     const gl = this.gl
     this.inUse.clear()
     const k = Math.min(1, maxW / Math.max(1, srcW))
@@ -1388,6 +1519,8 @@ export class FxChain {
       const params: Record<string, number> = {}
       for (const pd of fx.def.params) params[pd.key] = evalEffectParam(inst, pd.key, localTime) ?? pd.default // older projects miss newer params
       const orig = cur
+      // previous frame of this effect's input (motion-based effects); none → no motion
+      const histTex = fx.history ? (this.history(`${extra.key ?? ''}:${inst.id}`, orig, W, H, compTime) ?? orig) : orig
       const outs: WebGLTexture[] = []
       let prev = cur
       fx.passes.forEach((pass, i) => {
@@ -1395,7 +1528,7 @@ export class FxChain {
         if (!pr) return
         const s = pass.scale ?? 1
         const t = this.target(Math.max(2, Math.round(W * s)), Math.max(2, Math.round(H * s)))
-        const pick = (x: Src | undefined): WebGLTexture => x === undefined || x === 'prev' ? prev : x === 'orig' ? orig : x === 'matte' ? (extra.matte ?? orig) : outs[x] ?? prev
+        const pick = (x: Src | undefined): WebGLTexture => x === undefined || x === 'prev' ? prev : x === 'orig' ? orig : x === 'matte' ? (extra.matte ?? orig) : x === 'hist' ? histTex : outs[x] ?? prev
         gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo)
         gl.viewport(0, 0, t.w, t.h)
         gl.useProgram(pr.p)

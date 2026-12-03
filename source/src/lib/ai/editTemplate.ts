@@ -342,7 +342,7 @@ function measuredNotes(a: EditAnalysis): string[] {
   if (a.transitions?.length) {
     const c: Record<string, number> = {}
     for (const t of a.transitions) c[t.type] = (c[t.type] || 0) + 1
-    const name: Record<string, string> = { slide_bounce: 'deslizamiento con rebote', flash: 'flash de exposición', blur: 'blur direccional', lens_blur_pulse: 'pulso de lens blur' }
+    const name: Record<string, string> = { slide_bounce: 'deslizamiento con rebote', flash: 'flash de exposición', blur: 'blur direccional', lens_blur_pulse: 'pulso de lens blur', dissolve: 'disolvencia', invert: 'inversión', glitch: 'glitch' }
     out.push(`Transiciones medidas cuadro a cuadro (pista Transiciones): ${Object.entries(c).map(([k, n]) => `${n}× ${name[k] ?? k}`).join(', ')}.`)
   }
   if (a.texts?.length) out.push(`Texto medido: ${a.texts.map(t => `${t.start.toFixed(2)}–${t.end.toFixed(2)}s${t.glow > 0.05 ? ' con glow' : ''}`).join(', ')}.`)
@@ -437,9 +437,11 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
   const texts = a.texts ?? []
   const overlayOn = (t0: number, t1: number) => texts.some(o => o.start < t1 - 0.05 && o.end > t0 + 0.05)
   const range = (v: number[] | undefined) => (v && v.length ? Math.max(...v) - Math.min(...v) : 0)
+  const slotIds: string[] = []
   t.segments.forEach((s, k) => {
     const seg = a.segments[k]
     const id = uid('clip')
+    slotIds[k] = id
     const len = Math.max(0.05, seg.end - seg.start)
     // speed: measured ramp of the content; footage in heavy slow motion (where no ramp can be
     // seen) gets the editor's recipe — slow clip that decelerates 100% → 50% (Twixtor ramp)
@@ -505,8 +507,10 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
     const tTr = tr('adjustment', 'Transitions', 36)
     doc.tracks.splice(doc.tracks.indexOf(tSlots), 0, tTr)
     const F = 1 / (a.fps || 30)
-    const NAME: Record<MeasuredTransition['type'], string> = { slide_bounce: 'Slide + bounce', flash: 'Flash', blur: 'Blur', lens_blur_pulse: 'Lens blur pulse' }
+    const NAME: Record<MeasuredTransition['type'], string> = { slide_bounce: 'Slide + bounce', flash: 'Flash', blur: 'Blur', lens_blur_pulse: 'Lens blur pulse', dissolve: 'Dissolve', invert: 'Invert', glitch: 'Glitch' }
     for (const x of a.transitions) {
+      // dissolves are built on the slots themselves (overlap + fade), see above
+      if (x.type === 'dissolve') continue
       const st = Math.max(0, x.start), len = Math.max(2 * F, Math.min(a.duration, x.end + F) - st)
       const id = uid('clip')
       doc.clips.push({ ...makeClipBase(tTr.id, NAME[x.type], st, len), id, kind: 'adjustment', affectCount: 0, label: defaultLabel('adjustment') } as Clip)
@@ -516,11 +520,31 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
         if (out.length && out[out.length - 1].time < len - F / 2) out.push({ time: +len.toFixed(4), value: 0, easing: 'linear' })
         return out
       }
-      const slide = x.offsetY ?? x.offsetX
+      if (x.type === 'invert') {
+        // a negative of the picture for its exact frames
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'impact_flash', params: { amount: 1, mode: 1 } })
+        continue
+      }
+      if (x.type === 'glitch') {
+        const kk = (v0: number) => [{ time: 0, value: v0, easing: 'linear' as const }, { time: +len.toFixed(4), value: 0, easing: 'linear' as const }]
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'glitch', params: { amount: 0.6, speed: 14, blockSize: 28 }, paramKeyframes: { amount: kk(0.8) } })
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'rgb_split', params: { amount: 10, angle: 0 }, paramKeyframes: { amount: kk(14) } })
+        continue
+      }
+      let offX = x.offsetX, offY = x.offsetY
+      let slide = offY ?? offX
+      if (!slide?.length && x.type === 'slide_bounce' && x.axis && x.cut !== null) {
+        // shift too small to measure (hidden by the smear and the flash): the editor's curve
+        // (S_BlurMoCurves shift -400 → 75 → -20 → 5 → 0 on a 1080 comp), along the measured axis
+        const side = x.axis === 'x' ? W : H, c = x.cut
+        const keys: CurveKey[] = [[-F, -0.37], [0, 0.069], [0.092, -0.019], [0.2, 0.005], [0.35, 0]].map(([dt, v]) => ({ t: +(c + dt).toFixed(4), v: v * side }))
+        slide = keys
+        if (x.axis === 'x') offX = keys; else offY = keys
+      }
       if (slide?.length) {
         const pk: Record<string, { time: number; value: number; easing: 'linear' }[]> = {}
-        if (x.offsetX) pk.shiftX = rel(x.offsetX, v => v / W * 100)
-        if (x.offsetY) pk.shiftY = rel(x.offsetY, v => v / H * 100)
+        if (offX) pk.shiftX = rel(offX, v => v / W * 100)
+        if (offY) pk.shiftY = rel(offY, v => v / H * 100)
         ops.push({ op: 'apply_effect', clipId: id, effect: 'offset', params: { shiftX: 0, shiftY: 0, wrap: 1 }, paramKeyframes: pk })
       }
       if (x.exposure?.length) ops.push({ op: 'apply_effect', clipId: id, effect: 'exposure', params: { stops: 0 }, paramKeyframes: { stops: rel(x.exposure, v => Math.max(-3, Math.min(3, v))) } })
@@ -531,7 +555,7 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
       } else if (slide?.length) {
         // no blur measured: smear along the slide from its speed (the BCC directional blur of the recipe)
         const sp: CurveKey[] = slide.map((q, i) => ({ t: q.t, v: Math.abs(q.v - (slide[i - 1]?.v ?? 0)) * 0.6 }))
-        ops.push({ op: 'apply_effect', clipId: id, effect: 'directional_blur', params: { amount: 0, angle: x.offsetY ? 90 : 0 }, paramKeyframes: { amount: rel(sp, v => Math.min(60, v)) } })
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'directional_blur', params: { amount: 0, angle: offY ? 90 : 0 }, paramKeyframes: { amount: rel(sp, v => Math.min(60, v)) } })
       }
     }
   }
@@ -552,6 +576,21 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
     const gid = uid('clip')
     doc.clips.push({ ...makeClipBase(tFx.id, 'Global look', 0, a.duration), id: gid, kind: 'adjustment', affectCount: 0, label: defaultLabel('adjustment') } as Clip)
     for (const e of t.global.effects) ops.push({ op: 'apply_effect', clipId: gid, effect: e.type, params: e.params })
+  }
+  // dissolves: the incoming slot starts earlier and fades in over the outgoing one, which
+  // keeps playing to the end of the dissolve (the cut is where the mix passes 50 %)
+  for (const x of a.transitions ?? []) {
+    if (x.type !== 'dissolve' || x.cut === null) continue
+    const k = a.segments.findIndex(sg => Math.abs(sg.start - x.cut!) < 1.5 / (a.fps || 30))
+    if (k <= 0 || !slotIds[k] || !slotIds[k - 1]) continue
+    const inc = doc.clips.find(c => c.id === slotIds[k]), out = doc.clips.find(c => c.id === slotIds[k - 1])
+    if (!inc || !out) continue
+    const lead = Math.max(0, Math.min(x.cut - x.start, inc.start - out.start - 0.05))
+    const tail = Math.max(0, Math.min(x.end - x.cut, inc.duration - 0.05))
+    inc.start = +(inc.start - lead).toFixed(4); inc.duration = +(inc.duration + lead).toFixed(4)
+    out.duration = +(out.duration + tail).toFixed(4)
+    for (const o of ops) if (o.op === 'add_keyframes' && o.clipId === inc.id) o.keyframes = o.keyframes.map(q => ({ ...q, time: +(q.time + lead).toFixed(4) }))
+    ops.push({ op: 'add_keyframes', clipId: inc.id, property: 'opacity', keyframes: [{ time: 0, value: 0, easing: 'linear' }, { time: +(lead + tail).toFixed(4), value: 1, easing: 'linear' }] })
   }
   const r = executeOperations(doc, ops)
   return r.doc

@@ -1,7 +1,7 @@
 {
   "name": "animestudio-desktop",
   "productName": "AnimeStudio",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "description": "AnimeStudio — After Effects-style anime video editor (desktop build)",
   "author": "Luis Caballero",
   "main": "main.cjs",
