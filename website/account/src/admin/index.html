@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Panel — AnimeStudio</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#05050a">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="stylesheet" href="/admin/assets/__CSS__">
+<script type="module" src="/admin/assets/__JS__"></script>
+</head>
+<body data-view="loading">
+<div class="bg" aria-hidden="true"></div>
+<div class="grain" aria-hidden="true"></div>
+
+<header class="nav">
+  <a class="brand" href="/">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="kfN" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a855f7"/><stop offset=".55" stop-color="#f472b6"/><stop offset="1" stop-color="#fcd34d"/></linearGradient></defs><path class="a" d="M50 6 L94 92 L76 92 L50 40 L24 92 L6 92 Z"/><path d="M50 57 L61 68 L50 79 L39 68 Z" fill="url(#kfN)"/></svg>
+    <span>ANIMESTUDIO</span>
+  </a>
+  <div class="who" id="who" hidden>
+    <span class="mono" id="who-email"></span>
+    <span class="chip" id="who-role"></span>
+    <button type="button" class="cta-pill" id="btn-logout"><span>Salir</span><i>↗</i></button>
+  </div>
+</header>
+
+<main class="page">
+
+  <section id="v-loading" class="center" aria-live="polite">
+    <span class="tag">ANIMESTUDIO / PANEL</span>
+    <p class="loading">Cargando<i></i></p>
+  </section>
+
+  <!-- 1. email + contraseña -->
+  <section id="v-login" class="center" hidden>
+    <div class="intro">
+      <span class="tag">Solo owner y admin</span>
+      <h1 class="h-lg"><span class="grad">Panel</span><br>AnimeStudio</h1>
+    </div>
+    <form id="f-login" class="glass card form" novalidate>
+      <label>Email<input name="email" type="email" autocomplete="email" inputmode="email" required></label>
+      <label>Contraseña<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="btn" type="submit">Entrar →</button>
+      <p class="msg" id="login-msg" role="alert" hidden></p>
+    </form>
+    <p class="fine">Pide verificación en dos pasos. La sesión se cierra tras <b>15 minutos</b> sin actividad.</p>
+  </section>
+
+  <!-- 2a. activar verificación en dos pasos (primera vez) -->
+  <section id="v-enroll" class="center" hidden>
+    <div class="intro">
+      <span class="tag">Verificación en dos pasos · obligatoria</span>
+      <h1 class="h-lg">Activá tu<br><span class="grad">código</span></h1>
+    </div>
+    <form id="f-enroll" class="glass card form" novalidate>
+      <p class="lead">Escaneá el QR con una app de autenticación (Google Authenticator, Microsoft Authenticator, 1Password, Authy…) y escribí el código de 6 dígitos.</p>
+      <div class="qr"><img id="enroll-qr" alt="Código QR para la app de autenticación" width="200" height="200"></div>
+      <p class="note">¿No podés escanear? Cargá esta clave a mano:</p>
+      <p class="secret mono" id="enroll-secret"></p>
+      <label>Código de 6 dígitos<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+      <button class="btn" type="submit">Activar y entrar →</button>
+      <p class="msg" id="enroll-msg" role="alert" hidden></p>
+      <button type="button" class="link" data-signout>Usar otra cuenta</button>
+    </form>
+  </section>
+
+  <!-- 2b. código de la app -->
+  <section id="v-mfa" class="center" hidden>
+    <div class="intro">
+      <span class="tag">Verificación en dos pasos</span>
+      <h1 class="h-lg">Código de<br><span class="grad">verificación</span></h1>
+    </div>
+    <form id="f-mfa" class="glass card form" novalidate>
+      <p class="lead" id="mfa-lead">Abrí tu app de autenticación y escribí el código de 6 dígitos de AnimeStudio.</p>
+      <label>Código de 6 dígitos<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+      <button class="btn" type="submit">Verificar →</button>
+      <p class="msg" id="mfa-msg" role="alert" hidden></p>
+      <button type="button" class="link" data-signout>Usar otra cuenta</button>
+    </form>
+  </section>
+
+  <!-- sin acceso -->
+  <section id="v-denied" class="center" hidden>
+    <div class="glass card">
+      <span class="tag">Sin acceso</span>
+      <h2 class="h-md">Esta cuenta no puede entrar al panel</h2>
+      <p class="lead">El panel es solo para owner y admin. Si creés que es un error, hablá con el owner.</p>
+      <button type="button" class="btn ghost" data-signout>Salir</button>
+    </div>
+  </section>
+
+  <!-- panel -->
+  <section id="v-app" hidden>
+    <nav class="side" aria-label="Secciones">
+      <a href="#resumen" data-sec="resumen">Resumen</a>
+      <a href="#usuarios" data-sec="usuarios">Usuarios</a>
+      <a href="#roles" data-sec="roles" data-owner>Roles</a>
+      <a href="#suscripciones" data-sec="suscripciones">Suscripciones</a>
+      <a href="#precios" data-sec="precios">Precios y descuentos</a>
+      <a href="#bugs" data-sec="bugs">Reportes de bugs</a>
+      <a href="#cuotas" data-sec="cuotas">Cuotas de IA</a>
+      <a href="#versiones" data-sec="versiones">Versiones y descargas</a>
+      <a href="#actividad" data-sec="actividad">Actividad</a>
+    </nav>
+    <div class="main">
+      <p class="msg" id="app-msg" role="status" hidden></p>
+      <div id="sec" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <noscript><p class="center lead">Activá JavaScript para usar el panel.</p></noscript>
+</main>
+
+<div class="toast" id="idle" role="alertdialog" aria-live="assertive" hidden>
+  <p>Por inactividad, la sesión se cierra en <b id="idle-left">60</b> s.</p>
+  <button type="button" class="btn" id="idle-stay">Seguir</button>
+</div>
+</body>
+</html>

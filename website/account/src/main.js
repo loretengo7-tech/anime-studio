@@ -260,13 +260,16 @@ async function loadRows(uid) {
   return { profile: p.data ?? null, sub: s.data ?? null }
 }
 
-/** Misma regla que el servidor, para cuando la función no responde. */
+/** Misma regla que el servidor, para cuando la función no responde (sin planes regalados: esos solo los ve el servidor). */
 function planFromRows({ profile, sub }) {
   let role = profile?.role ?? (profile?.is_admin ? 'admin' : null)
-  if (role === 'beta' && profile?.role_expires_at && new Date(profile.role_expires_at) <= new Date()) role = null
+  if (role && profile?.role_expires_at && new Date(profile.role_expires_at) <= new Date()) role = null
   const st = sub?.status ?? 'none'
   const active = st === 'active' || st === 'trialing' || (st === 'canceled' && !!sub?.current_period_end && new Date(sub.current_period_end) > new Date())
-  return { role, pro: !!role || active, status: st, periodEnd: sub?.current_period_end ?? null, used: null, limits: undefined }
+  const paid = active ? sub?.plan ?? 'full' : null
+  const tier = paid === 'full' || role ? 'full' : paid
+  const source = paid === 'full' ? 'paddle' : role ? 'role' : paid ? 'paddle' : null
+  return { role, pro: !!tier, tier, source, status: st, periodEnd: sub?.current_period_end ?? null, used: null, limits: undefined }
 }
 
 async function renderAccount(session, flash = '') {
@@ -297,35 +300,42 @@ async function renderAccount(session, flash = '') {
   renderPlan(plan, rows)
 }
 
+const TIER_LABEL = { basic: 'Básico', full: 'Full' }
+
 function renderPlan(plan, rows) {
   const role = plan.role ?? null
-  const subActive = ['active', 'trialing', 'canceled'].includes(plan.status) && plan.pro
-  // plan
+  // respuestas viejas de la función (sin "tier"): cualquier plan era el completo
+  const tier = plan.tier !== undefined ? plan.tier : plan.pro ? 'full' : null
+  const source = plan.source !== undefined ? plan.source : plan.pro ? (role && !['active', 'trialing', 'canceled', 'past_due'].includes(plan.status) ? 'role' : 'paddle') : null
+  const name = `AnimeStudio ${TIER_LABEL[tier] ?? ''}`.trim()
   let label, note
-  if (plan.status === 'past_due') { label = 'AnimeStudio Pro'; note = 'Pago pendiente: actualizá tu método de pago para no perder Pro.' }
-  else if (subActive && plan.status === 'trialing') { label = 'AnimeStudio Pro · prueba'; note = plan.periodEnd ? `La prueba termina el ${fmtDate(plan.periodEnd)}.` : '' }
-  else if (subActive && plan.status === 'canceled') { label = 'AnimeStudio Pro'; note = `Cancelada. Seguís con Pro hasta el ${fmtDate(plan.periodEnd)}.` }
-  else if (subActive) { label = 'AnimeStudio Pro'; note = plan.periodEnd ? `Se renueva el ${fmtDate(plan.periodEnd)}.` : '' }
-  else if (role) { label = 'Pro (incluido por tu rol)'; note = '' }
-  else { label = 'Sin plan'; note = 'Todavía no tenés una suscripción. Los planes Pro se compran acá muy pronto.' }
+  if (plan.status === 'past_due' && source === 'paddle') { label = name; note = `Pago pendiente: actualizá tu método de pago para no perder ${TIER_LABEL[tier] ?? 'tu plan'}.` }
+  else if (source === 'paddle' && plan.status === 'trialing') { label = `${name} · prueba`; note = plan.periodEnd ? `La prueba termina el ${fmtDate(plan.periodEnd)}.` : '' }
+  else if (source === 'paddle' && plan.status === 'canceled') { label = name; note = `Cancelada. Seguís con ${TIER_LABEL[tier]} hasta el ${fmtDate(plan.periodEnd)}.` }
+  else if (source === 'paddle') { label = name; note = plan.periodEnd ? `Se renueva el ${fmtDate(plan.periodEnd)}.` : '' }
+  else if (source === 'grant') { label = `${name} · regalado`; note = plan.grantEnd ? `Te regalaron el plan ${TIER_LABEL[tier]} hasta el ${fmtDate(plan.grantEnd)}.` : '' }
+  else if (source === 'role' || (role && tier)) { label = `${TIER_LABEL[tier] ?? 'Full'} (incluido por tu rol)`; note = '' }
+  else { label = 'Sin plan'; note = 'Todavía no tenés un plan. Muy pronto vas a poder comprar Básico o Full acá.' }
   $('#a-plan').textContent = label
   $('#a-plan-note').textContent = note
-  $('#a-card').dataset.pro = String(!!plan.pro)
+  $('#a-card').dataset.pro = String(!!tier)
 
   // rol
   let roleText = role ? ROLE_LABEL[role] || role : 'Usuario'
-  const exp = rows.profile?.role_expires_at
-  if (role === 'beta' && exp) roleText += ` · hasta el ${fmtDate(exp)}`
+  const exp = plan.roleExpiresAt ?? rows.profile?.role_expires_at
+  if (role && role !== 'owner' && exp) roleText += ` · hasta el ${fmtDate(exp)}`
   $('#a-role').textContent = roleText
   $('#a-role').dataset.role = role || 'user'
 
-  // uso de IA del mes (solo con Pro)
+  // uso de IA del mes (solo con plan). "quota" trae null = ilimitado; "limits" es lo que lee la app.
   const ai = $('#a-ai')
-  if (plan.pro && plan.used && plan.limits !== undefined) {
+  if (tier && plan.used && plan.limits !== undefined) {
+    const q = plan.quota !== undefined ? plan.quota : plan.limits
+    const of = (k) => (q?.[k] == null || q[k] >= 999999 ? '∞' : q[k])
     ai.hidden = false
     ai.textContent = plan.limits === null
       ? 'IA sin límite'
-      : `IA este mes: ${plan.used.template}/${plan.limits.template} plantillas · ${plan.used.chat}/${plan.limits.chat} mensajes`
+      : `IA este mes: ${plan.used.template}/${of('template')} plantillas · ${plan.used.chat}/${of('chat')} mensajes${q && q.roto != null && q.roto < 999999 ? ` · ${plan.used.roto ?? 0}/${q.roto} roto IA` : ''}`
   } else ai.hidden = true
 }
 

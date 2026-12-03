@@ -2,8 +2,9 @@
 
 - `site/` — lo que se sube a Netlify (es el zip). La home es el build de Vite original
   (Three.js, `assets/index-*.js/css`); no está su código fuente acá.
-- `account/` — código de la página **/cuenta/** (login, registro, recuperar contraseña,
-  panel "Mi cuenta" y descarga). `npm install && npm run build` la genera en `site/cuenta/`.
+- `account/` — código de **/cuenta/** (login, registro, recuperar contraseña, "Mi cuenta" y
+  descarga) y del **panel /admin/** (`account/src/admin/`). `npm install && npm run build`
+  genera las dos en `site/cuenta/` y `site/admin/`.
 - `animestudio-netlify.zip` — `site/` comprimido, listo para arrastrar a Netlify.
 
 ## Qué se agregó a la home (lo único que cambió del diseño)
@@ -28,7 +29,7 @@
 
 ## Seguridad
 
-- `_headers`: CSP estricta en `/cuenta/*` (solo scripts propios; conexiones solo a Supabase y a
+- `_headers`: CSP estricta en `/cuenta/*` y `/admin/*` (solo scripts propios; conexiones solo a Supabase y a
   la API de GitHub), sin iframes (`frame-ancestors 'none'`), `no-referrer`, `nosniff`.
 - El build falla si aparece una clave secreta (`sb_secret_…`, JWT que no sea `anon`, `sk-ant-…`).
 - Los datos del usuario se muestran con `textContent` (nombre con HTML no se ejecuta).
@@ -45,3 +46,35 @@ NODE_USE_ENV_PROXY=1 TEST_EMAIL=… TEST_PASSWORD=… node test/rls-probe.mjs
 `e2e.cjs` usa el Supabase real (login, sesión, cambio de contraseña, link de recuperación) y
 simula registro / recuperar / roles / Google para no mandar emails. `rls-probe.mjs` verifica
 que un usuario común solo lea lo suyo y no pueda darse plan ni rol.
+
+## Panel /admin/ (solo owner y admin)
+
+La seguridad está en el servidor; la página solo muestra lo que el servidor deja.
+
+- Todo pasa por la Edge Function `admin` (`source/supabase/functions/admin`). En **cada** pedido:
+  valida el token, y la función SQL `admin_gate` revisa el rol en `profiles` (con vencimiento),
+  que no esté baneado, **2FA (aal2)**, que la sesión exista, y la **inactividad**: más de
+  15 min sin pedidos o más de 8 h → borra la sesión en Supabase (el token deja de servir).
+- Las tablas nuevas tienen RLS y sin permisos para `anon`/`authenticated`; solo se tocan con
+  funciones `security definer` que llama la Edge Function. Cada acción (y cada intento
+  denegado) queda en `admin_audit_log` en la misma transacción; esa tabla no se puede editar
+  ni borrar (triggers).
+- Nadie cambia su propio rol (trigger `protect_profile_rank`); solo el owner asigna admin/beta.
+  Solo el owner: roles, reembolsos, precios y cuotas del rango admin.
+- Admin: da/quita planes gratis (hasta 90 días), banea usuarios sin rol, cuotas por usuario y
+  de Básico/Full/Beta, descuentos por evento, estado de bugs.
+- 2FA: la primera vez pide escanear un QR (app de autenticación). Si el owner pierde el
+  celular, desde el SQL editor de Supabase:
+  `delete from auth.mfa_factors where user_id = '<id del owner>';` y vuelve a activarlo.
+- Opcional (secrets de la función `admin`): `ADMIN_ORIGINS` (orígenes extra permitidos,
+  separados por coma) y `GITHUB_TOKEN` (para leer las descargas sin límite de GitHub).
+- Paddle todavía no está conectado: reembolsos y cancelar suscripción responden "Paddle no
+  conectado"; los planes gratis (`plan_grants`) ya funcionan y la app los ve por `ai`.
+
+```bash
+cd website/account
+node test/serve.mjs ../site 8787 &
+# cuentas de prueba: owner sin 2FA, admin, usuario común (ver test/admin-api.mjs)
+USERS=users.json STATE=state.json NODE_USE_ENV_PROXY=1 node test/admin-api.mjs 1   # servidor (fases 2 y 3: ver el archivo)
+USERS=users.json STATE=state.json NODE_USE_ENV_PROXY=1 node test/admin-e2e.cjs shots-admin
+```

@@ -1,0 +1,102 @@
+/* AnimeStudio — panel de administración. Usa las mismas piezas que /cuenta/ (que copia la home). */
+@import "../cuenta.css";
+
+.nav { gap: 12px; }
+.who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.who .mono { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 34vw; }
+.who .cta-pill { cursor: pointer; }
+
+.qr { display: grid; place-items: center; padding: 14px; background: #fff; border-radius: 16px; justify-self: center; }
+.qr img { width: 200px; height: 200px; display: block; }
+.secret { word-break: break-all; padding: 10px 12px; border: 1px dashed var(--line); border-radius: 12px; user-select: all; }
+
+/* layout */
+#v-app { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 22px; align-items: start; }
+#v-app[hidden] { display: none; }
+.side { position: sticky; top: 18px; display: grid; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 18px; background: rgba(255, 255, 255, 0.03); }
+.side a { padding: 10px 12px; border-radius: 12px; font: 600 13px var(--sans); color: var(--muted); transition: background 0.2s, color 0.2s; }
+.side a:hover { color: var(--text); background: rgba(255, 255, 255, 0.05); }
+.side a[aria-current="page"] { background: #fff; color: #000; }
+.main { display: grid; gap: 18px; min-width: 0; }
+#sec { display: grid; gap: 18px; min-width: 0; }
+.sec-head { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+.sec-head h1 { font: 900 clamp(26px, 3.4vw, 40px) var(--display); font-stretch: 115%; letter-spacing: -0.01em; text-transform: uppercase; }
+.sub { font-size: 13px; color: var(--muted); }
+
+/* stats */
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
+.stat { padding: 18px; border: 1px solid var(--line); border-radius: 18px; background: rgba(255, 255, 255, 0.03); display: grid; gap: 6px; align-content: start; }
+.stat .k { font: 600 10px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.stat .v { font: 900 30px var(--display); font-stretch: 112%; line-height: 1; }
+.stat .d { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.stat.warn { border-color: rgba(252, 211, 77, 0.45); }
+.stat.warn .v { color: var(--gold); }
+.bars { display: flex; align-items: end; gap: 3px; height: 70px; padding-top: 6px; }
+.bars i { flex: 1; min-width: 2px; background: linear-gradient(var(--pink), var(--violet)); border-radius: 3px 3px 0 0; opacity: 0.85; }
+
+/* tables */
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 18px; background: rgba(255, 255, 255, 0.02); }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th { text-align: left; font: 600 10px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); padding: 12px 14px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+td { padding: 11px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); vertical-align: top; }
+tr:last-child td { border-bottom: none; }
+tbody tr.click { cursor: pointer; }
+tbody tr.click:hover td { background: rgba(255, 255, 255, 0.04); }
+td.num, th.num { text-align: right; font-family: var(--mono); }
+td .muted, .muted { color: var(--muted); }
+td.wrap { min-width: 200px; max-width: 420px; overflow-wrap: anywhere; }
+.empty { padding: 22px; text-align: center; color: var(--muted); font-size: 13px; }
+
+/* chips / badges */
+.chip[data-v="full"] { border-color: var(--pink); color: #f9a8d4; }
+.chip[data-v="basic"] { border-color: var(--violet); color: #d8b4fe; }
+.chip[data-v="banned"], .chip[data-v="denied"], .chip[data-v="error"] { border-color: var(--err); color: #fecdd3; }
+.chip[data-v="ok"] { border-color: rgba(60, 207, 85, 0.6); color: #bbf7d0; }
+.chip[data-v="new"] { border-color: var(--gold); color: var(--gold); }
+.chip[data-v="reviewing"] { border-color: var(--cyan); color: var(--cyan); }
+.chip[data-v="fixed"] { border-color: rgba(60, 207, 85, 0.6); color: #bbf7d0; }
+
+/* forms inside the panel */
+.toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.toolbar .grow { flex: 1 1 220px; }
+.form.row { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-items: end; }
+.form select, .form textarea {
+  width: 100%;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font: 15px var(--sans);
+  outline: none;
+}
+.form textarea { min-height: 84px; resize: vertical; }
+.form select:focus, .form textarea:focus { border-color: var(--pink); }
+.form input[type="checkbox"] { width: auto; }
+.form .check { display: flex; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font: 500 13px var(--sans); color: var(--text); }
+.btn.sm { padding: 10px 14px; font-size: 11px; }
+.btn.danger { background: linear-gradient(90deg, #be123c, var(--err)); }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.panel h2 { font: 900 16px var(--display); font-stretch: 115%; text-transform: uppercase; letter-spacing: 0.02em; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; align-items: start; }
+.banner { padding: 14px 16px; border-radius: 14px; border: 1px solid rgba(252, 211, 77, 0.45); background: rgba(252, 211, 77, 0.07); color: #fde68a; font-size: 13px; line-height: 1.55; }
+.lock { font: 600 10px var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--gold); }
+.shot { max-width: 100%; border-radius: 12px; border: 1px solid var(--line); }
+pre.box { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; padding: 12px; border-radius: 12px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); font: 12px/1.5 var(--mono); color: var(--muted); }
+.back { justify-self: start; }
+
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 50;
+  display: flex; gap: 16px; align-items: center; padding: 14px 18px; border-radius: 16px;
+  background: #15121f; border: 1px solid rgba(252, 211, 77, 0.5); box-shadow: 0 20px 60px #0009;
+}
+.toast[hidden] { display: none; }
+
+@media (max-width: 900px) {
+  #v-app { grid-template-columns: 1fr; }
+  .side { position: static; grid-auto-flow: column; grid-auto-columns: max-content; overflow-x: auto; }
+  .who .mono { display: none; }
+}
+
+/* el panel usa más ancho que /cuenta/ */
+body[data-view="app"] .page { max-width: 1440px; padding: 3vh 3vw 8vh; }
