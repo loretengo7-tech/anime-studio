@@ -12,7 +12,7 @@ import {
   listTemplates, saveTemplate, deleteTemplate, type EditAnalysis, type TemplateSpec, type SavedTemplate,
 } from '@/lib/ai/editTemplate'
 import { importFiles } from './ae/aeActions'
-import { directReplace, copyColorToLayers, HIGH_FPS } from '@/lib/ai/directReplace'
+import { directReplace, copyColorToLayers } from '@/lib/ai/directReplace'
 import type { MatchReport } from '@/lib/ai/templateMatch'
 import { useAccount } from '@/lib/account/account'
 import { mediaManager } from '@/lib/media/mediaManager'
@@ -113,10 +113,7 @@ function AITemplatesInner() {
         playbackEngine.clearCache()
         setMatch(m.report)
       } catch (e) { setWarns(w => [...w, 'Comparación con el template: ' + (e instanceof Error ? e.message : String(e))]) }
-      // smooth slow-mo: every slowed clip carries its window (smoothInterp): opening the project
-      // decodes its real frames once and builds the optical flow in the background (also after a reload)
-      const hi = clipsIn.filter(x => (x.fps || 0) >= HIGH_FPS).length
-      toast({ kind: 'success', title: 'Reemplazo directo listo', detail: `${r.scenes} escenas · ${r.precomps} precomp(s) con Twixtor${hi ? '' : ' (ningún clip de 120 fps+)'}${r.warnings.length ? ' · revisá los avisos' : ''}` })
+      toast({ kind: 'success', title: 'Reemplazo directo listo', detail: `${r.scenes} escenas · tus clips al 100 % (el precomp / Twixtor lo hacés vos)${r.warnings.length ? ' · revisá los avisos' : ''}` })
     } catch (e) {
       toast({ kind: 'error', title: 'Reemplazo directo falló', detail: e instanceof Error ? e.message : String(e) })
     } finally { setBusy(null) }
@@ -135,7 +132,7 @@ function AITemplatesInner() {
   const directBox = (onGo: () => void) => (
     <div className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-2.5 space-y-1.5">
       <div className="text-emerald-200 font-semibold flex items-center gap-1.5"><Wand2 size={13} /> Reemplazo directo</div>
-      <div className="text-[11px] text-zinc-400 leading-4">Importá tus clips y listo: la IA elige el mejor momento de cada uno, copia las escenas repetidas del template y arma todo en el timeline. Clips de 120 fps o más → Precomp con Twixtor + Time Remap con la velocidad del template. Si el formato es distinto (vertical ↔ horizontal) detecta al personaje y reencuadra el clip.</div>
+      <div className="text-[11px] text-zinc-400 leading-4">Importá tus clips y listo: la IA elige el mejor momento de cada uno, copia las escenas repetidas del template y arma todo en el timeline. Los clips van tal cual (al 100 %): el precomp, Twixtor y Time Remap los hacés vos; la app copia los efectos, transiciones, cámara y textos del template. Si el formato es distinto (vertical ↔ horizontal) detecta al personaje y reencuadra el clip.</div>
       {staff && (
         <div className="rounded border border-violet-500/40 p-1.5 space-y-1">
           <label className="flex items-center gap-1.5 text-[11px] text-violet-200"><input type="checkbox" checked={cc} onChange={e => setCC(e.target.checked)} /> Copy CC (copiar el color del template) <span className="text-[9px] px-1 rounded bg-violet-500/30">STAFF</span></label>

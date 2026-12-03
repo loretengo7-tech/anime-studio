@@ -6,28 +6,20 @@
  *   - shots of the template that show the SAME scene reuse the same clip (repeat detection)
  *   - for every shot the best moment of the clip is picked from its measured motion
  *     (action shots → the most active window, calm shots → the calmest)
- *   - clips at 120 fps or more become "Precomp N" (comp at the clip's fps) with
- *     Twixtor inside at its best settings (no Velocity), and the pre-comp layer gets
- *     Time Remap keyframes that copy the template's speed in that shot
- *   - lower-fps clips go in as plain layers with the same Time Remap keys
+ *   - every clip goes in as it is (100 % speed): pre-comps, Twixtor and Time Remap are left to
+ *     the user; the template's effects, transitions, camera, flashes and text are copied on top
  * Copy CC (owner/admin): measures the template's colour and matches every clip to it.
  */
 import type { AssetMeta, Clip, ProjectDoc, Track, EffectInstance as Effect } from '@/lib/engine/types'
 import { createDefaultProject, makeClipBase, uid, defaultLabel } from '@/lib/engine/types'
 import { defaultParams } from '@/lib/engine/effects'
-import { generateVelocityPreset, sampleRemap } from '@/lib/engine/speed'
 import type { EditAnalysis, TemplateSpec } from './editTemplate'
-import { buildTemplateProject, shotVelocity } from './editTemplate'
+import { buildTemplateProject } from './editTemplate'
 import { askClaude } from './aiClient'
-import { executeOperations } from '@/lib/engine/aiTools'
-import type { AIOperation } from '@/lib/engine/types'
 
-const SLOW_SRC = 0.5 // seconds of real footage per shot before the slow-mo stretch
-const CAMERA_MOVES = false // copying the template camera is off: the clips move through the slow-mo remap instead
-export const HIGH_FPS = 119.5
 
 export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean }
-export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; precomps: number; scenes: number; interp: { clipId: string; from: number; to: number; fps: number }[] }
+export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; scenes: number }
 type Progress = (phase: string, p: number) => void
 
 // ------------------------------------------------------------------ frame sampling
@@ -184,32 +176,6 @@ async function sceneGroups(a: EditAnalysis): Promise<number[]> {
     g++
   }
   return groups
-}
-
-// ------------------------------------------------------------------ speed
-/** source seconds a shot needs, from the template's speed in that shot */
-function speedFactor(preset: string, highFps: boolean): number {
-  switch (preset) {
-    case 'twixtor_slow': return highFps ? 0.2 : 0.5
-    case 'smooth_slow': return highFps ? 0.35 : 0.6
-    case 'decelerate': return 0.75 // 100% → 50% ramp: three quarters of the footage
-    case 'velocity_hit': case 'crash_zoom': return 1.2
-    case 'smooth_ramp': case 'slow_build': case 'pulse': return 1.1
-    default: return 1
-  }
-}
-function remapKeys(preset: string, intensity: number, len: number, src0: number, srcLen: number, compFps: number) {
-  const tr = generateVelocityPreset(preset === 'none' ? 'linear' : preset, srcLen, intensity)
-  // like the editors do it by hand: 2 Time Remap keys (start / end dragged out) = an even, smooth slow-mo;
-  // only real speed-ramp presets get the curve
-  const n = /ramp|velocity|hit|crash/.test(preset) ? 6 : 1
-  const f = 1 / Math.max(1, compFps)
-  const out: { id: string; time: number; value: number; easing: 'linear' | 'easeInOut' }[] = []
-  for (let i = 0; i <= n; i++) {
-    const u = i / n
-    out.push({ id: uid('kf'), time: +(Math.min(len - f, u * len)).toFixed(4), value: +(src0 + sampleRemap(tr, u) * srcLen).toFixed(4), easing: n > 1 ? 'easeInOut' : 'linear' })
-  }
-  return out
 }
 
 // ------------------------------------------------------------------ auto reframe
@@ -372,10 +338,9 @@ export async function directReplace(
 
   // ---- doc
   onProgress('Armando el timeline…', 0.9)
-  let doc = createDefaultProject(`${spec.name} · Reemplazo directo`)
+  const doc = createDefaultProject(`${spec.name} · Reemplazo directo`)
   const W = Math.max(16, Math.round(a.width / 2) * 2), H = Math.max(16, Math.round(a.height / 2) * 2)
-  // 60 fps comp: the slow-mo is interpolated, so the edit can be as fluid as the screen
-  // (a 30 fps template made the viewer show only 30 distinct frames per second)
+  // 60 fps comp: the user's Twixtor / interpolated slow-mo can be as fluid as the screen
   const fps = Math.max(60, Math.round(a.fps) || 30)
   doc.composition = { width: W, height: H, fps, duration: a.duration, background: '#000000' }
   const tr = (kind: Track['kind'], name: string, height = 56): Track => ({ id: uid('track'), kind, name, locked: false, visible: true, muted: false, height })
@@ -385,21 +350,15 @@ export async function directReplace(
   doc.bpm = a.bpm; doc.beats = a.beats
   doc.markers = a.cuts.map(c => ({ id: uid('mk'), time: c, label: 'cut', color: '#8b5cf6' }))
   doc.clips.push({ ...makeClipBase(tMusic.id, `${ref.name} (music)`, 0, a.duration), kind: 'audio', assetId: ref.id, inPoint: 0, fadeIn: 0, fadeOut: 0, volume: 1, label: defaultLabel('audio') } as Clip)
-  const pcs: NonNullable<ProjectDoc['precomps']> = []
-  doc.precomps = pcs
+  doc.precomps = []
 
   // template energy: which shots are "action"
   const segMotion = a.segments.map(s => s.motion)
   const med = [...segMotion].sort((x, y) => x - y)[Math.floor(segMotion.length / 2)] ?? 0
-  const precompOf = new Map<string, string>() // asset → precomp id
   const windowOf = new Map<number, number>()    // scene group → chosen in-point
   const usedWin = new Map<string, [number, number][]>()
-  let pcCount = 0
-  const slowOf = new Map<string, number>()
   const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number }[] = []
-  const camOps: AIOperation[] = []
   const layerOf = new Map<number, Clip>() // template shot → our layer
-  const interp: { clipId: string; from: number; to: number; fps: number }[] = []
 
   a.segments.forEach((seg, k) => {
     const s = spec.segments[k]
@@ -407,15 +366,9 @@ export async function directReplace(
     const p = prof[g % prof.length]
     const asset = p.asset
     const len = Math.max(1 / fps, seg.end - seg.start)
-    // every video clip gets the slow-motion routine: a short real moment (~0.5 s) stretched over the
-    // whole shot by Twixtor (interpolated frames = smooth) + Time Remap on the outer pre-comp
-    const high = asset.kind === 'video' && len > 0.3
-    const vel = shotVelocity(s, a, k)
-    const preset = vel.preset
-    // 120 fps+: Twixtor slows the clip ×k inside its pre-comp (a 0.5 s clip becomes k×0.5 s), so the
-    // outer pre-comp can be Time-Remapped to last seconds — the editors' "precomp → twixtor → precomp" routine
-    const kSlow = high ? (Math.min(10, Math.max(2, Math.ceil(len / Math.min(SLOW_SRC, Math.max(0.05, asset.duration || len)))))) : 1
-    const srcLen = Math.min(Math.max(0.05, (asset.duration || len) - 0.02), (len * speedFactor(preset, false)) / kSlow)
+    // the clip goes in as it is (100 % speed): pre-comps, Twixtor and Time Remap are the user's
+    // call. A clip shorter than the shot keeps the shot's length (the user stretches it).
+    const srcLen = Math.max(0.05, Math.min(len, (asset.duration || len) - 0.02))
 
     // ---- best moment (once per scene: repeated shots reuse it, like the template)
     let src0 = windowOf.get(g)
@@ -440,57 +393,15 @@ export async function directReplace(
     }
 
     const base = makeClipBase(tClips.id, asset.name, seg.start, len)
-    let layer: Clip
-    if (asset.kind === 'image') {
-      layer = { ...base, kind: 'image', assetId: asset.id, label: defaultLabel('image') } as Clip
-    } else if (high) {
-      // ---- Precomp N (Twixtor) at the clip's fps: the clip slowed ×k with Twixtor (best settings, no Velocity)
-      // ---- Precomp N: that pre-comp again (what the editor Time-Remaps), placed in the main timeline
-      let pcId: string | undefined // every use gets its OWN pre-comps: shared ones fought over one decoder (repeats froze)
-      const D = Math.max(0.05, (asset.duration || len) * kSlow)
-      if (!pcId) {
-        pcCount++
-        const twId = uid('comp'), outerId = uid('comp')
-        const inner = tr('video', asset.name, 64), mid = tr('video', `Precomp ${pcCount} (Twixtor)`, 64)
-        const tw: Effect = { id: uid('fx'), type: 'twixtor', enabled: true, params: { ...defaultParams('twixtor'), interp: 2, vectors: 3, smartBlend: 1, speed: +(100 / kSlow).toFixed(3), inputFps: 0 }, paramKeyframes: {} }
-        // the window this shot really uses: every real frame of it is decoded once and the
-        // in-betweens come from optical flow (saved with the project, rebuilt on open)
-        const win = { from: +Math.max(0, src0 - 0.05).toFixed(4), to: +Math.min(asset.duration || 1e9, src0 + srcLen + 0.05).toFixed(4), fps: asset.fps || 60, quality: 'balanced' as const }
-        pcs.push({
-          id: twId, name: `Precomp ${pcCount} (Twixtor)`,
-          composition: { width: W, height: H, fps: asset.fps, duration: D, background: '#000000' },
-          tracks: [inner],
-          clips: [{ ...makeClipBase(inner.id, asset.name, 0, D), kind: 'video', assetId: asset.id, inPoint: 0, tracking: null, trackingTarget: null, timeRemap: null, effects: [tw], label: defaultLabel('video'), smoothInterp: win } as unknown as Clip],
-        })
-        pcs.push({
-          id: outerId, name: `Precomp ${pcCount}`,
-          composition: { width: W, height: H, fps: asset.fps, duration: D, background: '#000000' },
-          tracks: [mid],
-          clips: [{ ...makeClipBase(mid.id, `Precomp ${pcCount} (Twixtor)`, 0, D), kind: 'precomp', precompId: twId, label: 15 } as Clip],
-        })
-        pcId = outerId
-        interp.push({ clipId: (pcs.find(x => x.id === twId)!.clips[0]).id, from: win.from, to: win.to, fps: win.fps })
-      }
-      layer = { ...base, name: pcs.find(x => x.id === pcId)!.name, kind: 'precomp', precompId: pcId, label: 15 } as Clip
-      // Time Remap in the slowed time: the editor stretches / squeezes these keys to choose how long it lasts
-      const a0 = Math.min(D - 0.05, src0 * kSlow), aLen = Math.max(0.05, Math.min(D - a0, srcLen * kSlow))
-      layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, vel.intensity, len, a0, aLen, fps) }]
-    } else {
-      layer = { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
-      layer.keyframes = [{ property: 'remap', keyframes: remapKeys(preset, vel.intensity, len, src0, srcLen, fps) }]
-    }
+    const layer: Clip = asset.kind === 'image'
+      ? { ...base, kind: 'image', assetId: asset.id, label: defaultLabel('image') } as Clip
+      : { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
     reframeJobs.push({ layer, asset, g, src0, srcLen, len }) // any resolution: decided below from the REAL frame size
     if (refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), refColor, opts.ccAmount ?? 1)]
-    // the template's music is the only audio: clip sound (stretched by the remap) muddies it
+    // the template's music is the only audio: the clips' own sound muddies it
     layer.muted = true
     doc.clips.push(layer)
     layerOf.set(k, layer)
-    // the template's camera moves / shakes / zooms on this shot
-    const mm = (a as { motion?: ({ shake: number; zoom: number } | null)[] }).motion?.[k]
-    const cam = s?.camera?.type && s.camera.type !== 'none' ? s.camera.type : mm && Math.abs(mm.zoom) > 0.02 ? (mm.zoom > 0 ? 'zoom_in' : 'zoom_out') : null
-    if (cam) camOps.push({ op: 'camera_move', clipId: layer.id, type: cam, intensity: s?.camera?.intensity ?? Math.min(2, 0.5 + Math.abs(mm?.zoom ?? 0) * 5) } as AIOperation)
-    const shake = Math.max(s?.shake ?? 0, mm && mm.shake > 1.5 ? Math.min(1.5, mm.shake / 6) : 0)
-    if (shake > 0.05) camOps.push({ op: 'impact_shake', clipId: layer.id, atTime: seg.start, intensity: shake, duration: Math.min(len, 0.25 + 0.2 * shake) } as AIOperation)
   })
   // ---- auto reframe: vertical edit + horizontal clips (or the other way) → follow the character
   // half size (comp px) of the picture each layer shows, around the layer's position: what has
@@ -530,8 +441,18 @@ export async function directReplace(
     for (const slot of tpl.clips.filter(c => c.templateSlot)) {
       const layer = layerOf.get(slot.templateSlot!.index)
       if (!layer) continue
-      // edges: the layer is scaled to keep covering the frame (below), no mirrored tiles
-      layer.effects = [...(layer.effects ?? []), ...slot.effects.filter(e => e.type !== 'motion_tile').map(e => ({ ...e, id: uid('fx') }))]
+      // dissolves: the template lengthens its shots around the cut (the incoming one starts
+      // earlier and fades in over the outgoing one, which keeps playing): same here, from
+      // earlier frames of the clip so the cut still lands on the chosen moment
+      const lead = layer.start - slot.start
+      if (Math.abs(lead) > 1e-4 || Math.abs(slot.start + slot.duration - layer.start - layer.duration) > 1e-4) {
+        if (layer.kind === 'video') (layer as unknown as { inPoint: number }).inPoint = Math.max(0, +((layer as unknown as { inPoint: number }).inPoint - lead).toFixed(4))
+        layer.start = slot.start; layer.duration = slot.duration
+      }
+      // edges: mirrored tiles past the clip's border when the template has them (AE Motion
+      // Tile + Mirror Edges: the framing stays the editor's, no extra crop)
+      const tiled = slot.effects.some(e => e.type === 'motion_tile')
+      layer.effects = [...(layer.effects ?? []), ...slot.effects.map(e => ({ ...e, id: uid('fx') }))]
       // everything else the slot carries: motion blur switch, blend mode, opacity & effect keys
       if (slot.motionBlur) layer.motionBlur = true
       if (slot.blendMode && slot.blendMode !== 'normal') layer.blendMode = slot.blendMode
@@ -539,12 +460,12 @@ export async function directReplace(
       if (rest.length) layer.keyframes = [...(layer.keyframes ?? []).filter(k => !rest.some(r => r.property === k.property)), ...rest]
       const cam = slot.keyframes.filter(k => ['x', 'y', 'scale', 'rotation'].includes(k.property) && k.keyframes.length)
       if (cam.length) {
-        // the clip must keep covering the frame through the move (no black corners), and the
-        // extra zoom that takes stays small (cropping more of the clip than the editor would is
-        // worse than a gentler move): past MAX_OVERSCAN the move itself is softened
+        // without tiles the clip must keep covering the frame through the move (no black
+        // corners), and the extra zoom that takes stays small (cropping more of the clip than
+        // the editor would is worse than a gentler move): past MAX_OVERSCAN the move is softened
         let keys = cam
         const half = contentHalf.get(layer.id)
-        if (half) {
+        if (half && !tiled) {
           let amt = 1, k = coverScale(keys, layer, half, W, H)
           while (k > MAX_OVERSCAN && amt > 0.15) { amt = +(amt - 0.1).toFixed(2); keys = softenCamera(cam, amt); k = coverScale(keys, layer, half, W, H) }
           if (k > 1.002) layer.scale = +((layer.scale ?? 1) * Math.min(k, MAX_OVERSCAN) * 1.01).toFixed(4)
@@ -555,9 +476,8 @@ export async function directReplace(
     }
     if (camUsed) doc.tracks = [tCam, ...doc.tracks]
   } catch (e) { warnings.push('No se pudo copiar efectos/cámara del template: ' + (e as Error).message) }
-  if (CAMERA_MOVES && camOps.length) { try { const r = executeOperations(doc, camOps); doc = r.doc; if (r.errors.length) warnings.push(...r.errors.slice(0, 3)) } catch (e) { warnings.push('Movimientos de cámara: ' + (e as Error).message) } }
   onProgress('Listo', 1)
-  return { doc, warnings, precomps: pcCount, scenes: nScenes, interp }
+  return { doc, warnings, scenes: nScenes }
 }
 
 /** Copy CC on its own: match the selected layers of a doc to a reference video's colour. */

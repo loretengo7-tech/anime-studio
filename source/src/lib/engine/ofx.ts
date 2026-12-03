@@ -11,6 +11,7 @@
  * last good frame is kept meanwhile); export and RAM preview wait for every frame.
  */
 import type { Clip, EffectDef, EffectInstance, EffectParamDef, ImageClip, ProjectDoc, VideoClip } from './types'
+import { activeAt } from './types'
 import { EFFECT_DEFS, EFFECT_MAP } from './effects'
 import { evalEffectParam } from './keyframes'
 import { clipSourceTime } from './speed'
@@ -218,7 +219,7 @@ export async function ofxPrepare(doc: ProjectDoc, t: number, provider: { get(c: 
   if (!bridge() || !MAP.size) return
   const jobs: Promise<unknown>[] = []
   for (const c of doc.clips) {
-    if ((c.kind !== 'video' && c.kind !== 'image') || t < c.start || t >= c.start + c.duration || !enabledOfx(c).length) continue
+    if ((c.kind !== 'video' && c.kind !== 'image') || !activeAt(c, t) || !enabledOfx(c).length) continue
     const local = t - c.start
     const st = c.kind === 'video' ? clipSourceTime(c as VideoClip, local) : 0
     const src = provider.get(c as VideoClip | ImageClip, st) as CanvasImageSource | null

@@ -9,7 +9,7 @@
  */
 import { ofxPending, ofxPrepare } from './ofx'
 import type { ProjectDoc, VideoClip } from './types'
-import { projectDuration } from './types'
+import { projectDuration, activeAt } from './types'
 import { Compositor, setCompositorFps } from './compositor'
 import { clipSourceTime, clipAverageSpeed, clipInstantSpeed } from './speed'
 import { audioEngine } from './audio'
@@ -300,7 +300,7 @@ class PlaybackEngine {
   private idleRenderable(doc: ProjectDoc, t: number): boolean {
     const md = flattenForMedia(doc)
     for (const c of md.clips) {
-      if (c.kind !== 'video' || t < c.start || t >= c.start + c.duration) continue
+      if (c.kind !== 'video' || !activeAt(c, t)) continue
       const vc = c as VideoClip
       if (!mediaManager.synthesisCovers?.(vc, clipSourceTime(vc, t - c.start))) return false
     }
@@ -414,7 +414,7 @@ class PlaybackEngine {
   private mediaSettled(doc: ProjectDoc, t: number): boolean {
     const md = flattenForMedia(doc)
     for (const c of md.clips) {
-      if (c.kind !== 'video' || t < c.start || t >= c.start + c.duration) continue
+      if (c.kind !== 'video' || !activeAt(c, t)) continue
       if (mediaManager.synthesisCovers?.(c as VideoClip, clipSourceTime(c as VideoClip, t - c.start))) continue
       const el = mediaManager.getElement(c as VideoClip)
       if (!el || el.readyState < 2 || el.seeking) return false
@@ -497,7 +497,7 @@ class PlaybackEngine {
         const md = flattenForMedia(doc)
         const seeks: Promise<unknown>[] = []
         for (const c of md.clips) {
-          if (c.kind !== 'video' || t < c.start || t >= c.start + c.duration) continue
+          if (c.kind !== 'video' || !activeAt(c, t)) continue
           const st = clipSourceTime(c as VideoClip, t - c.start)
           if (mediaManager.synthesisCovers?.(c as VideoClip, st)) continue // served from memory
           const el = mediaManager.getElement(c as VideoClip)

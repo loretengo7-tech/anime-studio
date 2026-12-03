@@ -312,7 +312,7 @@ export async function requestTemplate(a: EditAnalysis, userNotes: string, signal
     beats: a.beats.slice(0, 400), cuts: a.cuts, flashes: a.flashes,
     shots: a.segments.map((s, k) => ({ i: s.i, start: s.start, end: s.end, length: +(s.end - s.start).toFixed(3), motion: s.motion, brightness: s.brightness, measuredCamera: a.motion?.[k] ? { travelPx: a.motion[k]!.travel, zoomChange: a.motion[k]!.zoom, shakePx: a.motion[k]!.shake } : null })),
     ...(a.transitions?.length ? { measuredTransitions: a.transitions.map(t => ({ type: t.type, start: t.start, end: t.end, cut: t.cut })) } : {}),
-    ...(a.texts?.length ? { measuredTextOverlays: a.texts.map(t => ({ start: t.start, end: t.end, box: t.box, glow: t.glow > 0.05 })), textNote: 'These overlays are rebuilt automatically at the measured place and time: put their exact words in "text" of the shot where each overlay starts (same casing), and no other text.' } : {}),
+    ...(a.texts?.length ? { measuredTextOverlays: a.texts.map(t => ({ start: t.start, end: t.end, box: t.box, ...(t.glow > 0.05 ? { glow: true } : {}) })), textNote: 'These overlays are rebuilt automatically at the measured place and time: put their exact words in "text" of the shot where each overlay starts (same casing), and no other text.' } : {}),
   }
   const content: Anthropic.ContentBlockParam[] = [{ type: 'text', text: `MEASURED STRUCTURE:\n${JSON.stringify(measured)}` }]
   for (const f of a.frames) {
@@ -419,6 +419,7 @@ export function shotVelocity(s: { velocity?: { preset: string; intensity: number
 const ROT_SIGN = -1
 const SLOT_COLORS = ['#3a4a6b', '#4b3a6b', '#3a6b5a', '#6b4a3a', '#5a3a6b', '#3a5f6b', '#6b3a4f', '#4f6b3a']
 
+const GAUSS_PER_SIGMA = 2, DIR_PER_SIGMA = 4.5, LIN_STOPS_PER_ENGINE_STOP = 2.2
 export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: AssetMeta): ProjectDoc {
   const doc = createDefaultProject(`Template · ${t.name}`)
   const W = Math.max(16, Math.round(a.width / 2) * 2), H = Math.max(16, Math.round(a.height / 2) * 2)
@@ -515,18 +516,29 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
       ?? t.segments.find(x => x.text?.content && at(x) && at(x).start < o.end && at(x).end > o.start)
     const content = (own?.text?.content ?? 'TEXT').slice(0, 80)
     const bw = (o.box[2] - o.box[0]) * W, bh = (o.box[3] - o.box[1]) * H
-    const size = Math.round(Math.max(12, Math.min(bh * 0.68, bw / Math.max(1, content.length * 0.58))))
+    // glow: measured, or seen by the AI in the frames (a black drop shadow hides it from the measure)
+    const glowOn = o.glow > 0.05 || own?.text?.glow === true
+    const caps = !/[a-z]/.test(content), desc = /[gjpqy]/.test(content)
+    let size = Math.round(Math.max(12, Math.min(bh * 0.68, bw / Math.max(1, content.length * 0.58))))
+    let cx = (o.box[0] + o.box[2]) / 2, cy = (o.box[1] + o.box[3]) / 2, lift = 0
+    if (o.ink) {
+      // from the letters' own height: capitals ≈ 0.72 of the size, + descenders, + what the glow
+      // (the one added below) spreads them by; their middle sits above the layer's anchor
+      const ih = (o.ink[3] - o.ink[1]) * H, k = (caps ? 0.72 : desc ? 0.93 : 0.74) + (glowOn ? 0.23 : 0)
+      size = Math.round(Math.max(12, Math.min(ih / k, bw / Math.max(1, content.length * 0.5))))
+      cx = (o.ink[0] + o.ink[2]) / 2; cy = (o.ink[1] + o.ink[3]) / 2; lift = (caps ? 0.09 : 0.04) * size
+    }
     const tid = uid('clip')
     doc.clips.push({
       ...makeClipBase(tText.id, content.slice(0, 24), o.start, Math.max(0.2, o.end - o.start)), id: tid, kind: 'text',
-      x: Math.round(((o.box[0] + o.box[2]) / 2 - 0.5) * W), y: Math.round((0.5 - (o.box[1] + o.box[3]) / 2) * H),
+      x: Math.round((cx - 0.5) * W), y: Math.round((0.5 - cy) * H - lift),
       text: {
         content, font: 'Arial, sans-serif', size, color: '#ffffff', strokeColor: '#000000', strokeWidth: 0, weight: 800, align: 'center', letterSpacing: 0,
         shadow: true, shadowColor: '#000000', shadowBlur: Math.round(size * 0.3), shadowOffsetX: 0, shadowOffsetY: Math.round(size * 0.08),
         animation: 'none', animationDuration: 0.3,
       },
     } as TextClip)
-    if (o.glow > 0.05) ops.push({ op: 'apply_effect', clipId: tid, effect: 'glow', params: { threshold: 0.3, intensity: 1.3, radius: Math.max(8, Math.round(size * 0.25)) } })
+    if (glowOn) ops.push({ op: 'apply_effect', clipId: tid, effect: 'glow', params: { threshold: 0.3, intensity: 1.3, radius: Math.max(8, Math.round(size * 0.25)) } })
   }
   // transitions measured frame by frame → adjustment layers with keyframed effects
   if (a.transitions?.length) {
@@ -537,11 +549,21 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
     for (const x of a.transitions) {
       // dissolves are built on the slots themselves (overlap + fade), see above
       if (x.type === 'dissolve') continue
+      // white ADDED on top: a white solid in Add with the measured opacity per frame
+      if (x.white?.length) {
+        const ws = Math.max(0, x.white[0].t), wl = Math.max(2 * F, Math.min(a.duration, x.white[x.white.length - 1].t + F) - ws)
+        doc.clips.push({
+          ...makeClipBase(tFlash.id, 'Flash', ws, wl), kind: 'solid', color: '#ffffff', blendMode: 'add', label: 2,
+          keyframes: [{ property: 'opacity', keyframes: [...x.white.map(q => ({ id: uid('kf'), time: +(q.t - ws).toFixed(4), value: Math.max(0, Math.min(1, q.v)), easing: 'linear' as const })), { id: uid('kf'), time: +wl.toFixed(4), value: 0, easing: 'linear' as const }] }],
+        } as Clip)
+        if (!x.blur?.length && !x.exposure?.length && !x.offsetX?.length && !x.offsetY?.length) continue
+      }
       const st = Math.max(0, x.start), len = Math.max(2 * F, Math.min(a.duration, x.end + F) - st)
       const id = uid('clip')
       doc.clips.push({ ...makeClipBase(tTr.id, NAME[x.type], st, len), id, kind: 'adjustment', affectCount: 0, label: defaultLabel('adjustment') } as Clip)
       const rel = (keys: CurveKey[], f: (v: number) => number) => {
-        const out = keys.map(q => ({ time: +(q.t - st).toFixed(4), value: +f(q.v).toFixed(3), easing: 'linear' as const })).filter(q => q.time >= -1e-6 && q.time <= len + 1e-6)
+        // (a key on the layer's first frame can sit a hair before its start, rounded to the ms)
+        const out = keys.map(q => ({ time: +(q.t - st).toFixed(4), value: +f(q.v).toFixed(3), easing: 'linear' as const })).filter(q => q.time >= -F / 2 && q.time <= len + 1e-6).map(q => ({ ...q, time: Math.max(0, q.time) }))
         // settle to rest at the end of the layer
         if (out.length && out[out.length - 1].time < len - F / 2) out.push({ time: +len.toFixed(4), value: 0, easing: 'linear' })
         return out
@@ -554,7 +576,9 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
       if (x.type === 'glitch') {
         const kk = (v0: number) => [{ time: 0, value: v0, easing: 'linear' as const }, { time: +len.toFixed(4), value: 0, easing: 'linear' as const }]
         ops.push({ op: 'apply_effect', clipId: id, effect: 'glitch', params: { amount: 0.6, speed: 14, blockSize: 28 }, paramKeyframes: { amount: kk(0.8) } })
-        ops.push({ op: 'apply_effect', clipId: id, effect: 'rgb_split', params: { amount: 10, angle: 0 }, paramKeyframes: { amount: kk(14) } })
+        // the RGB split measured frame by frame when the reference shows one
+        const sk = x.split?.length ? rel(x.split, v => Math.min(40, v)) : kk(14)
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'rgb_split', params: { amount: 10, angle: 0 }, paramKeyframes: { amount: sk } })
         continue
       }
       let offX = x.offsetX, offY = x.offsetY
@@ -573,11 +597,15 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
         if (offY) pk.shiftY = rel(offY, v => v / H * 100)
         ops.push({ op: 'apply_effect', clipId: id, effect: 'offset', params: { shiftX: 0, shiftY: 0, wrap: 1 }, paramKeyframes: pk })
       }
-      if (x.exposure?.length) ops.push({ op: 'apply_effect', clipId: id, effect: 'exposure', params: { stops: 0 }, paramKeyframes: { stops: rel(x.exposure, v => Math.max(-3, Math.min(3, v))) } })
+      // measured stops are linear (AE's Exposure); our Exposure multiplies the display values:
+      // 1 of ours = 2.2 linear stops (passing them as they were blew bright clips out)
+      if (x.exposure?.length) ops.push({ op: 'apply_effect', clipId: id, effect: 'exposure', params: { stops: 0 }, paramKeyframes: { stops: rel(x.exposure, v => Math.max(-3, Math.min(3, v / LIN_STOPS_PER_ENGINE_STOP))) } })
+      // measured blur ≈ the blur's sigma in comp px; our Gaussian Blur radius is ≈ 2.3 sigma and a
+      // Directional Blur amount ≈ 5 sigma (calibrated by rendering known blurs and measuring them)
       if (x.blur?.length && (x.type === 'lens_blur_pulse' || x.blurAngle === -1)) {
-        ops.push({ op: 'apply_effect', clipId: id, effect: 'gaussian_blur', params: { amount: 0 }, paramKeyframes: { amount: rel(x.blur, v => Math.min(40, v / 2)) } })
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'gaussian_blur', params: { amount: 0 }, paramKeyframes: { amount: rel(x.blur, v => Math.min(40, v * GAUSS_PER_SIGMA)) } })
       } else if (x.blur?.length) {
-        ops.push({ op: 'apply_effect', clipId: id, effect: 'directional_blur', params: { amount: 0, angle: x.blurAngle ?? 90 }, paramKeyframes: { amount: rel(x.blur, v => Math.min(60, v)) } })
+        ops.push({ op: 'apply_effect', clipId: id, effect: 'directional_blur', params: { amount: 0, angle: x.blurAngle ?? 90 }, paramKeyframes: { amount: rel(x.blur, v => Math.min(60, v * DIR_PER_SIGMA)) } })
       } else if (slide?.length) {
         // no blur measured: smear along the slide from its speed (the BCC directional blur of the recipe)
         const sp: CurveKey[] = slide.map((q, i) => ({ t: q.t, v: Math.abs(q.v - (slide[i - 1]?.v ?? 0)) * 0.6 }))

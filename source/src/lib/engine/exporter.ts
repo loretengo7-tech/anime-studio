@@ -19,7 +19,7 @@
 import { ofxPrepare } from './ofx'
 import type { ProjectDoc } from './types'
 import { flattenForMedia, rootView } from './precomp'
-import { projectDuration } from './types'
+import { projectDuration, activeAt } from './types'
 import { Compositor } from './compositor'
 import { ensureLut } from './lutLibrary'
 import { mediaManager } from '../media/mediaManager'
@@ -368,8 +368,13 @@ async function exportPrecise(
     if (videoEncoder.encodeQueueSize > 30) {
       // Backpressure wait — with a hard deadline: a stalled hardware encoder
       // must not hang the export forever (it falls back to realtime instead).
-      const deadline = performance.now() + 5000
+      // The deadline restarts while the queue keeps draining: on a slow GPU every
+      // frame's readback waits for its effects — slow, not stalled (giving up there
+      // fell back to realtime capture, which drops frames).
+      let deadline = performance.now() + 5000
+      let last = videoEncoder.encodeQueueSize
       while (videoEncoder.encodeQueueSize > 8) {
+        if (videoEncoder.encodeQueueSize < last) { last = videoEncoder.encodeQueueSize; deadline = performance.now() + 5000 }
         if (performance.now() > deadline) {
           try { videoEncoder.close() } catch { }
           throw new Error('Video encoder queue stalled (hardware encoder did not drain)')
@@ -602,7 +607,7 @@ async function seekAllForRender(doc: ProjectDoc, t: number): Promise<void> {
   const seeks: Promise<void>[] = []
   for (const clip of doc.clips) {
     if (clip.kind !== 'video') continue
-    if (t < clip.start || t >= clip.start + clip.duration) continue
+    if (!activeAt(clip, t)) continue
     const vc = clip as VideoClip
     const st = clipSourceTime(vc, t - vc.start)
     // slow-mo served from memory (real frames + optical-flow in-betweens): no decoder seek

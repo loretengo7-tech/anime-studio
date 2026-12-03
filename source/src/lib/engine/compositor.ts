@@ -15,7 +15,7 @@ import { getLutSync } from './lutLibrary'
 import type { Precomp, PrecompClip, Scene3DClip } from './types'
 import type { Clip, ProjectDoc, VideoClip, TextClip, AdjustmentClip, ImageClip, SolidClip, ShapeClip, CameraClip, CameraSettings, Composition, BlendMode, EffectInstance, Mask, MaskPoint, TrackMatte } from './types'
 import { evalProperty, evalEffectParam, setExpressionFps, evalKeyframeTrack } from './keyframes'
-import { evalMaskPoints } from './types'
+import { evalMaskPoints, activeAt } from './types'
 import { clipSourceTime, precompInnerTime } from './speed'
 import { renderScene3D } from './scene3d'
 import { EFFECT_MAP } from './effects'
@@ -1280,7 +1280,7 @@ export function computeLayerUniforms(clip: Clip, localTime: number, out: LayerUn
         u.blurDir = [Math.cos(ang) * amount, -Math.sin(ang) * amount]
         break
       }
-      case 'gaussian_blur': u.blurRadius = Math.max(u.blurRadius, v('amount')); break
+      // gaussian_blur: two separable passes in FxChain (fxpack.ts)
       case 'zoom_blur': u.zoomBlur = Math.max(u.zoomBlur, v('amount')); break
       case 'radial_blur': u.radialBlur = Math.max(u.radialBlur, v('amount')); break
       case 'motion_trails': u.trailsDecay = v('decay'); u.fbMode = v('blend'); u.fbInt = v('intensity'); u.fbHue = v('tintHue'); u.fbSat = v('tintSat'); break
@@ -1968,7 +1968,7 @@ export class Compositor {
       for (const c of doc.clips) {
         if (c.hidden) continue
         if (anySolo && !c.solo && c.kind !== 'camera') continue
-        if (c.trackId === t.id && time >= c.start - 1e-6 && time < c.start + c.duration - 1e-6) {
+        if (c.trackId === t.id && activeAt(c, time)) {
           drawClips.push({ clip: c, order: ti })
         }
       }

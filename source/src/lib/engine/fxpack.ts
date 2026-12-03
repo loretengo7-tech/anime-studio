@@ -1388,6 +1388,13 @@ EFFECTS.push(
 export const FX_PACK_DEFS: EffectDef[] = EFFECTS.map(e => ({ ...e.def, pack: 'Studio FX' }))
 const BY_TYPE = new Map(EFFECTS.map(e => [e.def.type, e]))
 export function isPackEffect(type: string) { return BY_TYPE.has(type) }
+// built-in effects (registered in effects.ts, not part of the pack) that need several passes:
+// a round Gaussian Blur is two separable passes (the one-pass layer shader only blurs along a
+// direction, so on its own it drew nothing)
+const BUILTIN_MULTI: PackEffect[] = [
+  { def: { type: 'gaussian_blur', name: 'Gaussian Blur', category: 'motion', description: '', params: [P('amount', 'Radius (px)', 0, 40, 0.5, 6)] }, passes: blurPair(1, p => p.amount ?? 6) },
+]
+const MULTI = new Map<string, PackEffect>([...BY_TYPE, ...BUILTIN_MULTI.map(e => [e.def.type, e] as const)])
 
 const VS = `
 attribute vec2 a_pos;
@@ -1495,7 +1502,7 @@ export class FxChain {
   }
 
   /** True when the layer has at least one enabled pack effect. */
-  static wants(effects: EffectInstance[]) { return effects.some(e => e.enabled && BY_TYPE.has(e.type)) }
+  static wants(effects: EffectInstance[]) { return effects.some(e => e.enabled && MULTI.has(e.type)) }
 
   /**
    * Run all enabled pack effects of the layer, in stack order, on `src`.
@@ -1513,8 +1520,9 @@ export class FxChain {
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
     for (const inst of effects) {
       if (!inst.enabled) continue
-      const fx = BY_TYPE.get(inst.type)
+      const fx = MULTI.get(inst.type)
       if (!fx) continue
+      if (inst.type === 'gaussian_blur' && (evalEffectParam(inst, 'amount', localTime) ?? 6) < 0.25) continue // no blur at this time
       if ((inst.type === 'sx_cutout' || inst.type === 'sx_char_recolor' || inst.type === 'sx_ai_matte') && !extra.matte) continue // not baked yet → pass-through
       const params: Record<string, number> = {}
       for (const pd of fx.def.params) params[pd.key] = evalEffectParam(inst, pd.key, localTime) ?? pd.default // older projects miss newer params

@@ -638,6 +638,15 @@ export function createDefaultProject(name = 'Untitled Project'): ProjectDoc {
   }
 }
 
+/**
+ * Whether a layer is on at time t. Times rounded to the millisecond (0.767 for frame 23 at
+ * 30 fps, which is 0.76667) still start and end on their frame: the boundary is 1 ms early.
+ */
+export const LAYER_TIME_EPS = 1e-3
+export function activeAt(c: { start: number; duration: number }, t: number): boolean {
+  return t >= c.start - LAYER_TIME_EPS && t < c.start + c.duration - LAYER_TIME_EPS
+}
+
 export function projectDuration(doc: ProjectDoc): number {
   let end = doc.composition.duration
   for (const c of doc.clips) end = Math.max(end, c.start + c.duration)
