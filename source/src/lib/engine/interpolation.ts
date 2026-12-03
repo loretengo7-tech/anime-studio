@@ -18,7 +18,7 @@
  * Honest classification: motion-compensated interpolation (Horn–Schunck) —
  * dramatically smoother than frame blending, not yet RIFE/Twixtor-quality.
  */
-import type { VideoClip } from './types'
+import type { VideoClip, ProjectDoc, SmoothInterpMarker } from './types'
 import { mediaManager } from '../media/mediaManager'
 
 export type InterpQuality = 'fast' | 'balanced' | 'quality'
@@ -67,6 +67,10 @@ export interface InterpSession {
   engine: 'gpu' | 'cpu'
   /** Get the interpolated frame for an exact source time, or null. */
   getFrame(sourceTime: number): HTMLCanvasElement | ImageBitmap | null
+  /** True when getFrame can serve this source time from memory. */
+  covers(sourceTime: number): boolean
+  /** real frames per second of the stored frames */
+  fps: number
   dispose(): void
 }
 
@@ -175,7 +179,13 @@ void main() {
   float denom = u_alpha2 + ix * ix + iy * iy;
   // classic HS: linearise the (warped) brightness constancy around the smoothed estimate
   float itAvg = it + ix * inc.x + iy * inc.y;
-  vec2 upd = inc - u_lambda * vec2(ix, iy) * itAvg / max(denom, 1e-4);
+  // the data term may move a vector at most 1 px per iteration: on thin high-contrast details
+  // (line art, a bright bar on black) the linearisation is only valid that close, and an
+  // unbounded step made the field run away (tens of px in the wrong direction)
+  vec2 dstep = vec2(ix, iy) * itAvg / max(denom, 1e-4);
+  float dl = length(dstep);
+  if (dl > 1.0) dstep /= dl;
+  vec2 upd = inc - u_lambda * dstep;
   gl_FragColor = encodeFlow(f + upd, u_scale);
 }
 `
@@ -232,9 +242,9 @@ class GLCtx {
   private fbo: WebGLFramebuffer
   private buf: WebGLBuffer | null = null
 
-  constructor() {
+  constructor(preserve = false) {
     const cv = document.createElement('canvas')
-    const gl = (cv.getContext('webgl', { alpha: false, antialias: false, depth: false }) ||
+    const gl = (cv.getContext('webgl', { alpha: false, antialias: false, depth: false, preserveDrawingBuffer: preserve }) ||
       cv.getContext('experimental-webgl')) as WebGLRenderingContext
     if (!gl) throw new Error('no-webgl')
     this.gl = gl
@@ -363,10 +373,13 @@ function estimateFlowGPU(
   const W = a.w, H = a.h
 
   // ---- upload full-res frame pair (reused textures)
+  // frames may be stored larger than the working res (slow-mo sessions keep full-size bitmaps):
+  // the flow is always estimated at the working size
   const drawToCanvas = (f: SampleFrame) => {
-    const c = document.createElement('canvas')
-    c.width = W; c.height = H
-    c.getContext('2d')!.drawImage(f.rgba as CanvasImageSource, 0, 0)
+    const c = scratch.up ?? document.createElement('canvas')
+    scratch.up = c
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H }
+    c.getContext('2d')!.drawImage(f.rgba as CanvasImageSource, 0, 0, W, H)
     return c
   }
   gpu.upload(scratch.texA0, drawToCanvas(a), W, H, gl.NEAREST)
@@ -471,7 +484,98 @@ function estimateFlowGPU(
   // must keep this order (flipping it mirrored the motion field vertically → ghost images).
   const fwd = runDir('fwd')
   const bwd = runDir('bwd')
+  fbConsistency(fwd, bwd, gw, gh, W, H)
   return { fwd, bwd, gw, gh, maxFlow: FLOW_BYTE_SCALE }
+}
+
+/**
+ * Forward/backward consistency on the stored grids. A vector whose round trip A→B→A does not
+ * come back (thin bright lines, flat areas next to fast motion…) is replaced by the reverse
+ * field's answer when that one is consistent, else by its valid neighbours. One run-away vector
+ * used to bend or smear a whole detail of the in-between frame.
+ */
+export function fbConsistency(fwd: Uint8Array, bwd: Uint8Array, gw: number, gh: number, W: number, H: number) {
+  const n = gw * gh
+  if (fwd.length < n * 4 || bwd.length < n * 4) return
+  const S = FLOW_BYTE_SCALE
+  const dec = (a: Uint8Array): [Float32Array, Float32Array] => {
+    const x = new Float32Array(n), y = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      const o = i * 4
+      x[i] = ((a[o] * 256 + a[o + 2]) / 32768 - 1) * S
+      y[i] = ((a[o + 1] * 256 + a[o + 3]) / 32768 - 1) * S
+    }
+    return [x, y]
+  }
+  const enc = (a: Uint8Array, x: Float32Array, y: Float32Array) => {
+    for (let i = 0; i < n; i++) {
+      const o = i * 4
+      const nx = Math.max(0, Math.min(65535, Math.round((x[i] / S + 1) * 32768)))
+      const ny = Math.max(0, Math.min(65535, Math.round((y[i] / S + 1) * 32768)))
+      a[o] = nx >> 8; a[o + 2] = nx & 255
+      a[o + 1] = ny >> 8; a[o + 3] = ny & 255
+    }
+  }
+  const sx = gw / W, sy = gh / H
+  // bilinear sample of a field at grid coordinates (cell centres = integers)
+  const samp = (fx: Float32Array, fy: Float32Array, gx: number, gy: number): [number, number] => {
+    gx = Math.max(0, Math.min(gw - 1, gx)); gy = Math.max(0, Math.min(gh - 1, gy))
+    const x0 = Math.floor(gx), y0 = Math.floor(gy), x1 = Math.min(gw - 1, x0 + 1), y1 = Math.min(gh - 1, y0 + 1)
+    const tx = gx - x0, ty = gy - y0
+    const i00 = y0 * gw + x0, i10 = y0 * gw + x1, i01 = y1 * gw + x0, i11 = y1 * gw + x1
+    return [
+      (fx[i00] * (1 - tx) + fx[i10] * tx) * (1 - ty) + (fx[i01] * (1 - tx) + fx[i11] * tx) * ty,
+      (fy[i00] * (1 - tx) + fy[i10] * tx) * (1 - ty) + (fy[i01] * (1 - tx) + fy[i11] * tx) * ty,
+    ]
+  }
+  const consistent = (ux: number, uy: number, vx: Float32Array, vy: Float32Array, gx: number, gy: number) => {
+    const [rx, ry] = samp(vx, vy, gx + ux * sx, gy + uy * sy)
+    return Math.hypot(ux + rx, uy + ry) <= 0.9 + 0.2 * Math.hypot(ux, uy)
+  }
+  const fix = (ux: Float32Array, uy: Float32Array, vx: Float32Array, vy: Float32Array): [Float32Array, Float32Array] => {
+    const ox = ux.slice(), oy = uy.slice()
+    let bad = new Uint8Array(n)
+    let nBad = 0
+    for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+      const i = gy * gw + gx
+      if (consistent(ux[i], uy[i], vx, vy, gx, gy)) continue
+      // invert the reverse field: u(x) = p − x where p + v(p) = x (fixed point, from −v(x))
+      let cx = -vx[i], cy = -vy[i]
+      let ok = consistent(cx, cy, vx, vy, gx, gy)
+      for (let it = 0; it < 4 && !ok; it++) {
+        const [rx, ry] = samp(vx, vy, gx + cx * sx, gy + cy * sy)
+        cx = -rx; cy = -ry
+        ok = consistent(cx, cy, vx, vy, gx, gy)
+      }
+      if (ok) { ox[i] = cx; oy[i] = cy; continue }
+      bad[i] = 1; nBad++
+    }
+    // fill what is left from the valid neighbourhood (grows inwards a ring per pass)
+    for (let pass = 0; pass < 12 && nBad > 0; pass++) {
+      const next = bad.slice()
+      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+        const i = gy * gw + gx
+        if (!bad[i]) continue
+        let ax = 0, ay = 0, c = 0
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const x = gx + dx, y = gy + dy
+          if (x < 0 || y < 0 || x >= gw || y >= gh) continue
+          const j = y * gw + x
+          if (bad[j]) continue
+          ax += ox[j]; ay += oy[j]; c++
+        }
+        if (c) { ox[i] = ax / c; oy[i] = ay / c; next[i] = 0; nBad-- }
+      }
+      bad = next
+    }
+    for (let i = 0; i < n; i++) if (bad[i]) { ox[i] = 0; oy[i] = 0 }
+    return [ox, oy]
+  }
+  const [fx, fy] = dec(fwd), [bx, by] = dec(bwd)
+  const [nfx, nfy] = fix(fx, fy, bx, by)
+  const [nbx, nby] = fix(bx, by, fx, fy)
+  enc(fwd, nfx, nfy)
+  enc(bwd, nbx, nby)
 }
 
 /** Persistent GPU scratch for a session (allocated once, reused per pair). */
@@ -486,6 +590,13 @@ interface FlowScratch {
   forW: number
   forH: number
   levels: number
+  /** reusable 2D canvas for the working-size upload */
+  up?: HTMLCanvasElement
+}
+
+function freeScratch(gl: WebGLRenderingContext, s: FlowScratch | null) {
+  if (!s) return
+  for (const t of [s.texA0, s.texB0, ...s.flowL.flat(), s.storeF, s.storeB, ...s.texA, ...s.texB]) if (t) gl.deleteTexture(t)
 }
 
 function makeScratch(gpu: GLCtx, W: number, H: number, levels: number, gridW: number, gridH: number): FlowScratch {
@@ -668,6 +779,99 @@ function toLuma(data: Uint8ClampedArray, w: number, h: number): Float32Array {
   return out
 }
 
+
+// ---------------------------------------------------------------------------
+// Shared GPU for slow-motion sessions
+//
+// ONE WebGL context serves every session (flow estimation + synthesis). Before, each
+// session opened its own context: with 8 slow-mo shots + the viewer + nested comps the
+// browser hit its context cap (16) and killed the oldest — often the viewer.
+// Synthesis draws straight into this context's canvas (no readPixels / putImageData /
+// new canvases per frame: that round trip cost ~80 ms per in-between frame).
+// ---------------------------------------------------------------------------
+
+/** Output passes: v_uv in IMAGE space (v=0 top) so the canvas shows the frame upright. */
+const OUT_VERT = `
+attribute vec2 a_pos;
+varying vec2 v_uv;
+void main() {
+  v_uv = vec2(a_pos.x * 0.5 + 0.5, 0.5 - a_pos.y * 0.5);
+  gl_Position = vec4(a_pos, 0.0, 1.0);
+}
+`
+const BLIT_FRAG = `
+precision mediump float;
+varying vec2 v_uv;
+uniform sampler2D u_tex;
+void main() { gl_FragColor = vec4(texture2D(u_tex, v_uv).rgb, 1.0); }
+`
+
+interface SharedGPU {
+  gpu: GLCtx
+  canvas: HTMLCanvasElement
+  synth: WebGLProgram
+  blit: WebGLProgram
+  sL: Record<string, WebGLUniformLocation | null>
+  bL: Record<string, WebGLUniformLocation | null>
+  buf: WebGLBuffer
+  epoch: number
+  /** what the canvas currently holds (same request twice = no redraw) */
+  owner: unknown
+  key: string
+}
+let SH: SharedGPU | null = null
+let shEpoch = 0
+let shFailed = false
+
+function linkOut(gl: WebGLRenderingContext, frag: string): { p: WebGLProgram; L: Record<string, WebGLUniformLocation | null> } {
+  const sh = (type: number, src: string) => {
+    const s = gl.createShader(type)!
+    gl.shaderSource(s, src); gl.compileShader(s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`out shader: ${gl.getShaderInfoLog(s)?.slice(0, 200)}`)
+    return s
+  }
+  const p = gl.createProgram()!
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, OUT_VERT)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, frag)); gl.linkProgram(p)
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('out link failed')
+  const L: Record<string, WebGLUniformLocation | null> = {}
+  const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS) as number
+  for (let i = 0; i < n; i++) { const u = gl.getActiveUniform(p, i); if (u) L[u.name] = gl.getUniformLocation(p, u.name) }
+  return { p, L }
+}
+
+function sharedGPU(): SharedGPU | null {
+  if (SH && !SH.gpu.gl.isContextLost()) return SH
+  if (shFailed) return null
+  try {
+    const gpu = new GLCtx(true)
+    const gl = gpu.gl
+    const canvas = gl.canvas as HTMLCanvasElement
+    canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); SH = null })
+    gpu.program('hs', HS_FRAG); gpu.program('down', DOWN_FRAG); gpu.program('upflow', UPFLOW_FRAG); gpu.program('store', STORE_FRAG)
+    const s = linkOut(gl, SYNTH_FRAG), b = linkOut(gl, BLIT_FRAG)
+    const buf = gl.createBuffer()!
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf)
+    gl.bufferData(gl.ARRAY_BUFFER, QUAD, gl.STATIC_DRAW)
+    SH = { gpu, canvas, synth: s.p, blit: b.p, sL: s.L, bL: b.L, buf, epoch: ++shEpoch, owner: null, key: '' }
+    return SH
+  } catch {
+    shFailed = true
+    return null
+  }
+}
+
+/** Longest side of synthesized frames. The preview asks for less than the export. */
+let outMax = 1920
+export function setInterpOutputMax(px: number) { outMax = Math.max(160, px || 1920) }
+export function getInterpOutputMax() { return outMax }
+
+/** Longest side of the frames a slow-mo session keeps in memory. */
+const STORE_MAX = 1280
+/** Bytes one session may keep for its frames (ImageBitmaps). */
+const STORE_BUDGET = 240 * 1024 * 1024
+/** Never decode more than this many frames for one session (longer windows are subsampled). */
+const MAX_FRAMES = 360
+
 // ---------------------------------------------------------------------------
 // Session implementation
 // ---------------------------------------------------------------------------
@@ -685,8 +889,13 @@ class SessionImpl implements InterpSession {
   progress = 0
   error?: string
   engine: 'gpu' | 'cpu' = 'gpu'
+  /** slow-mo sessions: frames are every real frame of the window, uniformly spaced */
+  fps = 30
+  t0 = 0
+  assetId = ''
 
   private tier: QualityTier
+  // Video Lab only: its own context + read-back synthesis (full-res canvases)
   gpu: GLCtx | null = null
   scratch: FlowScratch | null = null
   private synthTexA: WebGLTexture | null = null
@@ -699,8 +908,13 @@ class SessionImpl implements InterpSession {
   private synthH = 0
   private flowTexCache = new Map<number, { fwd: WebGLTexture; bwd: WebGLTexture }>()
   private flowTexOrder: number[] = []
-  private outCache = new Map<string, HTMLCanvasElement>()
-  private outOrder: string[] = []
+  // slow-mo sessions: textures in the SHARED context (LRU)
+  private epoch = -1
+  private frameTex = new Map<number, WebGLTexture>()
+  private frameTexOrder: number[] = []
+  private sFlowTex = new Map<number, { fwd: WebGLTexture; bwd: WebGLTexture }>()
+  private sFlowOrder: number[] = []
+  private cpuCache = new Map<string, HTMLCanvasElement>()
 
   constructor(clipId: string, inPoint: number, endPoint: number, quality: InterpQuality, tier?: QualityTier) {
     this.clipId = clipId
@@ -723,10 +937,9 @@ class SessionImpl implements InterpSession {
     const wa = work(aFull), wb = work(bFull)
     const fa: SampleFrame = { time: 0, data: toLuma(rgbaOf(wa), wa.width, wa.height), rgba: wa, w: wa.width, h: wa.height }
     const fb: SampleFrame = { time: 1, data: toLuma(rgbaOf(wb), wb.width, wb.height), rgba: wb, w: wb.width, h: wb.height }
-    // drop previous pair's flow textures / outputs
+    // drop previous pair's flow textures
     if (this.gpu) for (const e of this.flowTexCache.values()) { this.gpu.gl.deleteTexture(e.fwd); this.gpu.gl.deleteTexture(e.bwd) }
     this.flowTexCache.clear(); this.flowTexOrder = []
-    this.outCache.clear(); this.outOrder = []
     this.flows = []
     let gpuOk = this.engine === 'gpu'
     if (gpuOk) {
@@ -816,29 +1029,136 @@ class SessionImpl implements InterpSession {
     }
   }
 
+  // ---- slow-motion playback: every real frame in memory, in-betweens by optical flow ----
+
+  /** True when this session can serve `sourceTime` (no decoder / seek needed). */
+  covers(sourceTime: number): boolean {
+    if (this.status !== 'ready' || this.frames.length < 2) return false
+    const u = (sourceTime - this.t0) * this.fps
+    return u >= -0.5 && u <= this.frames.length - 0.5
+  }
+
   getFrame(sourceTime: number): HTMLCanvasElement | ImageBitmap | null {
-    if (this.status !== 'ready' || this.frames.length < 2) return null
-    const st = Math.min(this.endPoint, Math.max(this.inPoint, sourceTime))
-    let i = 0
-    while (i < this.frames.length - 1 && this.frames[i + 1].time <= st) i++
-    const a = this.frames[i]
-    const b = this.frames[Math.min(this.frames.length - 1, i + 1)]
-    const span = b.time - a.time
-    const t = span > 1e-5 ? (st - a.time) / span : 0
-    if (t < 0.02 || t > 0.98) return a.rgba
-    const key = `${i}_${t.toFixed(3)}`
-    const cached = this.outCache.get(key)
-    if (cached) return cached
-    const canvas = this.engine === 'gpu' && this.ensureSynth()
-      ? this.generateGPU(i, a, b, t)
-      : this.generateCPU(i, a, b, t)
-    if (this.outOrder.length >= this.tier.maxOutCache) {
-      const old = this.outOrder.shift()
-      if (old) this.outCache.delete(old)
+    if (!this.covers(sourceTime)) return null
+    const n = this.frames.length
+    const u = Math.min(n - 1, Math.max(0, (sourceTime - this.t0) * this.fps))
+    let i = Math.floor(u)
+    let f = u - i
+    if (i >= n - 1) { i = n - 2; f = 1 }
+    // a hair from a real frame IS that frame (no synthesis, no softening)
+    if (f < 0.004) f = 0
+    else if (f > 0.996) f = 1
+    if (this.engine === 'gpu') {
+      const out = this.gpuFrame(i, f)
+      if (out) return out
+      this.engine = 'cpu'
     }
-    this.outCache.set(key, canvas)
-    this.outOrder.push(key)
-    return canvas
+    return this.cpuFrame(i, f)
+  }
+
+  private outSize(): [number, number] {
+    const fr = this.frames[0]
+    const k = Math.min(1, outMax / Math.max(fr.w, fr.h))
+    return [Math.max(2, Math.round(fr.w * k)), Math.max(2, Math.round(fr.h * k))]
+  }
+
+  private lruTex<T>(map: Map<number, T>, order: number[], i: number, cap: number, make: () => T, free: (v: T) => void): T {
+    const hit = map.get(i)
+    if (hit) { const j = order.indexOf(i); if (j >= 0) { order.splice(j, 1); order.push(i) } return hit }
+    while (order.length >= cap) { const old = order.shift()!; const v = map.get(old); if (v) free(v); map.delete(old) }
+    const v = make()
+    map.set(i, v); order.push(i)
+    return v
+  }
+
+  private gpuFrame(i: number, f: number): HTMLCanvasElement | null {
+    const S = sharedGPU()
+    if (!S) return null
+    const gl = S.gpu.gl
+    if (this.epoch !== S.epoch) {
+      // new context (first use or after a context loss): old textures are gone
+      this.frameTex.clear(); this.frameTexOrder = []
+      this.sFlowTex.clear(); this.sFlowOrder = []
+      this.epoch = S.epoch
+    }
+    const [ow, oh] = this.outSize()
+    const key = `${i}:${f.toFixed(4)}:${ow}x${oh}`
+    if (S.owner === this && S.key === key) return S.canvas
+    const frameTexture = (k: number) => this.lruTex(this.frameTex, this.frameTexOrder, k, 6, () => {
+      const t = S.gpu.makeTex()
+      S.gpu.upload(t, this.frames[k].rgba as TexImageSource, this.frames[k].w, this.frames[k].h, gl.LINEAR)
+      return t
+    }, t => gl.deleteTexture(t))
+    try {
+      if (S.canvas.width !== ow || S.canvas.height !== oh) { S.canvas.width = ow; S.canvas.height = oh }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+      gl.viewport(0, 0, ow, oh)
+      const exact = f === 0 || f === 1 || !this.flows[i] || this.flows[i].fwd.length === 0
+      const prog = exact ? S.blit : S.synth
+      gl.useProgram(prog)
+      gl.bindBuffer(gl.ARRAY_BUFFER, S.buf)
+      const aPos = gl.getAttribLocation(prog, 'a_pos')
+      gl.enableVertexAttribArray(aPos)
+      gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0)
+      if (exact) {
+        const k = f >= 0.5 ? i + 1 : i
+        gl.activeTexture(gl.TEXTURE0)
+        gl.bindTexture(gl.TEXTURE_2D, frameTexture(k))
+        gl.uniform1i(S.bL['u_tex']!, 0)
+      } else {
+        const ta = frameTexture(i), tb = frameTexture(i + 1)
+        const fl = this.lruTex(this.sFlowTex, this.sFlowOrder, i, 8, () => {
+          const p = this.flows[i]
+          const fwd = S.gpu.makeTex(), bwd = S.gpu.makeTex()
+          S.gpu.upload(fwd, p.fwd, p.gw, p.gh, gl.LINEAR)
+          S.gpu.upload(bwd, p.bwd, p.gw, p.gh, gl.LINEAR)
+          return { fwd, bwd }
+        }, v => { gl.deleteTexture(v.fwd); gl.deleteTexture(v.bwd) })
+        gl.useProgram(prog)
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, ta)
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tb)
+        gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, fl.fwd)
+        gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, fl.bwd)
+        const L = S.sL
+        gl.uniform1i(L['u_texA']!, 0)
+        gl.uniform1i(L['u_texB']!, 1)
+        gl.uniform1i(L['u_flowF']!, 2)
+        gl.uniform1i(L['u_flowB']!, 3)
+        gl.uniform2f(L['u_res']!, ow, oh)
+        gl.uniform1f(L['u_t']!, f)
+        gl.uniform1f(L['u_scale']!, FLOW_BYTE_SCALE)
+        // stored flow vectors are in WORKING-res pixels (the grid only resamples the field)
+        gl.uniform1f(L['u_workW']!, this.workingW)
+        gl.uniform1f(L['u_workH']!, this.workingH)
+      }
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+      gl.activeTexture(gl.TEXTURE0)
+      S.owner = this
+      S.key = key
+      return S.canvas
+    } catch {
+      return null
+    }
+  }
+
+  /** No WebGL: block-matching flow + CPU warp at working res (small LRU of outputs). */
+  private cpuFrame(i: number, f: number): HTMLCanvasElement | ImageBitmap {
+    const a = this.frames[i], b = this.frames[i + 1]
+    if (f === 0) return a.rgba
+    if (f === 1) return b.rgba
+    const key = `${i}:${f.toFixed(3)}`
+    const hit = this.cpuCache.get(key)
+    if (hit) return hit
+    const W = this.workingW, H = this.workingH
+    const small = (src: SampleFrame): SampleFrame => {
+      const c = document.createElement('canvas'); c.width = W; c.height = H
+      c.getContext('2d')!.drawImage(src.rgba as CanvasImageSource, 0, 0, W, H)
+      return { ...src, rgba: c, w: W, h: H }
+    }
+    const out = this.generateCPU(i, small(a), small(b), f)
+    if (this.cpuCache.size > 12) this.cpuCache.delete(this.cpuCache.keys().next().value as string)
+    this.cpuCache.set(key, out)
+    return out
   }
 
   private outCanvas(w: number, h: number): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } {
@@ -848,7 +1168,7 @@ class SessionImpl implements InterpSession {
     return { canvas, ctx: canvas.getContext('2d')! }
   }
 
-  /** GPU path: warp at output res with bilinear-smoothed flow + occlusion blend. */
+  /** Video Lab path: warp at output res with bilinear-smoothed flow + occlusion blend (read back). */
   private generateGPU(i: number, a: SampleFrame, b: SampleFrame, t: number): HTMLCanvasElement {
     const gpu = this.gpu!
     const gl = gpu.gl
@@ -857,7 +1177,6 @@ class SessionImpl implements InterpSession {
     const flow = this.flows[i]
     const { fwdTex, bwdTex } = this.ensureFlowTex(i, flow)
 
-    // frame textures at output res (upscale A/B into synth input)
     const texA = this.synthTexA ?? gpu.makeTex()
     const texB = this.synthTexB ?? gpu.makeTex()
     this.synthTexA = texA
@@ -907,7 +1226,6 @@ class SessionImpl implements InterpSession {
     gl.uniform2f(L['u_res']!, outW, outH)
     gl.uniform1f(L['u_t']!, t)
     gl.uniform1f(L['u_scale']!, FLOW_BYTE_SCALE)
-    // stored flow vectors are in WORKING-res pixels (the grid only resamples the field)
     gl.uniform1f(L['u_workW']!, this.workingW)
     gl.uniform1f(L['u_workH']!, this.workingH)
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
@@ -918,9 +1236,7 @@ class SessionImpl implements InterpSession {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
     const { canvas, ctx } = this.outCanvas(outW, outH)
     const img = ctx.createImageData(outW, outH)
-    // Frames were uploaded WITHOUT UNPACK_FLIP_Y (texture v=0 = image top) and the quad maps
-    // v=0 to framebuffer row 0, so readPixels rows are already in image (top-down) order.
-    // (Flipping here produced upside-down in-between frames.)
+    // FBO rows are already in image (top-down) order (no UNPACK_FLIP_Y on upload)
     img.data.set(pixels)
     ctx.putImageData(img, 0, 0)
     return canvas
@@ -951,7 +1267,7 @@ class SessionImpl implements InterpSession {
     return { fwdTex, bwdTex }
   }
 
-  /** CPU fallback path (original block-matching warp + blend). */
+  /** CPU fallback path (block-matching warp + blend). */
   private generateCPU(i: number, a: SampleFrame, b: SampleFrame, t: number): HTMLCanvasElement {
     const w = a.w, h = a.h
     const flow = this.flows[i]
@@ -1002,16 +1318,23 @@ class SessionImpl implements InterpSession {
     }
     this.frames = []
     this.flows = []
-    this.outCache.clear()
+    this.cpuCache.clear()
+    // shared-context textures
+    const S = SH
+    if (S && this.epoch === S.epoch && !S.gpu.gl.isContextLost()) {
+      const gl = S.gpu.gl
+      for (const t of this.frameTex.values()) gl.deleteTexture(t)
+      for (const e of this.sFlowTex.values()) { gl.deleteTexture(e.fwd); gl.deleteTexture(e.bwd) }
+      if (S.owner === this) { S.owner = null; S.key = '' }
+    }
+    this.frameTex.clear(); this.sFlowTex.clear(); this.frameTexOrder = []; this.sFlowOrder = []
+    // Video Lab: own context
     if (this.gpu) {
       const gl = this.gpu.gl
       for (const t of [this.synthTexA, this.synthTexB, this.synthTex]) {
         if (t) gl.deleteTexture(t)
       }
-      const s = this.scratch
-      if (s) {
-        for (const t of [s.texA0, s.texB0, ...s.flowL.flat(), s.storeF, s.storeB, ...s.texA, ...s.texB]) gl.deleteTexture(t)
-      }
+      freeScratch(gl, this.scratch)
       this.scratch = null
       for (const e of this.flowTexCache.values()) {
         gl.deleteTexture(e.fwd)
@@ -1024,6 +1347,8 @@ class SessionImpl implements InterpSession {
     }
     this.flowTexCache.clear()
     this.synthProg = null
+    this.status = 'error'
+    this.error = 'disposed'
   }
 }
 
@@ -1046,24 +1371,40 @@ export class PairInterpolator {
 // Registry + build API
 // ---------------------------------------------------------------------------
 
-const sessions = new Map<string, InterpSession>()
+const sessions = new Map<string, SessionImpl>()
 
 export function getInterpSession(clipId: string): InterpSession | null {
   return sessions.get(clipId) ?? null
 }
 
-export function disposeInterpSession(clipId: string) {
+function emit(name: string, detail?: unknown) {
+  try { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(name, { detail })) } catch { /* ssr */ }
+}
+
+/**
+ * Drop a clip's session. `forget` = the user turned smooth slow-mo OFF for the clip:
+ * its saved marker is removed too (otherwise the project rebuilds the session on open).
+ */
+export function disposeInterpSession(clipId: string, forget = false) {
   const s = sessions.get(clipId)
   if (s) {
     s.dispose()
     sessions.delete(clipId)
   }
+  if (forget) emit('as-interp-removed', { clipId })
   if (sessions.size === 0) clearSynthesisHook()
 }
 
-export function listSessions(): { clipId: string; status: string; frames: number; engine: string; quality: string }[] {
+export function disposeAllInterpSessions() {
+  queue.length = 0
+  queued.clear()
+  for (const id of [...sessions.keys()]) disposeInterpSession(id)
+}
+
+export function listSessions(): { clipId: string; status: string; frames: number; engine: string; quality: string; fps: number; from: number; to: number; w: number; h: number }[] {
   return [...sessions.values()].map(s => ({
     clipId: s.clipId, status: s.status, frames: s.frames.length, engine: s.engine, quality: s.quality,
+    fps: s.fps, from: +s.t0.toFixed(4), to: +s.endPoint.toFixed(4), w: s.frames[0]?.w ?? 0, h: s.frames[0]?.h ?? 0,
   }))
 }
 
@@ -1076,11 +1417,13 @@ function installSynthesisHook() {
   hookInstalled = true
   mediaManager.synthesisHook = (clip, sourceTime) => {
     const s = sessions.get(clip.id)
-    if (!s || s.status !== 'ready' || s.frames.length < 2) return null
-    // Only synthesize when interpolation can genuinely help: when the clip is
-    // slowed below its native sampling (in-between frames are missing) or a
-    // time remap produces sub-frame steps. The session decides via getFrame.
+    if (!s || s.status !== 'ready') return null
     return s.getFrame(sourceTime)
+  }
+  // a covered clip is served from memory: the playback / export engines skip its decoder (no seeks)
+  mediaManager.synthesisCovers = (clip, sourceTime) => {
+    const s = sessions.get(clip.id)
+    return !!s && s.covers(sourceTime)
   }
 }
 
@@ -1088,119 +1431,240 @@ function clearSynthesisHook() {
   if (!hookInstalled) return
   if (sessions.size === 0) {
     mediaManager.synthesisHook = null
+    mediaManager.synthesisCovers = null
     hookInstalled = false
   }
 }
 
+function openVideo(url: string): Promise<HTMLVideoElement> {
+  return new Promise((res, rej) => {
+    const el = document.createElement('video')
+    el.muted = true; el.playsInline = true; el.preload = 'auto'; el.crossOrigin = 'anonymous'
+    const t = setTimeout(() => rej(new Error('video load timeout')), 20000)
+    el.onloadeddata = () => { clearTimeout(t); res(el) }
+    el.onerror = () => { clearTimeout(t); rej(new Error('video load error')) }
+    el.src = url
+    el.load()
+  })
+}
+
 /**
- * Build an interpolation session for a clip's used source range.
- * Extracts frames, estimates dense GPU optical flow (forward + backward),
- * then serves motion-synthesized in-between frames to the render pipeline.
+ * Build the slow-motion session of a clip's used source range:
+ *  1. decodes EVERY real frame of the window ONCE (exact seeks to frame centres) into
+ *     ImageBitmaps — the window is short (≤ ~1 s), playback never seeks again;
+ *  2. estimates dense GPU optical flow (forward + backward) between consecutive frames;
+ *  3. serves in-between frames for any source time straight from memory.
+ * `sampleFps` = the clip's real frame rate (frame times are k / fps, so the in-betweens
+ * land exactly between real frames — sampling at other times made the motion uneven).
  */
 export async function buildInterpSession(
   clip: VideoClip,
   sourceDuration: number,
   sampleFps: number,
   onProgress?: (p: InterpProgress) => void,
-  quality: InterpQuality = 'balanced'
+  quality: InterpQuality = 'balanced',
+  opts: { persist?: boolean } = {},
 ): Promise<InterpSession> {
   disposeInterpSession(clip.id)
-  const session = new SessionImpl(clip.id, clip.inPoint, clip.inPoint + sourceDuration, quality)
+  const asset = mediaManager.assets.get(clip.assetId)
+  const fpsSrc = Math.max(1, sampleFps || asset?.fps || 30)
+  const srcDur = asset?.duration && asset.duration > 0 ? asset.duration : Infinity
+  const k0 = Math.max(0, Math.floor(clip.inPoint * fpsSrc + 1e-6))
+  const kLast = Math.max(k0 + 1, Math.min(Math.floor(srcDur * fpsSrc - 0.5), Math.ceil((clip.inPoint + Math.max(0.05, sourceDuration)) * fpsSrc - 1e-6)))
+  const total = kLast - k0 + 1
+  const step = Math.max(1, Math.ceil(total / MAX_FRAMES))
+  const idx: number[] = []
+  for (let k = k0; k <= kLast; k += step) idx.push(k)
+
+  const tier0 = TIERS[quality]
+  // consecutive real frames move little: one pyramid level and fewer iterations are enough
+  const tier: QualityTier = step === 1 ? { ...tier0, levels: Math.max(3, tier0.levels - 1), iterations: Math.max(5, Math.round(tier0.iterations * 0.7)) } : tier0
+  const session = new SessionImpl(clip.id, k0 / fpsSrc, idx[idx.length - 1] / fpsSrc, quality, tier)
+  session.fps = fpsSrc / step
+  session.t0 = k0 / fpsSrc
+  session.assetId = clip.assetId
   sessions.set(clip.id, session)
   installSynthesisHook()
-
-  const tier = TIERS[quality]
-  const duration = Math.max(0.1, sourceDuration)
-  const idealSamples = Math.max(8, Math.min(tier.maxSamples, Math.round(duration * sampleFps)))
-  const step = duration / idealSamples
-
-  onProgress?.({ phase: 'extract', progress: 0, message: 'Sampling source frames…' })
-  const scale = tier.workMaxDim
-  const extracted: SampleFrame[] = []
-  for (let i = 0; i < idealSamples; i++) {
-    const t = clip.inPoint + i * step
-    const bmp = await mediaManager.extractFrame(clip.assetId, t, scale)
-    if (!bmp) continue
-    if (extracted.length === 0) {
-      session.workingW = bmp.width
-      session.workingH = bmp.height
-    } else if (bmp.width !== session.workingW || bmp.height !== session.workingH) {
-      const c = document.createElement('canvas')
-      c.width = session.workingW; c.height = session.workingH
-      c.getContext('2d')!.drawImage(bmp, 0, 0, session.workingW, session.workingH)
-      bmp.close()
-      extracted.push({
-        time: t,
-        data: toLuma(rgbaOf(c), session.workingW, session.workingH),
-        rgba: c, w: session.workingW, h: session.workingH,
-      })
-      continue
-    }
-    const lum = toLuma(rgbaOf(bmp), bmp.width, bmp.height)
-    extracted.push({ time: t, data: lum, rgba: bmp, w: bmp.width, h: bmp.height })
-    onProgress?.({ phase: 'extract', progress: ((i + 1) / idealSamples) * 0.5, message: `Sampled ${extracted.length}/${idealSamples} frames` })
-    await new Promise(r => setTimeout(r, 0))
-  }
-  session.frames = extracted
-  if (extracted.length < 2) {
-    session.status = 'error'
-    session.error = 'Could not extract enough frames from this clip'
-    throw new Error(session.error)
+  const alive = () => sessions.get(clip.id) === session
+  const fail = (msg: string): never => {
+    session.status = 'error'; session.error = msg
+    throw new Error(msg)
   }
 
-  // ---- flow estimation: GPU pyramid HS, CPU block-matching fallback ----
-  session.status = 'analyzing'
-  onProgress?.({ phase: 'flow', progress: 0.5, message: 'Estimating optical flow…' })
-  let gpuOk = true
-  let gpu: GLCtx | null = null
+  // ---- 1. decode every frame of the window once ----
+  onProgress?.({ phase: 'extract', progress: 0, message: 'Decoding source frames…' })
+  if (!asset) fail('The clip\'s footage is not loaded')
+  const url = mediaManager.urlOf(clip.assetId)
+  if (!url) fail('The clip\'s footage is not loaded')
+  let el: HTMLVideoElement
+  try { el = await openVideo(url!) } catch (e) { return fail(e instanceof Error ? e.message : String(e)) }
+  const vw = el.videoWidth || asset!.width || 1280, vh = el.videoHeight || asset!.height || 720
+  let k = Math.min(1, STORE_MAX / Math.max(vw, vh))
+  const pxMax = STORE_BUDGET / (idx.length * 4)
+  if (vw * vh * k * k > pxMax) k = Math.sqrt(pxMax / (vw * vh))
+  const sw = Math.max(16, Math.round(vw * k / 2) * 2), sh = Math.max(16, Math.round(vh * k / 2) * 2)
+  const kw = Math.min(1, tier.workMaxDim / Math.max(sw, sh))
+  session.workingW = Math.max(8, Math.round(sw * kw))
+  session.workingH = Math.max(8, Math.round(sh * kw))
+  const grab = document.createElement('canvas'); grab.width = sw; grab.height = sh
+  const gctx = grab.getContext('2d')!
+  const frames: SampleFrame[] = []
   try {
-    gpu = new GLCtx()
-    session.gpu = gpu
-    // probe: compile the HS program once to fail fast into CPU fallback
-    gpu.program('hs', HS_FRAG)
-    gpu.program('down', DOWN_FRAG)
-    gpu.program('upflow', UPFLOW_FRAG)
-    gpu.program('store', STORE_FRAG)
-    const gw = Math.min(200, session.workingW)
-    const gh = Math.min(200, session.workingH)
-    session.scratch = makeScratch(gpu, session.workingW, session.workingH, tier.levels, gw, gh)
-  } catch {
-    gpuOk = false
-    session.gpu = null
-  }
-
-  for (let i = 0; i < extracted.length - 1; i++) {
-    const a = extracted[i]
-    const b = extracted[i + 1]
-    if (gpuOk && gpu && session.scratch) {
-      try {
-        const r = estimateFlowGPU(gpu, a, b, tier, session.scratch)
-        session.flows.push({ fwd: r.fwd, bwd: r.bwd, gw: r.gw, gh: r.gh, maxFlow: r.maxFlow, t0: a.time, t1: b.time })
-        session.engine = 'gpu'
-      } catch {
-        gpuOk = false
-        session.engine = 'cpu'
+    for (let j = 0; j < idx.length; j++) {
+      if (!alive()) throw new Error('cancelled')
+      // frame k is shown for [k/fps, (k+1)/fps): seek to its centre
+      await mediaManager.seek(el!, (idx[j] + 0.5) / fpsSrc, { exact: true, capMs: 4000 })
+      gctx.drawImage(el!, 0, 0, sw, sh)
+      let bmp: ImageBitmap | HTMLCanvasElement
+      try { bmp = await createImageBitmap(grab) } catch { const c = document.createElement('canvas'); c.width = sw; c.height = sh; c.getContext('2d')!.drawImage(grab, 0, 0); bmp = c }
+      frames.push({ time: idx[j] / fpsSrc, data: new Float32Array(0), rgba: bmp, w: sw, h: sh })
+      if (j % 6 === 0) {
+        session.progress = (j + 1) / idx.length * 0.45
+        onProgress?.({ phase: 'extract', progress: session.progress, message: `Decoded ${j + 1}/${idx.length} frames` })
       }
     }
-    if (!gpuOk) {
-      const f = estimateFlowCPU(a.data, b.data, a.w, a.h)
-      session.flows.push({
-        fwd: new Uint8Array(0), bwd: new Uint8Array(0),
-        gw: f.gw, gh: f.gh, maxFlow: FLOW_BYTE_SCALE,
-        t0: a.time, t1: b.time,
-        cpuFx: f.fx, cpuFy: f.fy, cpuValid: f.valid,
-      })
+  } catch (e) {
+    for (const f of frames) if ('close' in f.rgba) (f.rgba as ImageBitmap).close()
+    el!.removeAttribute('src'); el!.load()
+    if (!alive()) throw new Error('cancelled')
+    return fail(e instanceof Error ? e.message : String(e))
+  }
+  el!.removeAttribute('src'); el!.load()
+  session.frames = frames
+  if (frames.length < 2) fail('Could not extract enough frames from this clip')
+
+  // ---- 2. optical flow between consecutive real frames (shared GPU, CPU fallback) ----
+  session.status = 'analyzing'
+  onProgress?.({ phase: 'flow', progress: 0.45, message: 'Estimating optical flow…' })
+  const S = sharedGPU()
+  let scratch: FlowScratch | null = null
+  if (S) {
+    try { scratch = makeScratch(S.gpu, session.workingW, session.workingH, tier.levels, Math.min(200, session.workingW), Math.min(200, session.workingH)) } catch { scratch = null }
+  }
+  session.engine = S && scratch ? 'gpu' : 'cpu'
+  const work = (f: SampleFrame): SampleFrame => ({ ...f, w: session.workingW, h: session.workingH })
+  const cpuLuma = (f: SampleFrame) => {
+    const c = document.createElement('canvas'); c.width = session.workingW; c.height = session.workingH
+    c.getContext('2d')!.drawImage(f.rgba as CanvasImageSource, 0, 0, c.width, c.height)
+    return toLuma(rgbaOf(c), c.width, c.height)
+  }
+  try {
+    let prevLuma: Float32Array | null = null
+    for (let i = 0; i < frames.length - 1; i++) {
+      if (!alive()) throw new Error('cancelled')
+      const a = frames[i], b = frames[i + 1]
+      let done = false
+      if (session.engine === 'gpu' && S && scratch) {
+        try {
+          const r = estimateFlowGPU(S.gpu, work(a), work(b), tier, scratch)
+          session.flows.push({ fwd: r.fwd, bwd: r.bwd, gw: r.gw, gh: r.gh, maxFlow: r.maxFlow, t0: a.time, t1: b.time })
+          done = true
+        } catch {
+          session.engine = 'cpu'
+        }
+      }
+      if (!done) {
+        const la = prevLuma ?? cpuLuma(a), lb = cpuLuma(b)
+        prevLuma = lb
+        const f = estimateFlowCPU(la, lb, session.workingW, session.workingH)
+        session.flows.push({ fwd: new Uint8Array(0), bwd: new Uint8Array(0), gw: f.gw, gh: f.gh, maxFlow: FLOW_BYTE_SCALE, t0: a.time, t1: b.time, cpuFx: f.fx, cpuFy: f.fy, cpuValid: f.valid })
+      }
+      if (i % 4 === 0) {
+        session.progress = 0.45 + ((i + 1) / (frames.length - 1)) * 0.55
+        onProgress?.({ phase: 'flow', progress: session.progress, message: `Flow ${i + 1}/${frames.length - 1} (${session.engine === 'gpu' ? 'GPU' : 'CPU'})` })
+        await new Promise(r => setTimeout(r, 0))
+      }
     }
-    onProgress?.({
-      phase: 'flow',
-      progress: 0.5 + ((i + 1) / (extracted.length - 1)) * 0.5,
-      message: `Flow ${i + 1}/${extracted.length - 1} (${session.engine === 'gpu' ? 'GPU Horn–Schunck' : 'CPU block match'})`,
-    })
-    await new Promise(r => setTimeout(r, 0))
+  } catch (e) {
+    if (S) freeScratch(S.gpu.gl, scratch)
+    if (!alive()) throw new Error('cancelled')
+    return fail(e instanceof Error ? e.message : String(e))
+  } finally {
+    if (S && scratch) { freeScratch(S.gpu.gl, scratch); scratch = null }
   }
 
   session.status = 'ready'
   session.progress = 1
-  onProgress?.({ phase: 'ready', progress: 1, message: `Interpolation ready (${session.engine === 'gpu' ? 'GPU' : 'CPU'} engine)` })
+  onProgress?.({ phase: 'ready', progress: 1, message: `Smooth slow-mo ready · ${frames.length} real frames (${session.engine === 'gpu' ? 'GPU' : 'CPU'})` })
+  emit('as-interp-ready', { clipId: clip.id })
+  if (opts.persist !== false) emit('as-interp-built', { clipId: clip.id, from: session.t0, to: session.endPoint + 1 / fpsSrc, fps: fpsSrc, quality })
   return session
+}
+
+// ---- sessions saved in the project: rebuilt on open / reload --------------------
+
+const queue: { clip: VideoClip; m: SmoothInterpMarker }[] = []
+const queued = new Set<string>()
+let pumping = false
+
+/** Every clip of the project (all comps) that asks for smooth slow-mo. */
+function markedClips(doc: ProjectDoc): { clip: VideoClip; m: SmoothInterpMarker }[] {
+  const out: { clip: VideoClip; m: SmoothInterpMarker }[] = []
+  const seen = new Set<string>()
+  const scan = (clips: ProjectDoc['clips']) => {
+    for (const c of clips) {
+      if (c.kind !== 'video' || seen.has(c.id)) continue
+      const m = (c as VideoClip).smoothInterp
+      if (m && m.to > m.from) { seen.add(c.id); out.push({ clip: c as VideoClip, m }) }
+    }
+  }
+  scan(doc.clips)
+  for (const p of doc.precomps ?? []) scan(p.clips)
+  return out
+}
+
+export function hasSmoothInterp(doc: ProjectDoc): boolean {
+  if (doc.clips.some(c => c.kind === 'video' && (c as VideoClip).smoothInterp)) return true
+  return !!doc.precomps?.some(p => p.clips.some(c => c.kind === 'video' && (c as VideoClip).smoothInterp))
+}
+
+/** Is the clip's session there and built for this marker? */
+function sessionMatches(s: SessionImpl | undefined, m: SmoothInterpMarker, assetId: string): boolean {
+  if (!s || s.status === 'error' || s.assetId !== assetId) return false
+  const tol = 1.5 / Math.max(1, m.fps)
+  return Math.abs(s.t0 - m.from) <= tol && Math.abs(s.endPoint + 1 / Math.max(1, m.fps) - m.to) <= tol * 2
+}
+
+/**
+ * Make sure every clip marked for smooth slow-mo has its session (built one at a time in
+ * the background). Called on every project change: cheap when nothing is missing.
+ */
+export function ensureInterpSessions(doc: ProjectDoc) {
+  for (const w of markedClips(doc)) {
+    if (queued.has(w.clip.id)) continue
+    if (sessionMatches(sessions.get(w.clip.id), w.m, w.clip.assetId)) continue
+    queued.add(w.clip.id)
+    queue.push(w)
+  }
+  void pump()
+}
+
+export function interpQueueState() {
+  return { queued: queue.length, building: pumping, ready: [...sessions.values()].filter(s => s.status === 'ready').length }
+}
+
+async function pump() {
+  if (pumping) return
+  pumping = true
+  try {
+    while (queue.length) {
+      const job = queue.shift()!
+      // footage registers asynchronously after a reload (blob URLs restored from storage)
+      let tries = 0
+      while (!mediaManager.urlOf(job.clip.assetId) && tries++ < 120) await new Promise(r => setTimeout(r, 500))
+      queued.delete(job.clip.id)
+      if (!mediaManager.urlOf(job.clip.assetId)) continue
+      try {
+        emit('as-interp-progress', { clipId: job.clip.id, progress: 0, left: queue.length + 1 })
+        await buildInterpSession({ ...job.clip, inPoint: job.m.from }, job.m.to - job.m.from, job.m.fps, p => {
+          emit('as-interp-progress', { clipId: job.clip.id, progress: p.progress, left: queue.length + 1, message: p.message })
+        }, job.m.quality ?? 'balanced', { persist: false })
+      } catch (e) {
+        if ((e as Error).message !== 'cancelled') console.warn('smooth slow-mo', e)
+      }
+    }
+  } finally {
+    pumping = false
+    emit('as-interp-progress', { left: 0, progress: 1 })
+  }
 }

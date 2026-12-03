@@ -1740,10 +1740,17 @@ export class Compositor {
         return null
       }
     }
-    if (!entry || entry.src !== src || entry.w !== srcW || entry.h !== srcH) {
+    if (!entry || entry.w !== srcW || entry.h !== srcH) {
       entry = this.uploadTexture(key, src, srcW, srcH, entry)
       if (!entry) return null
       this.texCache.set(key, entry)
+      if (isVideo) this.markUploaded(key, src as HTMLVideoElement)
+    } else if (entry.src !== src) {
+      // same size, new source object (slow-mo frames from memory, element ↔ synthesized frame):
+      // upload into the existing texture instead of deleting / creating one per frame
+      gl.bindTexture(gl.TEXTURE_2D, entry.tex)
+      try { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src as TexImageSource) } catch { return null }
+      entry.src = src
       if (isVideo) this.markUploaded(key, src as HTMLVideoElement)
     } else {
       gl.bindTexture(gl.TEXTURE_2D, entry.tex)

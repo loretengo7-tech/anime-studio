@@ -8,6 +8,7 @@
  */
 import type { Clip, ProjectDoc, Track, PrecompClip } from './types'
 import { precompInnerTime } from './speed'
+import { mediaManager } from '../media/mediaManager'
 
 const cache = new WeakMap<ProjectDoc, ProjectDoc>()
 
@@ -40,6 +41,7 @@ export function flattenForMedia(doc: ProjectDoc): ProjectDoc {
       tracks.push(nt)
     }
     for (const c of pc.clips) {
+      if (c.kind === 'video') mediaManager.nestedIds.add(c.id)
       if (innerTime) {
         // retimed: inner media is driven by the map for the whole visible layer window
         if (c.kind === 'precomp') { walk(c as PrecompClip, offset + c.start, winStart, winEnd, muted || !!c.muted, depth + 1, innerTime); continue }

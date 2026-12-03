@@ -11,10 +11,11 @@ import { ofxPending, ofxPrepare } from './ofx'
 import type { ProjectDoc, VideoClip } from './types'
 import { projectDuration } from './types'
 import { Compositor, setCompositorFps } from './compositor'
-import { clipSourceTime, clipAverageSpeed } from './speed'
+import { clipSourceTime, clipAverageSpeed, clipInstantSpeed } from './speed'
 import { audioEngine } from './audio'
 import { mediaManager } from '../media/mediaManager'
 import { flattenForMedia } from './precomp'
+import { ensureInterpSessions, hasSmoothInterp, disposeAllInterpSessions, setInterpOutputMax } from './interpolation'
 
 export interface PlaybackState {
   playing: boolean
@@ -75,11 +76,26 @@ class PlaybackEngine {
       setCompositorFps(doc.composition.fps)
     }
     if (old && doc && old.id !== doc.id) {
-      // project switch: release all media elements
+      // project switch: release all media elements and the slow-mo frames of the old project
       mediaManager.dispose()
       this.compositor.disposeAllTextures()
+      disposeAllInterpSessions()
+    }
+    // smooth slow-mo saved in the project: (re)build the sessions in the background — after a
+    // reload or when the project is opened again they come back by themselves
+    if (doc && hasSmoothInterp(doc)) ensureInterpSessions(doc)
+  }
+
+  constructor() {
+    setInterpOutputMax(this.outMaxFor(this.previewQuality))
+    if (typeof window !== 'undefined') {
+      // a slow-mo session became ready: frames cached before it came from the decoder → re-render
+      window.addEventListener('as-interp-ready', () => { this.clearCache(); this.rDoc = null })
     }
   }
+
+  /** synthesized slow-mo frames: as big as the preview can show (the export asks for full size) */
+  private outMaxFor(q: 'quarter' | 'half' | 'full') { return q === 'quarter' ? 720 : q === 'half' ? 1440 : 4096 }
 
   subscribe(fn: Listener): () => void {
     this.listeners.add(fn)
@@ -246,6 +262,9 @@ class PlaybackEngine {
         this.captureFrame(compFrame, canvas)
       }
     }
+    // AE "Cache Frames When Idle": while paused, render the frames ahead of the playhead into the
+    // RAM cache so the next play is real-time from memory whatever the effects cost
+    if (!this.state.playing) this.idleCache(doc, canvas, compFrame, nowT)
     // mobile memory guard: every ~2s release GPU textures of clips far from the playhead
     const nowMs = now0()
     if (nowMs - this.lastTrim > 2000) {
@@ -271,6 +290,56 @@ class PlaybackEngine {
   }
 
   fpsMeasured = 0
+
+  // ================= idle caching =================
+  idleCaching = true
+  private idleBlocked = new Set<number>()
+  private idleBlockedDoc: ProjectDoc | null = null
+
+  /** Can frame `t` be rendered right now without seeking a decoder (all footage served from memory)? */
+  private idleRenderable(doc: ProjectDoc, t: number): boolean {
+    const md = flattenForMedia(doc)
+    for (const c of md.clips) {
+      if (c.kind !== 'video' || t < c.start || t >= c.start + c.duration) continue
+      const vc = c as VideoClip
+      if (!mediaManager.synthesisCovers?.(vc, clipSourceTime(vc, t - c.start))) return false
+    }
+    return true
+  }
+
+  private idleCache(doc: ProjectDoc, canvas: HTMLCanvasElement, curFrame: number, nowT: number) {
+    if (!this.idleCaching || !this.cacheEnabled || this.ramBuilding || this.compareMode) return
+    if (nowT - this.rChanged < 450 || this.seekInFlight.size > 0 || ofxPending()) return
+    // only while the frame on screen is itself cached (it is shown from the overlay meanwhile)
+    const curBmp = this.cache.get(curFrame)
+    if (!curBmp) return
+    if (this.idleBlockedDoc !== doc) { this.idleBlocked.clear(); this.idleBlockedDoc = doc }
+    const fps = Math.max(1, doc.composition.fps)
+    const f0 = Math.floor((this.state.inPoint ?? 0) * fps + 1e-6)
+    const f1 = Math.max(f0 + 1, Math.ceil((this.state.outPoint ?? projectDuration(doc)) * fps - 1e-6))
+    const n = f1 - f0
+    const deadline = now0() + 9
+    let drew = false
+    let scanned = 0
+    let f = Math.min(f1 - 1, Math.max(f0, curFrame))
+    while (now0() < deadline && scanned < n) {
+      if (this.cache.has(f) || this.idleBlocked.has(f)) { f = f + 1 >= f1 ? f0 : f + 1; scanned++; continue }
+      const bytes = canvas.width * canvas.height * 4
+      if (this.cacheBytes + bytes > this.cacheBudget) break
+      const t = f / fps
+      if (!this.idleRenderable(doc, t)) { this.idleBlocked.add(f); f = f + 1 >= f1 ? f0 : f + 1; scanned++; continue }
+      this.compositor.render(doc, mediaManager, { time: t, bypassEffects: false })
+      this.captureFrame(f, canvas)
+      drew = true
+      f = f + 1 >= f1 ? f0 : f + 1
+      scanned++
+    }
+    if (drew) {
+      // the WebGL canvas now holds another frame: show the playhead frame from RAM
+      this.enterCachedMode()
+      this.drawCached(curBmp)
+    }
+  }
 
   // ================= RAM preview (frame cache) =================
   /** comp frame index → rendered frame at preview resolution */
@@ -346,6 +415,7 @@ class PlaybackEngine {
     const md = flattenForMedia(doc)
     for (const c of md.clips) {
       if (c.kind !== 'video' || t < c.start || t >= c.start + c.duration) continue
+      if (mediaManager.synthesisCovers?.(c as VideoClip, clipSourceTime(c as VideoClip, t - c.start))) continue
       const el = mediaManager.getElement(c as VideoClip)
       if (!el || el.readyState < 2 || el.seeking) return false
     }
@@ -428,10 +498,12 @@ class PlaybackEngine {
         const seeks: Promise<unknown>[] = []
         for (const c of md.clips) {
           if (c.kind !== 'video' || t < c.start || t >= c.start + c.duration) continue
+          const st = clipSourceTime(c as VideoClip, t - c.start)
+          if (mediaManager.synthesisCovers?.(c as VideoClip, st)) continue // served from memory
           const el = mediaManager.getElement(c as VideoClip)
           if (!el) continue
           if (!el.paused) el.pause()
-          seeks.push(mediaManager.seek(el, clipSourceTime(c as VideoClip, t - c.start), { exact: true, capMs: 1500 }))
+          seeks.push(mediaManager.seek(el, st, { exact: true, capMs: 1500 }))
         }
         await Promise.all(seeks)
         if (!this.compareMode) await ofxPrepare(doc, t, mediaManager)
@@ -486,10 +558,24 @@ class PlaybackEngine {
         // never ask for a time past the source's end (hold the last frame, AE-style)
         const srcTime = Number.isFinite(el.duration) && el.duration > 0 ? Math.min(rawSrc, Math.max(0, el.duration - 0.02)) : rawSrc
         const avg = clipAverageSpeed(vc)
-        const isNativeRate = !vc.timeRemap && !(vc as unknown as { __map?: unknown }).__map && !vc.reverse && avg >= 0.25 && avg <= 4
+        let isNativeRate = !vc.timeRemap && !(vc as unknown as { __map?: unknown }).__map && !vc.reverse && avg >= 0.25 && avg <= 4
+        let rate = avg
+        if (!isNativeRate && playing && !vc.reverse) {
+          // a LINEAR time remap / Twixtor speed (the 2-key slow-mo routine) is a constant speed:
+          // let the decoder play it natively at that rate — every real frame, no seek storm
+          const s1 = clipInstantSpeed(vc, local)
+          const s2 = clipInstantSpeed(vc, Math.min(Math.max(0, vc.duration - 0.03), local + 0.1))
+          if (s1 >= 0.0625 && s1 <= 4 && Math.abs(s1 - s2) <= 0.02 * s1) { isNativeRate = true; rate = s1 }
+        }
         const playBlocked = el.dataset.playBlocked === '1'
+        // slow-mo served from memory (every real frame decoded once + optical-flow in-betweens):
+        // the decoder is not needed — never seek it while playing
+        if (mediaManager.synthesisCovers?.(vc, srcTime)) {
+          if (!el.paused) el.pause()
+          continue
+        }
         if (playing && isNativeRate && !track.locked && !playBlocked) {
-          void mediaManager.playAt(el, srcTime, avg * this.state.rate)
+          void mediaManager.playAt(el, srcTime, rate * this.state.rate)
         } else {
           // seek-based (paused, scrubbing, remapped, reversed, extreme speed, or play() blocked)
           if (!playing && !el.paused) el.pause()
@@ -557,6 +643,7 @@ class PlaybackEngine {
 
   setQuality(q: 'quarter' | 'half' | 'full') {
     this.previewQuality = q
+    setInterpOutputMax(this.outMaxFor(q))
     const canvas = (this.compositor as unknown as { canvas: HTMLCanvasElement | null }).canvas
     if (canvas && this.doc) {
       this.syncCanvasSize(canvas)

@@ -326,7 +326,9 @@ export async function directReplace(
   onProgress('Armando el timeline…', 0.9)
   let doc = createDefaultProject(`${spec.name} · Reemplazo directo`)
   const W = Math.max(16, Math.round(a.width / 2) * 2), H = Math.max(16, Math.round(a.height / 2) * 2)
-  const fps = Math.round(a.fps) || 30
+  // 60 fps comp: the slow-mo is interpolated, so the edit can be as fluid as the screen
+  // (a 30 fps template made the viewer show only 30 distinct frames per second)
+  const fps = Math.max(60, Math.round(a.fps) || 30)
   doc.composition = { width: W, height: H, fps, duration: a.duration, background: '#000000' }
   const tr = (kind: Track['kind'], name: string, height = 56): Track => ({ id: uid('track'), kind, name, locked: false, visible: true, muted: false, height })
   const tClips = tr('video', 'Clips', 64), tMusic = tr('audio', 'Music', 56)
@@ -402,11 +404,14 @@ export async function directReplace(
         const twId = uid('comp'), outerId = uid('comp')
         const inner = tr('video', asset.name, 64), mid = tr('video', `Precomp ${pcCount} (Twixtor)`, 64)
         const tw: Effect = { id: uid('fx'), type: 'twixtor', enabled: true, params: { ...defaultParams('twixtor'), interp: 2, vectors: 3, smartBlend: 1, speed: +(100 / kSlow).toFixed(3), inputFps: 0 }, paramKeyframes: {} }
+        // the window this shot really uses: every real frame of it is decoded once and the
+        // in-betweens come from optical flow (saved with the project, rebuilt on open)
+        const win = { from: +Math.max(0, src0 - 0.05).toFixed(4), to: +Math.min(asset.duration || 1e9, src0 + srcLen + 0.05).toFixed(4), fps: asset.fps || 60, quality: 'balanced' as const }
         pcs.push({
           id: twId, name: `Precomp ${pcCount} (Twixtor)`,
           composition: { width: W, height: H, fps: asset.fps, duration: D, background: '#000000' },
           tracks: [inner],
-          clips: [{ ...makeClipBase(inner.id, asset.name, 0, D), kind: 'video', assetId: asset.id, inPoint: 0, tracking: null, trackingTarget: null, timeRemap: null, effects: [tw], label: defaultLabel('video') } as unknown as Clip],
+          clips: [{ ...makeClipBase(inner.id, asset.name, 0, D), kind: 'video', assetId: asset.id, inPoint: 0, tracking: null, trackingTarget: null, timeRemap: null, effects: [tw], label: defaultLabel('video'), smoothInterp: win } as unknown as Clip],
         })
         pcs.push({
           id: outerId, name: `Precomp ${pcCount}`,
@@ -415,7 +420,7 @@ export async function directReplace(
           clips: [{ ...makeClipBase(mid.id, `Precomp ${pcCount} (Twixtor)`, 0, D), kind: 'precomp', precompId: twId, label: 15 } as Clip],
         })
         pcId = outerId
-        interp.push({ clipId: (pcs.find(x => x.id === twId)!.clips[0]).id, from: Math.max(0, src0 - 0.05), to: Math.min(asset.duration || 1e9, src0 + srcLen + 0.05), fps: asset.fps || 60 })
+        interp.push({ clipId: (pcs.find(x => x.id === twId)!.clips[0]).id, from: win.from, to: win.to, fps: win.fps })
       }
       layer = { ...base, name: pcs.find(x => x.id === pcId)!.name, kind: 'precomp', precompId: pcId, label: 15 } as Clip
       // Time Remap in the slowed time: the editor stretches / squeezes these keys to choose how long it lasts
@@ -462,10 +467,17 @@ export async function directReplace(
     for (const c of tpl.clips) if (keep.some(t => t.id === c.trackId)) doc.clips.push(c)
     const tCam = tr('video', 'Cámara (template)', 36)
     let camUsed = false
+    // the template's motion blur (shakes are blurred along the move) and its shutter
+    if (tpl.composition.motionBlur) { doc.composition.motionBlur = true; if (tpl.composition.shutterAngle) doc.composition.shutterAngle = tpl.composition.shutterAngle }
     for (const slot of tpl.clips.filter(c => c.templateSlot)) {
       const layer = layerOf.get(slot.templateSlot!.index)
       if (!layer) continue
       layer.effects = [...(layer.effects ?? []), ...slot.effects.map(e => ({ ...e, id: uid('fx') }))]
+      // everything else the slot carries: motion blur switch, blend mode, opacity & effect keys
+      if (slot.motionBlur) layer.motionBlur = true
+      if (slot.blendMode && slot.blendMode !== 'normal') layer.blendMode = slot.blendMode
+      const rest = slot.keyframes.filter(k => !['x', 'y', 'scale', 'rotation', 'remap'].includes(k.property) && k.keyframes.length)
+      if (rest.length) layer.keyframes = [...(layer.keyframes ?? []).filter(k => !rest.some(r => r.property === k.property)), ...rest]
       const cam = slot.keyframes.filter(k => ['x', 'y', 'scale', 'rotation'].includes(k.property) && k.keyframes.length)
       if (cam.length) {
         const nul = { ...makeClipBase(tCam.id, `Cámara ${slot.templateSlot!.index + 1}`, slot.start, slot.duration), kind: 'null', keyframes: cam, label: defaultLabel('null') } as unknown as Clip

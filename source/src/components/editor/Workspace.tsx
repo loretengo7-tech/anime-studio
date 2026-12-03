@@ -43,6 +43,7 @@ import {
   Crosshair, Puzzle, PanelLeftClose, PanelRightClose, PanelLeftOpen, PanelRightOpen,
 } from 'lucide-react'
 import type { PanelKind } from './panelRegistry'
+import type { ProjectDoc, VideoClip, SmoothInterpMarker } from '@/lib/engine/types'
 import { STATIC_MODE, restoreLocalAssets } from '@/lib/media/staticMode'
 import { recoverAutosave } from '@/lib/store/editorStore'
 import { restoreCustomFonts } from '@/lib/media/fonts'
@@ -141,6 +142,11 @@ export function Workspace() {
       templates: () => import('@/lib/ai/editTemplate'),
       enhance: () => import('@/lib/engine/enhance'),
       interp: () => import('@/lib/engine/interpolation'),
+      direct: () => import('@/lib/ai/directReplace'),
+      home: () => import('./HomeScreen'),
+      exporter: () => import('@/lib/engine/exporter'),
+      match: () => import('@/lib/ai/templateMatch'),
+      importFiles: (files: File[]) => import('./ae/aeActions').then(m => m.importFiles(files)),
       mediaManager,
     }
     setReady(true)
@@ -194,6 +200,27 @@ export function Workspace() {
   useEffect(() => {
     if (ready) playbackEngine.setDoc(preview ? preview.draft : doc)
   }, [doc, preview, ready])
+
+  // smooth slow-mo built by hand (Speed panel, Twixtor vectors): save its window in the project
+  // so the session is rebuilt when the project is opened again / after a reload
+  useEffect(() => {
+    const setMarker = (id: string, m: SmoothInterpMarker | null) => {
+      const st = useEditorStore.getState()
+      const find = (d: ProjectDoc) => [...d.clips, ...(d.precomps ?? []).flatMap(p => p.clips)].find(c => c.id === id && c.kind === 'video') as VideoClip | undefined
+      const cur = find(st.doc)
+      if (!cur || (!m && !cur.smoothInterp)) return
+      if (m && cur.smoothInterp && Math.abs(cur.smoothInterp.from - m.from) < 1e-3 && Math.abs(cur.smoothInterp.to - m.to) < 1e-3) return
+      st.mutate(d => { const c = find(d); if (!c) return; if (m) c.smoothInterp = m; else delete c.smoothInterp }, m ? 'Smooth slow-mo' : 'Smooth slow-mo off')
+    }
+    const onBuilt = (e: Event) => {
+      const d = (e as CustomEvent).detail as { clipId: string; from: number; to: number; fps: number; quality: SmoothInterpMarker['quality'] }
+      setMarker(d.clipId, { from: +d.from.toFixed(4), to: +d.to.toFixed(4), fps: d.fps, quality: d.quality })
+    }
+    const onRemoved = (e: Event) => setMarker(((e as CustomEvent).detail as { clipId: string }).clipId, null)
+    window.addEventListener('as-interp-built', onBuilt)
+    window.addEventListener('as-interp-removed', onRemoved)
+    return () => { window.removeEventListener('as-interp-built', onBuilt); window.removeEventListener('as-interp-removed', onRemoved) }
+  }, [])
 
   // ---- global keyboard shortcuts (tablet/phone with keyboard; desktop uses AEWorkspace's AE set) ----
   useEffect(() => {

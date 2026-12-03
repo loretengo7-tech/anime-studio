@@ -153,7 +153,7 @@ export function SpeedPanel() {
     const vc = clip as VideoClip
     const existing = getInterpSession(vc.id)
     if (existing) {
-      disposeInterpSession(vc.id)
+      disposeInterpSession(vc.id, true)
       setInterpMsg('')
       toast({ kind: 'info', title: 'Interpolation disabled for this clip' })
       return

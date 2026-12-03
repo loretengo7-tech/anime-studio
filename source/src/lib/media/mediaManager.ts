@@ -38,6 +38,25 @@ class MediaManagerImpl implements SourceProvider {
    * reach the preview and the export pipeline.
    */
   synthesisHook: ((clip: VideoClip, sourceTime: number) => TextureSource | null) | null = null
+  /**
+   * True when the interpolation engine serves this clip at this source time from memory:
+   * the playback / export engines then leave its <video> alone (no seeks while playing).
+   */
+  synthesisCovers: ((clip: VideoClip, sourceTime: number) => boolean) | null = null
+
+  /**
+   * Ids of clips that live inside pre-comps (filled by flattenForMedia). The nested render passes
+   * the inner clip (pre-comp time) and the playback engine its flattened copy (main time): both
+   * must resolve to ONE decoder, so these are keyed by id instead of the "sync:" start/in key.
+   */
+  nestedIds = new Set<string>()
+
+  /** Playable URL of an asset (local proxy first). */
+  urlOf(assetId: string): string | null {
+    const a = this.assets.get(assetId)
+    if (!a) return null
+    return this.proxyOverrides.get(assetId) || a.proxyUrl || a.url || null
+  }
 
   setAudioContext(ctx: AudioContext | null) {
     this.audioCtx = ctx
@@ -90,7 +109,13 @@ class MediaManagerImpl implements SourceProvider {
    * Each used to open its own <video>: 5 duplicates = 5 decoders → choppy preview.
    */
   decoderKey(clip: VideoClip): string {
-    if (clip.timeRemap || clip.reverse) return clip.id
+    // non-linear time (remap keys, Twixtor, a clip flattened out of a retimed pre-comp): its own
+    // decoder, keyed by the clip id. The flattened copy keeps the inner clip's id, so the nested
+    // render and the playback engine now drive the SAME element (before, the flattened copy got a
+    // "sync:" key from its shifted start and the nested render read a different, never-seeked one).
+    if (clip.timeRemap || clip.reverse || (clip as { __map?: unknown }).__map || this.nestedIds.has(clip.id)
+      || clip.keyframes?.some(k => k.property === 'remap' && k.keyframes.length > 0)
+      || clip.effects?.some(e => e.type === 'twixtor' && e.enabled)) return clip.id
     const sp = clip.speed || 1
     return `sync:${(clip.start - (clip.inPoint ?? 0) / sp).toFixed(3)}:${sp.toFixed(4)}`
   }
@@ -413,6 +438,72 @@ export function mediaKindOf(file: File): 'video' | 'audio' | 'image' {
 }
 
 /** Real source frame rate (24…240) from presented-frame timestamps. */
+const COMMON_FPS = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 90, 100, 119.88, 120, 144, 165, 180, 200, 240]
+const snapFps = (fps: number) => COMMON_FPS.reduce((b, c) => Math.abs(c - fps) < Math.abs(b - fps) ? c : b, 30)
+
+/**
+ * Frame rate written in an MP4 / MOV container (video track: mdhd timescale + stts sample
+ * deltas). Exact and instant — the playback-based measurement depends on the screen
+ * presenting every frame and under load read a 120 fps clip as 48/60 fps.
+ * Only the box headers and the moov box are read (works for multi-GB files).
+ */
+export async function containerFps(file: Blob): Promise<number | null> {
+  const rd = async (a: number, b: number) => new DataView(await file.slice(a, b).arrayBuffer())
+  const type = (dv: DataView, o: number) => String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3))
+  // find the top-level moov box
+  let off = 0, moov: DataView | null = null
+  for (let guard = 0; off + 8 <= file.size && guard < 4096; guard++) {
+    const h = await rd(off, Math.min(file.size, off + 16))
+    let size = h.getUint32(0)
+    const t = type(h, 4)
+    let hdr = 8
+    if (size === 1) { size = Number(h.getBigUint64(8)); hdr = 16 } else if (size === 0) size = file.size - off
+    if (size < hdr) return null
+    if (t === 'moov') { if (size > 256 * 1024 * 1024) return null; moov = await rd(off + hdr, off + size); break }
+    off += size
+  }
+  if (!moov) return null
+  const m = moov
+  // walk children of [a, b)
+  const kids = (a: number, b: number): { t: string; s: number; e: number }[] => {
+    const out: { t: string; s: number; e: number }[] = []
+    let o = a
+    while (o + 8 <= b) {
+      let size = m.getUint32(o); const t = type(m, o + 4); let hdr = 8
+      if (size === 1) { size = Number(m.getBigUint64(o + 8)); hdr = 16 } else if (size === 0) size = b - o
+      if (size < hdr || o + size > b) break
+      out.push({ t, s: o + hdr, e: o + size })
+      o += size
+    }
+    return out
+  }
+  for (const trak of kids(0, m.byteLength).filter(k => k.t === 'trak')) {
+    const mdia = kids(trak.s, trak.e).find(k => k.t === 'mdia'); if (!mdia) continue
+    const mk = kids(mdia.s, mdia.e)
+    const hdlr = mk.find(k => k.t === 'hdlr'); if (!hdlr || type(m, hdlr.s + 8) !== 'vide') continue
+    const mdhd = mk.find(k => k.t === 'mdhd'); if (!mdhd) continue
+    const ver = m.getUint8(mdhd.s)
+    const timescale = m.getUint32(mdhd.s + (ver === 1 ? 20 : 12))
+    const minf = mk.find(k => k.t === 'minf'); if (!minf) continue
+    const stbl = kids(minf.s, minf.e).find(k => k.t === 'stbl'); if (!stbl) continue
+    const stts = kids(stbl.s, stbl.e).find(k => k.t === 'stts'); if (!stts) continue
+    const n = m.getUint32(stts.s + 4)
+    // the most common sample delta = one frame (VFR clips: the dominant rate)
+    let best = 0, bestCount = 0
+    for (let i = 0; i < n && stts.s + 8 + i * 8 + 8 <= stts.e; i++) {
+      const count = m.getUint32(stts.s + 8 + i * 8), delta = m.getUint32(stts.s + 12 + i * 8)
+      if (delta > 0 && count > bestCount) { bestCount = count; best = delta }
+    }
+    if (!timescale || !best) continue
+    const fps = timescale / best
+    if (fps < 1 || fps > 1000) continue
+    // keep exact NTSC rates; snap only near-misses
+    const snapped = snapFps(fps)
+    return Math.abs(snapped - fps) < 0.02 * fps ? snapped : +fps.toFixed(3)
+  }
+  return null
+}
+
 async function measureFps(el: HTMLVideoElement): Promise<number> {
   const v = el as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, md: { mediaTime: number }) => void) => number }
   if (typeof v.requestVideoFrameCallback !== 'function') return 30
@@ -434,8 +525,7 @@ async function measureFps(el: HTMLVideoElement): Promise<number> {
   if (d.length < 3) return 30
   d.sort((a, b) => a - b)
   const fps = 1 / d[0] // smallest step = one source frame (display may skip frames)
-  const common = [23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60, 90, 100, 119.88, 120, 144, 165, 180, 200, 240]
-  return common.reduce((b, c) => Math.abs(c - fps) < Math.abs(b - fps) ? c : b, 30)
+  return snapFps(fps)
 }
 
 export async function probeMediaFile(file: File): Promise<{ kind: 'video' | 'audio' | 'image'; duration: number; width: number; height: number; fps: number }> {
@@ -452,7 +542,10 @@ export async function probeMediaFile(file: File): Promise<{ kind: 'video' | 'aud
       })
       if (!el.videoWidth) throw new Error('decode error')
       let fps = 30
-      try { fps = await measureFps(el) } catch { /* keep default */ }
+      // container first (exact); the playback measurement only for other formats
+      const cf = /\.(mp4|m4v|mov|3gp|3g2)$/i.test(file.name) || /mp4|quicktime/.test(file.type) ? await containerFps(file).catch(() => null) : null
+      if (cf) fps = cf
+      else try { fps = await measureFps(el) } catch { /* keep default */ }
       return { kind: 'video', duration: el.duration || 0, width: el.videoWidth, height: el.videoHeight, fps }
     }
     if (kind === 'audio') {

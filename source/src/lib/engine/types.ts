@@ -261,6 +261,19 @@ export function defaultLabel(kind: ClipKind): number {
   }
 }
 
+/**
+ * Smooth slow-mo saved with the project: the source window whose real frames are decoded
+ * once and interpolated by optical flow. The session is rebuilt when the project opens.
+ */
+export interface SmoothInterpMarker {
+  /** source seconds */
+  from: number
+  to: number
+  /** the clip's real frame rate */
+  fps: number
+  quality?: 'fast' | 'balanced' | 'quality'
+}
+
 export interface VideoClip extends ClipBase {
   kind: 'video'
   assetId: string
@@ -269,6 +282,8 @@ export interface VideoClip extends ClipBase {
   /** Cached motion-tracking data (comp-space positions). */
   tracking: TrackPoint[] | null
   trackingTarget: string | null // property to drive, e.g. "x,y"
+  /** Smooth slow-mo (optical-flow in-betweens from every real frame of this window). */
+  smoothInterp?: SmoothInterpMarker
 }
 
 export interface AudioClip extends ClipBase {

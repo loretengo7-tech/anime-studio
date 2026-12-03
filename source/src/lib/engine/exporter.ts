@@ -97,6 +97,23 @@ export async function exportComposition(
 ): Promise<ExportResult> {
   // always render the MAIN comp, even if a pre-comp is open in the editor
   doc = rootView(doc)
+  // slow-mo in-betweens at full size for the file (the preview asks for smaller ones)
+  const { setInterpOutputMax, getInterpOutputMax } = await import('./interpolation')
+  const prevOut = getInterpOutputMax()
+  setInterpOutputMax(Math.max(settings.width, settings.height) * 1.5)
+  try {
+    return await exportCompositionInner(doc, settings, onProgress, isCancelled)
+  } finally {
+    setInterpOutputMax(prevOut)
+  }
+}
+
+async function exportCompositionInner(
+  doc: ProjectDoc,
+  settings: ExportSettings,
+  onProgress: (p: ExportProgress) => void,
+  isCancelled: () => boolean
+): Promise<ExportResult> {
   const duration = projectDuration(doc)
   const notes: string[] = []
   // NOTE: the precise engine mixes audio in an OfflineAudioContext which does
@@ -545,6 +562,41 @@ async function mixAudioOffline(doc: ProjectDoc, duration: number, sampleRate: nu
 }
 
 /** Seek every active video element to its exact source time for frame t. */
+/**
+ * Render single frames exactly as the export does (same compositor path, exact decoder seeks,
+ * full-size slow-mo in-betweens) — for analysis (template compare/correct loop), not encoding.
+ * `onFrame` gets the render canvas, valid only during the call.
+ */
+export async function renderFrames(
+  doc: ProjectDoc, times: number[], width: number, height: number,
+  onFrame: (i: number, canvas: HTMLCanvasElement) => void | Promise<void>,
+  isCancelled: () => boolean = () => false,
+): Promise<void> {
+  doc = rootView(doc)
+  const { setInterpOutputMax, getInterpOutputMax } = await import('./interpolation')
+  const prevOut = getInterpOutputMax()
+  setInterpOutputMax(Math.max(width, height) * 1.5)
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const compositor = new Compositor()
+  compositor.attach(canvas, true)
+  compositor.resize()
+  try {
+    await prewarmVideoElements(doc, () => { }, isCancelled)
+    for (let i = 0; i < times.length; i++) {
+      if (isCancelled()) throw new Error('Cancelled')
+      await seekAllForRender(doc, times[i])
+      await ofxPrepare(doc, times[i], mediaManager)
+      compositor.render(doc, mediaManager, { time: times[i] })
+      await onFrame(i, canvas)
+    }
+  } finally {
+    compositor.destroy()
+    setInterpOutputMax(prevOut)
+  }
+}
+
 async function seekAllForRender(doc: ProjectDoc, t: number): Promise<void> {
   doc = flattenForMedia(doc)
   const seeks: Promise<void>[] = []
@@ -552,9 +604,11 @@ async function seekAllForRender(doc: ProjectDoc, t: number): Promise<void> {
     if (clip.kind !== 'video') continue
     if (t < clip.start || t >= clip.start + clip.duration) continue
     const vc = clip as VideoClip
+    const st = clipSourceTime(vc, t - vc.start)
+    // slow-mo served from memory (real frames + optical-flow in-betweens): no decoder seek
+    if (mediaManager.synthesisCovers?.(vc, st)) continue
     const el = mediaManager.getElement(vc)
     if (!el) continue
-    const st = clipSourceTime(vc, t - vc.start)
     seeks.push(mediaManager.seek(el, st, { exact: true }))
   }
   await Promise.all(seeks)

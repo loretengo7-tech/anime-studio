@@ -13,10 +13,10 @@ import {
 } from '@/lib/ai/editTemplate'
 import { importFiles } from './ae/aeActions'
 import { directReplace, copyColorToLayers, HIGH_FPS } from '@/lib/ai/directReplace'
+import type { MatchReport } from '@/lib/ai/templateMatch'
 import { useAccount } from '@/lib/account/account'
 import { mediaManager } from '@/lib/media/mediaManager'
 import { playbackEngine } from '@/lib/engine/playback'
-import type { VideoClip } from '@/lib/engine/types'
 import { Wand2, Loader2, Upload, Shuffle, Eraser, Sparkles, Trash2, Film , Square } from 'lucide-react'
 
 /** Measured camera of one shot, in words (what the editor will rebuild). */
@@ -92,6 +92,7 @@ function AITemplatesInner() {
   const [cc, setCC] = useState(false)
   const [ccAmt, setCcAmt] = useState(0.8)
   const [warns, setWarns] = useState<string[]>([])
+  const [match, setMatch] = useState<MatchReport | null>(null)
   const direct = async (spec: TemplateSpec, analysis: Omit<EditAnalysis, 'frames'> & { frames?: EditAnalysis['frames'] }, refAsset: AssetMeta) => {
     const clipsIn = useEditorStore.getState().doc.assets.filter(x => (x.kind === 'video' || x.kind === 'image') && !x.missingPath && x.id !== refAsset.id && !refInDoc.has(x.id))
     if (!clipsIn.length) { toast({ kind: 'error', title: 'Importá tus clips primero', detail: 'Arrastralos a la app; el template no se agrega al timeline.' }); return }
@@ -102,16 +103,18 @@ function AITemplatesInner() {
       const { openProjectDoc } = await import('./HomeScreen')
       await openProjectDoc(r.doc)
       setWarns(r.warnings)
-      // smooth slow-mo: optical-flow in-betweens for every slowed clip (Twixtor-like), in the background
-      void (async () => {
-        const { buildInterpSession } = await import('@/lib/engine/interpolation')
-        for (const j of r.interp) {
-          const c = (r.doc.precomps ?? []).flatMap(p => p.clips).find(x => x.id === j.clipId)
-          if (!c) continue
-          try { await buildInterpSession({ ...(c as VideoClip), inPoint: j.from }, j.to - j.from, j.fps, undefined, 'balanced') } catch (e) { console.warn('interp', e) }
-          playbackEngine.clearCache()
-        }
-      })()
+      // compare & correct: render with the export compositor, measure every scene against the
+      // template (colour, camera, flashes, blur, glow, aberration) and tune until they match
+      setMatch(null)
+      try {
+        const { matchTemplate } = await import('@/lib/ai/templateMatch')
+        const m = await matchTemplate(useEditorStore.getState().doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase, progress }))
+        useEditorStore.getState().replaceDoc(m.doc, true)
+        playbackEngine.clearCache()
+        setMatch(m.report)
+      } catch (e) { setWarns(w => [...w, 'Comparación con el template: ' + (e instanceof Error ? e.message : String(e))]) }
+      // smooth slow-mo: every slowed clip carries its window (smoothInterp): opening the project
+      // decodes its real frames once and builds the optical flow in the background (also after a reload)
       const hi = clipsIn.filter(x => (x.fps || 0) >= HIGH_FPS).length
       toast({ kind: 'success', title: 'Reemplazo directo listo', detail: `${r.scenes} escenas · ${r.precomps} precomp(s) con Twixtor${hi ? '' : ' (ningún clip de 120 fps+)'}${r.warnings.length ? ' · revisá los avisos' : ''}` })
     } catch (e) {
@@ -142,6 +145,28 @@ function AITemplatesInner() {
       <button className="gbtn w-full py-1.5 flex items-center justify-center gap-1.5" onClick={importClips}><Upload size={13} /> Importar mis clips…</button>
       <button className="gbtn gbtn-accent w-full py-2 flex items-center justify-center gap-1.5 font-semibold" disabled={!!busy} onClick={onGo}><Wand2 size={14} /> Armar con mis clips</button>
       {warns.map((w, i) => <div key={i} className="text-[11px] text-amber-300 leading-4">⚠ {w}</div>)}
+      {match && (
+        <div className="rounded border border-zinc-700 p-1.5 space-y-1">
+          <div className="text-[11px] text-zinc-300 font-semibold">Comparación con el template {match.passAll ? '✓' : ''} <span className="font-normal text-zinc-500">· {match.iterations} pasada(s) · {(match.ms / 1000).toFixed(1)} s</span></div>
+          {match.scenes.map(sc => (
+            <details key={sc.i} className="text-[11px]">
+              <summary className={sc.pass ? 'text-emerald-300 cursor-pointer' : 'text-amber-300 cursor-pointer'}>
+                Escena {sc.i + 1} ({sc.start.toFixed(2)}–{sc.end.toFixed(2)} s): {sc.before} → {sc.after} {sc.pass ? '✓' : '⚠'}
+              </summary>
+              <table className="w-full text-[10px] text-zinc-400 mt-0.5">
+                <tbody>
+                  {sc.metrics.map(m => (
+                    <tr key={m.key} className={m.ok ? '' : 'text-amber-300'}>
+                      <td>{m.label}</td><td className="text-right">{m.ref.toFixed(3)}</td><td className="text-right">{m.before.toFixed(3)}</td><td className="text-right">{m.after.toFixed(3)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {sc.actions.length > 0 && <div className="text-[10px] text-zinc-500 leading-4">{sc.actions.slice(-6).join(' · ')}</div>}
+            </details>
+          ))}
+        </div>
+      )}
     </div>
   )
   const clear = () => { const s = useEditorStore.getState(); s.replaceDoc(clearTemplate(s.doc), true); playbackEngine.clearCache() }
