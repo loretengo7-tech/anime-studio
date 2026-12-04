@@ -130,7 +130,7 @@ const RSMB_FX: PackEffect = {
   def: {
     type: 'pro_rsmb', name: 'RSMB Pixel Motion Blur', category: 'stylize', heavy: true,
     description: 'ReelSmart Motion Blur style: measures how every pixel moves from the previous frame (optical flow) and blurs along it — real motion blur on footage, anime and whole comps (use it on an adjustment layer). Needs consecutive frames: shows while playing and in the export.',
-    params: [P('amount', 'Blur Amount', 0, 2, 0.01, 0.5), P('samples', 'Quality (samples)', 4, 64, 1, 16), P('sensitivity', 'Motion Sensitivity', 0, 100, 1, 50), P('maxblur', 'Max Blur (px)', 0, 400, 1, 200)],
+    params: [P('amount', 'Blur Amount', 0, 1000, 1, 50), P('samples', 'Shutter Angle', 0, 360, 1, 180), P('sensitivity', 'Motion Sensitivity', 0, 100, 1, 50), P('maxblur', 'Max Blur (px)', 0, 1000, 1, 100)],
   },
   passes: [
     { input: 'orig', aux: 'hist', scale: 1 / 16, fs: RSMB_PACK },
