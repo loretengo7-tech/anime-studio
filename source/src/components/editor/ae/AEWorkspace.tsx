@@ -636,7 +636,9 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
       setTimeout(() => moveTab(`ext:${key}`, side), 0) // after the store lists it as docked
     }
     window.addEventListener('as-dock-ext', h)
-    return () => window.removeEventListener('as-dock-ext', h)
+    const od = (e: Event) => setDialog((e as CustomEvent<string>).detail as never)
+    window.addEventListener('as-open-dialog', od)
+    return () => { window.removeEventListener('as-dock-ext', h); window.removeEventListener('as-open-dialog', od) }
   })
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string; side: 'left' | 'right' } | null>(null)
   const activeJob = jobs.find(j => j.status === 'running')

@@ -179,6 +179,8 @@ const TRANSFORM_SPECS: PropSpec[] = [
   { name: 'Rotation', matchName: 'ADBE Rotate Z', dims: [{ p: 'rotation', mul: 1 }], vt: PropertyValueType.OneD, spatial: false, exprKey: 'rotation' },
   { name: 'Opacity', matchName: 'ADBE Opacity', dims: [{ p: 'opacity', mul: 100 }], vt: PropertyValueType.OneD, spatial: false, exprKey: 'opacity' },
 ]
+/** Layer > Time > Time Remap (keys in source seconds) */
+const TIME_REMAP_SPEC: PropSpec = { name: 'Time Remap', matchName: 'ADBE Time Remapping', dims: [{ p: 'remap', mul: 1 }], vt: PropertyValueType.OneD, spatial: false }
 
 const EPS = 1e-4
 
@@ -614,10 +616,14 @@ export class AELayer {
     if (q === 1 || q === 'Transform' || q === 'ADBE Transform Group' || q === 'transform') return this.transformGroup()
     if (q === 2 || q === 'Effects' || q === 'ADBE Effect Parade' || q === 'effect') return this.effectsGroup()
     if (q === 3 || q === 'Marker' || q === 'ADBE Marker') return this.markerProp()
+    if (q === 'ADBE Time Remapping' || q === 'Time Remap' || q === 'timeRemap') return this.timeRemapProp()
     // AE shortcut lookups: layer.property("Position") works too
     return this.transformGroup().property(q as string)
   }
   get transform() { return this.transformGroup() }
+  private timeRemapProp = (): AEProperty => new AEProperty(this.clipId, TIME_REMAP_SPEC, new AEPropertyGroup('Time', 'ADBE Time Group', this, 4, () => []), 1)
+  get timeRemap() { return this.timeRemapProp() }
+  get timeRemapEnabled() { return this.timeRemapProp().numKeys > 0 }
   get Effects() { return this.effectsGroup() }
   get effect() { return this.effectsGroup() }
   get position() { return this.transformGroup().property('Position') }
@@ -628,6 +634,7 @@ export class AELayer {
   get marker() { return this.markerProp() }
   get selectedProperties(): (AEProperty | AEPropertyGroup)[] {
     const out: (AEProperty | AEPropertyGroup)[] = []
+    { const tr = this.timeRemapProp(); if (tr.numKeys > 0 && tr.selected) out.push(tr) }
     for (const g of [this.transformGroup(), this.effectsGroup()]) {
       const walk = (grp: AEPropertyGroup) => {
         for (let i = 1; i <= grp.numProperties; i++) {
@@ -716,7 +723,9 @@ export class CompItem {
   get time() { return playbackEngine.currentTime }
   set time(t: number) { playbackEngine.seek(Number(t)) }
   get workAreaStart() { return playbackEngine.state.inPoint ?? 0 }
+  set workAreaStart(v: number) { const d = this.workAreaDuration; playbackEngine.state.inPoint = Math.max(0, Number(v)); playbackEngine.state.outPoint = Math.max(0, Number(v)) + d }
   get workAreaDuration() { return (playbackEngine.state.outPoint ?? comp().duration) - (playbackEngine.state.inPoint ?? 0) }
+  set workAreaDuration(v: number) { playbackEngine.state.outPoint = (playbackEngine.state.inPoint ?? 0) + Math.max(0, Number(v)) }
   get bgColor() { return [0, 0, 0] }
   get motionBlur() { return comp().motionBlur !== false }
   set motionBlur(v: boolean) { hostSession.w().composition.motionBlur = !!v }
@@ -789,6 +798,14 @@ function projectApi() {
     },
     importPlaceholder(name: string) { return new PendingFootage(name, {}) },
     get rootFolder() { return { name: 'Root', numItems: 0, items: [] } },
+    /** Render Queue: adding a comp opens AnimeStudio's export window (its work area is the range) */
+    get renderQueue() {
+      return {
+        numItems: 0,
+        items: { length: 0, add: (c: unknown) => { setTimeout(() => window.dispatchEvent(new CustomEvent('as-open-dialog', { detail: 'export' })), 0); return { comp: c, outputModules: [] } } },
+        render() { window.dispatchEvent(new CustomEvent('as-open-dialog', { detail: 'export' })) },
+      }
+    },
     activeComp: undefined,
     get bitsPerChannel() { return 8 },
   }
