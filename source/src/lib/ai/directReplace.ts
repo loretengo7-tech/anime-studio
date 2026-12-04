@@ -21,6 +21,11 @@ import { askClaude } from './aiClient'
 export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean }
 export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; scenes: number }
 type Progress = (phase: string, p: number) => void
+/** live step for the "AI building" animation: what was just done, and where (comp time) */
+function aiStep(kind: 'analyze' | 'place' | 'fx' | 'camera' | 'speed', say: string, t?: number, dur?: number) {
+  try { window.dispatchEvent(new CustomEvent('as-ai-step', { detail: { kind, say, t, dur } })) } catch { /* no window */ }
+}
+const tcS = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
 
 // ------------------------------------------------------------------ frame sampling
 const srcOf = (a: AssetMeta) => a.proxyUrl || a.url
@@ -332,6 +337,7 @@ export async function directReplace(
   const prof: ClipProfile[] = []
   for (let i = 0; i < used.length; i++) {
     onProgress(`Analizando ${used[i].name} (${i + 1}/${used.length})…`, 0.08 + 0.7 * (i / used.length))
+    aiStep('analyze', `Buscando el mejor momento de “${used[i].name.slice(0, 26)}”`)
     prof.push(await profileClip(used[i], p => onProgress(`Analizando ${used[i].name} (${i + 1}/${used.length})…`, 0.08 + 0.7 * ((i + p) / used.length))))
   }
   const refColor = opts.copyCC ? (onProgress('Midiendo el color del template…', 0.8), await referenceColor(ref)) : null
@@ -401,6 +407,7 @@ export async function directReplace(
     // the template's music is the only audio: the clips' own sound muddies it
     layer.muted = true
     doc.clips.push(layer)
+    aiStep(layer.kind === 'precomp' ? 'speed' : 'place', layer.kind === 'precomp' ? `${layer.name}: Twixtor + Time Remap en ${tcS(seg.start)}` : `“${asset.name.slice(0, 24)}” → ${tcS(seg.start)}`, seg.start, a.duration)
     layerOf.set(k, layer)
   })
   // ---- auto reframe: vertical edit + horizontal clips (or the other way) → follow the character
@@ -420,6 +427,7 @@ export async function directReplace(
       const [sw, sh] = await realSize(j.asset)
       if (!sw || !sh || Math.abs(sw / sh - W / H) / (W / H) < 0.03) continue // same shape: it already fills the frame
       onProgress(`Detectando personajes (${i + 1}/${reframeJobs.length})…`, 0.9 + 0.09 * (i / reframeJobs.length))
+      aiStep('camera', `Encuadrando al personaje en ${tcS(j.layer.start)}`, j.layer.start, a.duration)
       const key = `${j.asset.id}:${j.src0}:${j.srcLen.toFixed(2)}`
       let pts = found.get(key)
       if (!pts) { pts = await (j.asset.kind === 'image' ? locateInImage(j.asset) : locateCharacter(j.asset, j.src0, j.src0 + j.srcLen)).catch(() => [{ t: j.src0, x: 0.5, y: 0.5 }]); found.set(key, pts) }
@@ -453,6 +461,7 @@ export async function directReplace(
       // Tile + Mirror Edges: the framing stays the editor's, no extra crop)
       const tiled = slot.effects.some(e => e.type === 'motion_tile')
       layer.effects = [...(layer.effects ?? []), ...slot.effects.map(e => ({ ...e, id: uid('fx') }))]
+      for (const e of slot.effects.slice(0, 2)) aiStep('fx', `${e.type.replace(/^(sx_|pro_)/, '').replace(/_/g, ' ')} en ${tcS(slot.start)}`, slot.start, a.duration)
       // everything else the slot carries: motion blur switch, blend mode, opacity & effect keys
       if (slot.motionBlur) layer.motionBlur = true
       if (slot.blendMode && slot.blendMode !== 'normal') layer.blendMode = slot.blendMode

@@ -74,25 +74,46 @@ export function AIBuildOverlay({ phase, progress, facts = {} }: { phase: string;
   const [grab, setGrab] = useState(false)
   const [ghost, setGhost] = useState<{ x: number; y: number } | null>(null)
   const alive = useRef(true)
+  const [thinking, setThinking] = useState(true)
   useEffect(() => {
     alive.current = true
-    let i = 0
+    // real steps reported by the AI pipeline → the cursor moves ONLY when something was done,
+    // to the exact place (timeline position of that time); idle = it waits "thinking"
+    const queue: { kind: string; say: string; t?: number; dur?: number }[] = []
+    const onStep = (e: Event) => queue.push((e as CustomEvent).detail)
+    window.addEventListener('as-ai-step', onStep)
     const timers: ReturnType<typeof setTimeout>[] = []
     const later = (ms: number, f: () => void) => timers.push(setTimeout(() => alive.current && f(), ms))
-    const run = () => {
-      const st = stepFor(kindOf(live.current.phase), live.current.facts, i)
-      setStep(st)
-      const p0 = pointIn(st.from), p1 = pointIn(st.to)
-      setA(p0); setGrab(false); setGhost(null)
-      later(700, () => { setGrab(true); if (st.from !== st.to) setGhost(p0) })
-      later(900, () => { setA(p1); if (st.from !== st.to) setGhost(p1) })
-      later(1800, () => { setGrab(false); setGhost(null) })
-      setB(pointIn(i % 2 ? 'timeline' : 'viewer'))
-      i++
-      later(2300, run)
+    const atTime = (t?: number, dur?: number) => {
+      const r = rectOf('timeline')
+      if (!r || t === undefined || !dur) return pointIn('timeline')
+      const x0 = r.left + r.width * 0.4, x1 = r.right - 12 // graph area right of the layer columns
+      return { x: x0 + (x1 - x0) * Math.min(1, Math.max(0, t / dur)), y: r.top + 50 + Math.random() * Math.max(10, r.height - 80) }
     }
-    run()
-    return () => { alive.current = false; timers.forEach(clearTimeout) }
+    let lastKind = ''
+    const tick = () => {
+      const ev = queue.shift()
+      if (!ev) {
+        // nothing new: either the phase changed (go to its panel once) or keep still, thinking
+        const k = kindOf(live.current.phase)
+        if (k !== lastKind) { lastKind = k; const st = stepFor(k, live.current.facts, 0); setStep(st); setA(pointIn(st.to)); setThinking(false) } else setThinking(true)
+        later(400, tick); return
+      }
+      setThinking(false)
+      const fast = queue.length > 4
+      const from: Spot = ev.kind === 'fx' ? 'effects' : ev.kind === 'analyze' ? 'project' : ev.kind === 'camera' ? 'viewer' : 'project'
+      const p0 = ev.kind === 'analyze' ? pointIn('project') : pointIn(from)
+      const p1 = ev.kind === 'analyze' ? pointIn('viewer') : atTime(ev.t, ev.dur)
+      setStep({ from, to: 'timeline', say: ev.say })
+      setA(p0); setGrab(false); setGhost(null)
+      const m = fast ? 0.35 : 1
+      later(450 * m, () => { setGrab(true); if (ev.kind !== 'camera') setGhost(p0) })
+      later(600 * m, () => { setA(p1); if (ev.kind !== 'camera') setGhost(p1) })
+      later(1500 * m, () => { setGrab(false); setGhost(null); setB(pointIn(ev.kind === 'analyze' ? 'viewer' : 'timeline')) })
+      later(1800 * m, tick)
+    }
+    tick()
+    return () => { alive.current = false; timers.forEach(clearTimeout); window.removeEventListener('as-ai-step', onStep) }
   }, [])
   const st = step
   return createPortal(
@@ -102,7 +123,7 @@ export function AIBuildOverlay({ phase, progress, facts = {} }: { phase: string;
         <div className="absolute w-[120px] h-[22px] rounded-[3px] bg-violet-500/30 border border-violet-300/60 transition-all duration-[900ms] ease-in-out"
           style={{ left: ghost.x + 12, top: ghost.y + 12 }} />
       )}
-      <Cursor x={a.x} y={a.y} grab={grab} label="AnimeStudio IA" say={st.say} />
+      <Cursor x={a.x} y={a.y} grab={grab} label="AnimeStudio IA" say={thinking ? `${st.say} · pensando…` : st.say} />
       <Cursor x={b.x} y={b.y} grab={false} label="Análisis" small />
       <div className="absolute left-1/2 -translate-x-1/2 bottom-6 px-4 py-2 rounded-full bg-[#1b1530]/90 border border-violet-500/50 text-[12px] text-violet-100 shadow-xl flex items-center gap-3">
         <span className="w-2 h-2 rounded-full bg-violet-400" style={{ animation: 'asPulse 1.2s infinite' }} />
