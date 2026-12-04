@@ -40,6 +40,8 @@ const AV_W = 80
 const NUM_W = 44
 const NAME_W = 178
 const SW_W = 90
+/** AE-style dark gap between the layer columns and the time graph */
+const GAP_W = 10
 const MODE_W = 140
 const PARENT_W = 112
 
@@ -191,7 +193,7 @@ export function AETimeline() {
     for (const c of doc.clips) end = Math.max(end, c.start + c.duration)
     return end
   }, [doc, compDur])
-  const LW = AV_W + NUM_W + NAME_W + SW_W + (showModes ? MODE_W : 0) + PARENT_W
+  const LW = AV_W + NUM_W + NAME_W + SW_W + (showModes ? MODE_W : 0) + PARENT_W + GAP_W
   // zoom-out limit = the whole comp fits the visible ruler (AE behaviour). Zooming
   // further out used to squash the ruler into a corner and break the timeline.
   const [viewW, setViewW] = useState(1200)
@@ -793,7 +795,7 @@ export function AETimeline() {
         <div style={{ width: LW + (graphMode ? 0 : contentW), minHeight: '100%' }} className="relative">
           {/* column header + ruler (sticky top) */}
           <div className="sticky top-0 z-30 flex" style={{ height: RULER_H }}>
-            <div className="sticky left-0 z-20 aet-colh !h-full !items-end pb-1 shrink-0 bg-[#1f1f1f]" style={{ width: LW }}>
+            <div className="sticky left-0 z-20 aet-colh !h-full !items-end pb-1 shrink-0 bg-[#1f1f1f]" style={{ width: LW, boxShadow: `inset -${GAP_W}px 0 0 #141414` }}>
               <div className="flex items-center justify-around shrink-0 text-zinc-500" style={{ width: AV_W }} title="Video · Audio · Solo · Lock">
                 <Eye size={12} /><Volume2 size={12} /><span className="w-2.5 h-2.5 rounded-full border border-zinc-500" /><Lock size={11} />
               </div>
@@ -859,7 +861,7 @@ export function AETimeline() {
                   {/* left columns */}
                   <div
                     className={`sticky left-0 z-20 shrink-0 ${isLayer ? 'aet-row' : 'aet-prop'}`}
-                    style={{ width: LW }}
+                    style={{ width: LW, boxShadow: `inset -${GAP_W}px 0 0 #141414` }}
                     data-sel={isLayer && sel ? '1' : '0'}
                     onContextMenu={e => {
                       e.preventDefault(); e.stopPropagation()
@@ -1341,7 +1343,7 @@ function PropKeys({ row, pps, selected, onDown }: {
 function rulerTicks(duration: number, pps: number, fps: number): { t: number; major: boolean; label: string | null }[] {
   // choose a label spacing that keeps ~80px between labels
   const candidates = [1 / fps, 2 / fps, 5 / fps, 10 / fps, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300]
-  const labelStep = candidates.find(s => s * pps >= 70) ?? 600
+  const labelStep = candidates.find(s => s * pps >= 64) ?? 600
   const minor = labelStep / (labelStep >= 1 ? (labelStep === 2 || labelStep === 10 ? 2 : 5) : Math.max(1, Math.round(labelStep * fps)))
   const out: { t: number; major: boolean; label: string | null }[] = []
   const end = duration + labelStep
@@ -1353,10 +1355,10 @@ function rulerTicks(duration: number, pps: number, fps: number): { t: number; ma
     if (isLabel) {
       if (labelStep < 1) {
         const s = Math.floor(t + 1e-6), f = Math.round((t - s) * fps)
-        label = f === 0 ? `${String(s).padStart(2, '0')}s` : `${f}f`
+        label = `${String(s).padStart(2, '0')}:${String(f).padStart(2, '0')}f`
       } else {
         const s = Math.round(t)
-        label = s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : `${String(s).padStart(2, '0')}s`
+        label = s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}:00f` : `${String(s).padStart(2, '0')}:00f`
       }
     }
     out.push({ t, major: isLabel, label })

@@ -53,7 +53,7 @@ import {
 
 type PanelEl = { title: string; el: ReactNode }
 
-interface Docks { leftW: number; rightW: number; timelineH: number; leftTab: string; rightTab: string; rightCollapsed: boolean; infoOpen: boolean; previewOpen: boolean; alignOpen: boolean; leftExtra?: string[]; leftExtraTab?: string; leftSplit?: number }
+interface Docks { leftW: number; rightW: number; timelineH: number; leftTab: string; rightTab: string; rightCollapsed: boolean; infoOpen: boolean; previewOpen: boolean; alignOpen: boolean; leftExtra?: string[]; leftExtraTab?: string; leftSplit?: number; mirror?: boolean; viewerAt?: 'center' | 'left' | 'right' }
 const DOCK_KEY = 'anime-studio:ae-docks'
 const PRESETS: Record<WorkspaceId, Partial<Docks>> = {
   default: { leftW: 300, rightW: 300, timelineH: 300, leftTab: 'project', rightTab: 'effects', rightCollapsed: false },
@@ -213,8 +213,10 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
     const d = drag.current
     if (!d) return
     if (d.k === 'lsplit') { const h = leftColRef.current?.clientHeight || 600; setDocks({ leftSplit: Math.max(0.15, Math.min(0.85, d.s0 + (e.clientY - d.p0) / h)) }); return }
-    if (d.k === 'left') setDocks({ leftW: Math.max(200, Math.min(720, d.s0 + e.clientX - d.p0)) })
-    else if (d.k === 'right') setDocks({ rightW: Math.max(220, Math.min(640, d.s0 - (e.clientX - d.p0))) })
+    const sgn = d.k === 'left' ? (ord.left < ord.g1 ? 1 : -1) : (ord.right > ord.g2 ? 1 : -1)
+    const dx = (e.clientX - d.p0) * sgn
+    if (d.k === 'left') setDocks({ leftW: Math.max(200, Math.min(720, d.s0 + dx)) })
+    else if (d.k === 'right') setDocks({ rightW: Math.max(220, Math.min(640, d.s0 - dx)) })
     else setDocks({ timelineH: Math.max(150, Math.min(window.innerHeight - 260, d.s0 - (e.clientY - d.p0))) })
   }
   const gUp = () => { drag.current = null }
@@ -566,6 +568,9 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         { label: 'Info', checked: docks.infoOpen, action: () => setDocks({ infoOpen: !docks.infoOpen, rightCollapsed: false }) },
         { label: 'Preview', checked: docks.previewOpen, action: () => setDocks({ previewOpen: !docks.previewOpen, rightCollapsed: false }) },
         { label: 'Project', action: () => setDocks({ leftTab: 'project' }) },
+        { label: 'Swap Left/Right Columns', checked: !!docks.mirror, action: () => setDocks({ mirror: !docks.mirror }) },
+        { label: 'Viewer at Left Edge', checked: docks.viewerAt === 'left', action: () => setDocks({ viewerAt: docks.viewerAt === 'left' ? 'center' : 'left' }) },
+        { label: 'Viewer at Right Edge', checked: docks.viewerAt === 'right', action: () => setDocks({ viewerAt: docks.viewerAt === 'right' ? 'center' : 'right' }) },
         ...RIGHT_TABS.map(t => ({ label: t.title, checked: docks.rightTab === t.id && !docks.rightCollapsed, action: () => setDocks({ rightTab: t.id, rightCollapsed: false }) })),
         { sep: true },
         {
@@ -614,6 +619,17 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
     if (to === 'left') setDocks({ leftExtra: [...cur.filter(x => x !== id), id], leftExtraTab: id })
     else setDocks({ leftExtra: cur.filter(x => x !== id), rightTab: id, rightCollapsed: false })
   }
+  // drag a tab onto another panel group (AE-style docking with a magnetic highlight)
+  const dropTab = (to: 'left' | 'right') => (id: string) => {
+    if (id === 'comp') { setDocks({ viewerAt: docks.viewerAt && docks.viewerAt !== 'center' ? 'center' : to }); return }
+    if (id === 'project' || id === 'controls') { if (to === 'right') setDocks({ mirror: !docks.mirror }); return }
+    moveTab(id, to)
+  }
+  // column order: Project | viewer | panels, mirrored, or the viewer docked at either edge
+  const va = docks.viewerAt ?? 'center', mir = !!docks.mirror
+  const ord = va === 'left' ? { viewer: 0, g1: 3, left: mir ? 4 : 2, g2: 1, right: mir ? 2 : 4 }
+    : va === 'right' ? { viewer: 4, g1: 1, left: mir ? 2 : 0, g2: 3, right: mir ? 0 : 2 }
+      : mir ? { right: 0, g2: 1, viewer: 2, g1: 3, left: 4 } : { left: 0, g1: 1, viewer: 2, g2: 3, right: 4 }
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string; side: 'left' | 'right' } | null>(null)
   const activeJob = jobs.find(j => j.status === 'running')
 
@@ -678,11 +694,11 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
       {/* ---------- upper frame ---------- */}
       <div className="flex-1 min-h-0 flex px-[3px] pt-[3px]" style={{ display: maximized === 'timeline' ? 'none' : undefined }}>
         {/* left: Project | Effect Controls */}
-        {maximized !== 'viewer' && <><div className="flex flex-col min-h-0" style={{ width: docks.leftW }} ref={leftColRef}>
+        {maximized !== 'viewer' && <><div className="flex flex-col min-h-0" style={{ width: docks.leftW, order: ord.left }} ref={leftColRef}>
           <Panel
             style={leftExtra.length ? { height: `${(docks.leftSplit ?? 0.5) * 100}%`, flex: 'none' } : { flex: 1 }} active={focus === 'left'} onFocus={() => setFocus('left')}
             tabs={[{ id: 'project', title: 'Project' }, { id: 'controls', title: sel ? `Effect Controls ${sel.name}` : 'Effect Controls' }]}
-            tab={docks.leftTab} onTab={id => setDocks({ leftTab: id })}
+            tab={docks.leftTab} onTab={id => setDocks({ leftTab: id })} onDropTab={dropTab('left')}
           >
             {docks.leftTab === 'project' ? <ProjectPanel /> : <div className="h-full overflow-auto as-scroll ae-sheet"><Inspector /></div>}
           </Panel>
@@ -692,17 +708,17 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
               className="flex-1" active={focus === 'left2'} onFocus={() => setFocus('left2' as never)}
               tabs={allRightTabsFull.filter(t => leftExtra.includes(t.id))} tab={leftExtraCur} onTab={id => setDocks({ leftExtraTab: id })}
               onTabContext={(id, x, y) => setTabMenu({ id, x, y, side: 'left' })}
-              onClose={() => moveTab(leftExtraCur, 'right')}
+              onClose={() => moveTab(leftExtraCur, 'right')} onDropTab={dropTab('left')}
             >
               <div className={`h-full min-h-0 overflow-auto as-scroll ae-sheet ${extTabs.some(t => t.id === leftExtraCur) ? 'flex flex-col' : ''}`}>{tabBody(leftExtraCur)}</div>
             </Panel>
           </>}
         </div>
-        <div className="ae-gutter ae-gutter-v" onPointerDown={gDown('left')} /></>}
+        <div className="ae-gutter ae-gutter-v" style={{ order: ord.g1 }} onPointerDown={gDown('left')} /></>}
 
         {/* center: composition viewer */}
         <Panel
-          className="flex-1" active={focus === 'viewer'} onFocus={() => setFocus('viewer')}
+          className="flex-1" style={{ order: ord.viewer }} active={focus === 'viewer'} onFocus={() => setFocus('viewer')}
           tabs={[{ id: 'comp', title: `Composition ${doc.compName ?? doc.name}` }]} tab="comp" onTab={() => { }}
         >
           <PreviewMonitor ae />
@@ -711,8 +727,8 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
         {/* right column */}
         {maximized === 'viewer' ? null : !docks.rightCollapsed ? (
           <>
-            <div className="ae-gutter ae-gutter-v" onPointerDown={gDown('right')} />
-            <div className="flex flex-col min-h-0 gap-[3px]" style={{ width: docks.rightW }}>
+            <div className="ae-gutter ae-gutter-v" style={{ order: ord.g2 }} onPointerDown={gDown('right')} />
+            <div className="flex flex-col min-h-0 gap-[3px]" style={{ width: docks.rightW, order: ord.right }}>
               {docks.infoOpen && <Section title="Info" onClose={() => setDocks({ infoOpen: false })}><InfoPanel /></Section>}
               {docks.previewOpen && <Section title="Preview" onClose={() => setDocks({ previewOpen: false })}><PreviewPanel /></Section>}
               {docks.alignOpen && <Section title="Align" onClose={() => setDocks({ alignOpen: false })}><AlignPanel /></Section>}
@@ -720,14 +736,14 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
                 className="flex-1" active={focus === 'right'} onFocus={() => setFocus('right')}
                 tabs={rightTabs} tab={rightCur} onTab={id => setDocks({ rightTab: id })}
                 onTabContext={(id, x, y) => setTabMenu({ id, x, y, side: 'right' })}
-                onClose={() => setDocks({ rightCollapsed: true })}
+                onClose={() => setDocks({ rightCollapsed: true })} onDropTab={dropTab('right')}
               >
                 <div className={`h-full min-h-0 overflow-auto as-scroll ae-sheet ${extTab ? 'flex flex-col' : ''}`}>{rightBody}</div>
               </Panel>
             </div>
           </>
         ) : (
-          <button className="w-[22px] ml-[3px] ae-panel items-center justify-start pt-2 text-zinc-500 hover:text-white" title="Show panels" onClick={() => setDocks({ rightCollapsed: false })}>
+          <button style={{ order: ord.right }} className="w-[22px] ml-[3px] ae-panel items-center justify-start pt-2 text-zinc-500 hover:text-white" title="Show panels" onClick={() => setDocks({ rightCollapsed: false })}>
             <ChevronDown size={12} className="rotate-90" />
           </button>
         )}
@@ -797,11 +813,13 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
 
 // ------------------------------------------------------------------ chrome
 
-function Panel({ tabs, tab, onTab, children, className = '', style, active, onFocus, onClose, tabIcon, onTabContext }: {
+function Panel({ tabs, tab, onTab, children, className = '', style, active, onFocus, onClose, tabIcon, onTabContext, onDropTab }: {
   tabs: { id: string; title: string }[]; tab: string; onTab: (id: string) => void; children: ReactNode
   className?: string; style?: React.CSSProperties; active?: boolean; onFocus?: () => void; onClose?: () => void; tabIcon?: boolean
   onTabContext?: (id: string, x: number, y: number) => void
+  onDropTab?: (id: string) => void
 }) {
+  const [hot, setHot] = useState(false)
   // Tab strip overflow (AE-style): mouse wheel scrolls the strip sideways,
   // ‹ › arrows appear when tabs are hidden, and » lists every tab.
   const strip = useRef<HTMLDivElement>(null)
@@ -838,12 +856,16 @@ function Panel({ tabs, tab, onTab, children, className = '', style, active, onFo
   const nudge = (dir: number) => { const el = strip.current; if (el) { el.scrollBy({ left: dir * Math.max(120, el.clientWidth * 0.7), behavior: 'smooth' }); setTimeout(measure, 350) } }
   const many = tabs.length > 1
   return (
-    <div className={`ae-panel ${className}`} style={style} data-active={active ? '1' : '0'} onPointerDownCapture={onFocus}>
+    <div className={`ae-panel ${className}`} style={{ ...style, ...(hot ? { outline: '2px solid #8b5cf6', outlineOffset: -2, boxShadow: 'inset 0 0 0 9999px rgba(139,92,246,0.10)' } : null) }} data-active={active ? '1' : '0'} onPointerDownCapture={onFocus}
+      onDragOver={onDropTab ? e => { if (e.dataTransfer.types.includes('as-tab')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (!hot) setHot(true) } } : undefined}
+      onDragLeave={onDropTab ? e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setHot(false) } : undefined}
+      onDrop={onDropTab ? e => { const id = e.dataTransfer.getData('as-tab'); setHot(false); if (id && !tabs.some(t => t.id === id)) { e.preventDefault(); e.stopPropagation(); onDropTab(id) } } : undefined}>
       <div className="flex shrink-0 relative bg-[#1f1f1f]">
         {ov.l && <button className="ae-tabs-arrow" onClick={() => nudge(-1)} aria-label="Previous tabs"><ChevronRight size={12} className="rotate-180" /></button>}
         <div ref={strip} className="ae-tabs flex-1 min-w-0" onScroll={measure}>
           {tabs.map(t => (
             <button key={t.id} className="ae-tab" data-on={t.id === tab ? '1' : '0'} onClick={() => onTab(t.id)}
+              draggable onDragStart={e => { e.dataTransfer.setData('as-tab', t.id); e.dataTransfer.effectAllowed = 'move' }}
               onContextMenu={onTabContext ? e => { e.preventDefault(); onTabContext(t.id, e.clientX, e.clientY) } : undefined}
               title={onTabContext ? 'Right-click: move this panel to another column' : undefined}>
               {tabIcon && <span className="w-[9px] h-[9px] rounded-[1px] bg-[#a89677]" />}
