@@ -13,6 +13,11 @@ jobs:
         run: |
           ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=30:d=2 -f lavfi -i smptebars=size=640x360:rate=30:d=2 -filter_complex "[0][1]concat=n=2" ref.mp4
           ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=30:d=2.1 -f lavfi -i smptebars=size=640x360:rate=30:d=1.9 -filter_complex "[0][1]concat=n=2,eq=brightness=0.05" out.mp4
+      - name: check secrets shape
+        run: 'for v in MODAL_TOKEN_ID MODAL_TOKEN_SECRET; do x="${!v}"; echo "$v len=${#x} starts=${x:0:3}"; done'
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
       - run: modal run cloud/compare.py --ref ref.mp4 --out out.mp4
         env:
           MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
