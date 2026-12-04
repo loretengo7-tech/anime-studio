@@ -281,10 +281,22 @@ const EFFECTS: PackEffect[] = [
       params: [P('amount', 'Curvature', -1, 1, 0.01, 0.35), P('zoom', 'Zoom', 0.5, 2, 0.01, 1), P('fringe', 'Edge Fringe', 0, 1, 0.01, 0.3)],
     },
     passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_zoom, u_p_fringe;
-      vec2 dist(vec2 uv, float k){ vec2 d=uv-0.5; float r2=dot(d,d); return 0.5+d*(1.0+k*r2)/u_p_zoom; }
-      void main(){ vec2 a=dist(v_uv,u_p_amount); vec2 b=dist(v_uv,u_p_amount*(1.0+0.08*u_p_fringe)); vec2 c=dist(v_uv,u_p_amount*(1.0-0.08*u_p_fringe));
-      vec4 g=T(u_orig,a); float out_=step(0.0,a.x)*step(a.x,1.0)*step(0.0,a.y)*step(a.y,1.0);
-      gl_FragColor=vec4(T(u_orig,b).r,g.g,T(u_orig,c).b,g.a)*out_; }` }],
+      vec2 dist(vec2 uv, float k){
+        vec2 d=uv-0.5;
+        float r2=dot(d,d);
+        float r=sqrt(r2);
+        if(r<0.0001) return uv;
+        float newR=r*(1.0+k*r2)/u_p_zoom;
+        return 0.5+d*(newR/r);
+      }
+      void main(){
+        vec2 a=dist(v_uv,u_p_amount);
+        vec2 b=dist(v_uv,u_p_amount*(1.0+0.2*u_p_fringe));
+        vec2 c=dist(v_uv,u_p_amount*(1.0-0.2*u_p_fringe));
+        vec4 g=T(u_orig,a);
+        float m=smoothstep(0.0,0.015,a.x)*smoothstep(1.0,0.985,a.x)*smoothstep(0.0,0.015,a.y)*smoothstep(1.0,0.985,a.y);
+        gl_FragColor=vec4(T(u_orig,b).r,g.g,T(u_orig,c).b,g.a)*m;
+      }` }],
   },
   {
     def: {
