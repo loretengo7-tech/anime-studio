@@ -21,6 +21,35 @@ const STEPS: { from: Spot; to: Spot; say: string }[] = [
   { from: 'viewer', to: 'viewer', say: 'Comparando con el original…' },
 ]
 
+/** what the AI is really doing now (its progress message) → which panels the cursor works in */
+type Kind = 'cuts' | 'clips' | 'speed' | 'fx' | 'color' | 'camera' | 'compare' | 'look'
+function kindOf(phase: string): Kind {
+  const p = phase.toLowerCase()
+  if (/compar|similit|puntaje|ajustando escena/.test(p)) return 'compare'
+  if (/color|cc|look/.test(p)) return 'color'
+  if (/personaje|reencuadr|encuadr|c[aá]mara|shake|zoom|movim/.test(p)) return 'camera'
+  if (/precomp|twixtor|remap|velocidad|lent|interpol|fluid/.test(p)) return 'speed'
+  if (/efecto|flash|ajuste|transici|texto|glitch/.test(p)) return 'fx'
+  if (/clip|escena|momento|armando|reemplaz|perfil/.test(p)) return 'clips'
+  if (/corte|beat|m[uú]sica|bpm|analiz|cuadro|referencia|midiendo|decod/.test(p)) return 'cuts'
+  return 'look'
+}
+export interface BuildFacts { cuts?: number[]; clips?: string[]; effects?: string[]; shakes?: number[] }
+const tc = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`
+function stepFor(k: Kind, f: BuildFacts, i: number): { from: Spot; to: Spot; say: string } {
+  const pick = <T,>(a: T[] | undefined) => (a && a.length ? a[i % a.length] : undefined)
+  switch (k) {
+    case 'cuts': { const t = pick(f.cuts); return { from: 'viewer', to: 'timeline', say: t !== undefined ? `Corte en ${tc(t)}` : 'Marcando cortes y beats' } }
+    case 'clips': { const c = pick(f.clips), t = pick(f.cuts); return { from: 'project', to: 'timeline', say: c ? `“${c.slice(0, 28)}” → escena ${t !== undefined ? tc(t) : ''}` : 'Llevando un clip a su escena' } }
+    case 'speed': return { from: 'timeline', to: 'timeline', say: 'Time Remap + Twixtor: cámara lenta' }
+    case 'fx': { const e = pick(f.effects); return { from: 'effects', to: 'timeline', say: e ? `Aplicando ${e}` : 'Aplicando efectos' } }
+    case 'color': return { from: 'effects', to: 'controls', say: 'Igualando el color al original' }
+    case 'camera': { const t = pick(f.shakes); return { from: 'viewer', to: 'viewer', say: t !== undefined ? `Shake en ${tc(t)}` : 'Copiando la cámara' } }
+    case 'compare': return { from: 'viewer', to: 'controls', say: 'Comparando con el original y corrigiendo' }
+    default: return STEPS[i % STEPS.length]
+  }
+}
+
 function rectOf(s: Spot): DOMRect | null {
   const panels = [...document.querySelectorAll<HTMLElement>('.ae-panel')].filter(p => p.offsetWidth > 40 && p.offsetHeight > 40)
   const pick = (f: (p: HTMLElement, r: DOMRect) => boolean) => { const p = panels.find(x => f(x, x.getBoundingClientRect())); return p?.getBoundingClientRect() ?? null }
@@ -36,8 +65,10 @@ function pointIn(s: Spot): { x: number; y: number } {
   return { x: r.left + r.width * (0.2 + Math.random() * 0.6), y: r.top + 30 + (r.height - 40) * (0.15 + Math.random() * 0.7) }
 }
 
-export function AIBuildOverlay({ phase, progress }: { phase: string; progress: number }) {
-  const [step, setStep] = useState(0)
+export function AIBuildOverlay({ phase, progress, facts = {} }: { phase: string; progress: number; facts?: BuildFacts }) {
+  const [step, setStep] = useState<{ from: Spot; to: Spot; say: string }>(STEPS[0])
+  const live = useRef({ phase, facts })
+  live.current = { phase, facts }
   const [a, setA] = useState(() => pointIn('viewer'))
   const [b, setB] = useState(() => pointIn('timeline'))
   const [grab, setGrab] = useState(false)
@@ -49,8 +80,8 @@ export function AIBuildOverlay({ phase, progress }: { phase: string; progress: n
     const timers: ReturnType<typeof setTimeout>[] = []
     const later = (ms: number, f: () => void) => timers.push(setTimeout(() => alive.current && f(), ms))
     const run = () => {
-      const st = STEPS[i % STEPS.length]
-      setStep(i % STEPS.length)
+      const st = stepFor(kindOf(live.current.phase), live.current.facts, i)
+      setStep(st)
       const p0 = pointIn(st.from), p1 = pointIn(st.to)
       setA(p0); setGrab(false); setGhost(null)
       later(700, () => { setGrab(true); if (st.from !== st.to) setGhost(p0) })
@@ -63,7 +94,7 @@ export function AIBuildOverlay({ phase, progress }: { phase: string; progress: n
     run()
     return () => { alive.current = false; timers.forEach(clearTimeout) }
   }, [])
-  const st = STEPS[step]
+  const st = step
   return createPortal(
     <div className="fixed inset-0 z-[400] pointer-events-none" aria-hidden>
       <style>{`@keyframes asPulse{0%,100%{box-shadow:0 0 0 0 rgba(167,139,250,.6)}50%{box-shadow:0 0 0 10px rgba(167,139,250,0)}}`}</style>

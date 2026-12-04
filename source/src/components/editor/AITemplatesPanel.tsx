@@ -17,7 +17,7 @@ import type { MatchReport } from '@/lib/ai/templateMatch'
 import { useAccount } from '@/lib/account/account'
 import { mediaManager } from '@/lib/media/mediaManager'
 import { playbackEngine } from '@/lib/engine/playback'
-import { AIBuildOverlay } from './AIBuildOverlay'
+import { AIBuildOverlay, type BuildFacts } from './AIBuildOverlay'
 import { Wand2, Loader2, Upload, Shuffle, Eraser, Sparkles, Trash2, Film , Square } from 'lucide-react'
 
 /** Measured camera of one shot, in words (what the editor will rebuild). */
@@ -43,6 +43,7 @@ function AITemplatesInner() {
   const ref = videos.find(v => v.id === refId) ?? videos[0]
   const [notes, setNotes] = useState('')
   const [busy, setBusy] = useState<{ phase: string; progress: number } | null>(null)
+  const [facts, setFacts] = useState<BuildFacts>({})
   const [result, setResult] = useState<{ spec: TemplateSpec; analysis: EditAnalysis; ref: AssetMeta } | null>(null)
   const [lib, setLib] = useState<SavedTemplate[]>(() => listTemplates())
   const abort = useRef<AbortController | null>(null)
@@ -99,6 +100,13 @@ function AITemplatesInner() {
     if (!clipsIn.length) { toast({ kind: 'error', title: 'Importá tus clips primero', detail: 'Arrastralos a la app; el template no se agrega al timeline.' }); return }
     try {
       setBusy({ phase: 'Preparando…', progress: 0 })
+      // real data of this template for the live animation
+      setFacts({
+        cuts: (analysis.segments ?? []).map(s => s.start).filter(t => t > 0.05),
+        clips: clipsIn.map(c => c.name),
+        effects: [...new Set(spec.segments.flatMap(s => s.effects.map(e => e.type.replace(/^(sx_|pro_)/, '').replace(/_/g, ' '))))],
+        shakes: spec.segments.map((s, i) => (s.shake > 0.05 ? analysis.segments[i]?.start : undefined)).filter((t): t is number => t !== undefined),
+      })
       const r = await directReplace(spec, { ...analysis, frames: analysis.frames ?? [] }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt }, (phase, progress) => setBusy({ phase, progress }))
       for (const a of clipsIn) mediaManager.registerAsset(a)
       const { openProjectDoc } = await import('./HomeScreen')
@@ -192,7 +200,7 @@ function AITemplatesInner() {
         <textarea className="ginput w-full text-[12px] p-2 rounded h-14 resize-none" placeholder="Optional notes: “more aggressive”, “keep it calm”, “add glow on drops”…" value={notes} onChange={e => setNotes(e.target.value)} />
         {busy ? (
           <div>
-            <AIBuildOverlay phase={busy.phase} progress={busy.progress} />
+            <AIBuildOverlay phase={busy.phase} progress={busy.progress} facts={facts} />
             <div className="flex items-center gap-2 text-zinc-300"><Loader2 size={13} className="animate-spin" /> {busy.phase}</div>
             <div className="h-1.5 bg-[#333] mt-1.5"><div className="h-full bg-violet-500 transition-all" style={{ width: `${Math.round(busy.progress * 100)}%` }} /></div>
             <button className="gbtn w-full py-1 mt-2 flex items-center justify-center gap-1" onClick={stop}><Square size={11} /> Cancel</button>
