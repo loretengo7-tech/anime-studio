@@ -1942,13 +1942,13 @@ export class Compositor {
    * Render the full composition at `opts.time`.
    * Draws into an FBO then blits to the visible canvas.
    */
-  lastRenderStats = { layers: 0, drew: 0, texOk: 0 }
+  lastRenderStats: { layers: number; drew: number; texOk: number; skipped?: number } = { layers: 0, drew: 0, texOk: 0 }
 
   render(doc: ProjectDoc, provider: SourceProvider, opts: RenderOptions) {
     const gl = this.gl
     const canvas = this.canvas
     if (!gl || !canvas) return
-    let drewCount = 0, texOkCount = 0
+    let drewCount = 0, texOkCount = 0, skipped = 0
     const { time } = opts
     if (this.depth === 0) Compositor.frame++
     const efOn = opts.bypassEffects ? 0 : 1
@@ -2269,7 +2269,7 @@ export class Compositor {
       // rotated layers) and keeps backdrop/trails position-consistent.
 
       // nothing to draw yet (video not ready, no frames) — skip layer
-      if (!src || srcW === 0 || srcH === 0) continue
+      if (!src || srcW === 0 || srcH === 0) { if (clip.kind === 'video' || clip.kind === 'precomp') skipped++; continue }
       drewCount++
 
       // track matte source → dedicated pass, then bind as u_matte
@@ -2360,7 +2360,7 @@ export class Compositor {
         gl.uniform1f(this.loc('u_matteMode'), 0)
       }
     }
-    this.lastRenderStats = { layers: drawClips.length, drew: drewCount, texOk: texOkCount }
+    this.lastRenderStats = { layers: drawClips.length, drew: drewCount, texOk: texOkCount, skipped }
 
     // Trails/echo snapshot after full composite
     if (efOn && !opts.mattePass && drawClips.some(({ clip }) => clip.effects.some(e => e.enabled && (e.type === 'motion_trails' || e.type === 'motion_echo')))) {

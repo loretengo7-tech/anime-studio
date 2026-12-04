@@ -251,11 +251,28 @@ class PlaybackEngine {
       const md = flattenForMedia(doc)
       this.driveMedia(md, this.state.time, this.state.playing)
       audioEngine.sync(md, this.state.time, this.state.playing, this.muted)
-      if (this.showingCache) this.leaveCachedMode()
       this.compositor.render(doc, mediaManager, {
         time: this.state.time,
         bypassEffects: this.compareMode,
       })
+      // scrubbing: a video layer whose decoder is still seeking was drawn empty (black flash) →
+      // keep showing the last complete frame until the decoders catch up
+      const skipped = (this.compositor as unknown as { lastRenderStats?: { skipped?: number } }).lastRenderStats?.skipped ?? 0
+      if (skipped > 0 && !this.holdSince) this.holdSince = nowT
+      if (skipped === 0) this.holdSince = 0
+      // never hold more than ~0.8 s (offline footage would freeze the viewer forever)
+      if (!this.state.playing && skipped > 0 && this.lastGood && nowT - this.holdSince < 800) {
+        if (!this.showingCache) this.enterCachedMode()
+        this.drawCached(this.lastGood)
+        this.rChanged = nowT // keep re-rendering until it is complete
+      } else {
+        if (this.showingCache) this.leaveCachedMode()
+        if (!this.state.playing) {
+          const lg = this.lastGood ?? document.createElement('canvas')
+          if (lg.width !== canvas.width || lg.height !== canvas.height) { lg.width = canvas.width; lg.height = canvas.height }
+          try { lg.getContext('2d', { alpha: false })?.drawImage(canvas, 0, 0); this.lastGood = lg } catch { /* tainted */ }
+        }
+      }
       if (newFrame && this.state.playing) this.statsFrames++
       // passive caching: a frame played once replays from RAM (AE green bar)
       if (this.cacheEnabled && this.seekInFlight.size === 0 && !ofxPending() && this.mediaSettled(doc, this.state.time) && (this.state.playing || nowT - this.rChanged > 300)) {
@@ -381,6 +398,8 @@ class PlaybackEngine {
     // the same elements) was cut on every switch. Elements keep running now;
     // the cache only skips the GPU compositing work.
   }
+  private lastGood: HTMLCanvasElement | null = null
+  private holdSince = 0
   private leaveCachedMode() {
     this.showingCache = false
     if (this.overlay) this.overlay.style.visibility = 'hidden'
