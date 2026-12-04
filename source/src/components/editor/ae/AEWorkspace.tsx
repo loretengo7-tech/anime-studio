@@ -630,6 +630,14 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
   const ord = va === 'left' ? { viewer: 0, g1: 3, left: mir ? 4 : 2, g2: 1, right: mir ? 2 : 4 }
     : va === 'right' ? { viewer: 4, g1: 1, left: mir ? 2 : 0, g2: 3, right: mir ? 0 : 2 }
       : mir ? { right: 0, g2: 1, viewer: 2, g1: 3, left: 4 } : { left: 0, g1: 1, viewer: 2, g2: 3, right: 4 }
+  useEffect(() => {
+    const h = (e: Event) => {
+      const { key, side } = (e as CustomEvent<{ key: string; side: 'left' | 'right' }>).detail
+      setTimeout(() => moveTab(`ext:${key}`, side), 0) // after the store lists it as docked
+    }
+    window.addEventListener('as-dock-ext', h)
+    return () => window.removeEventListener('as-dock-ext', h)
+  })
   const [tabMenu, setTabMenu] = useState<{ x: number; y: number; id: string; side: 'left' | 'right' } | null>(null)
   const activeJob = jobs.find(j => j.status === 'running')
 
@@ -698,7 +706,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
           <Panel
             style={leftExtra.length ? { height: `${(docks.leftSplit ?? 0.5) * 100}%`, flex: 'none' } : { flex: 1 }} active={focus === 'left'} onFocus={() => setFocus('left')}
             tabs={[{ id: 'project', title: 'Project' }, { id: 'controls', title: sel ? `Effect Controls ${sel.name}` : 'Effect Controls' }]}
-            tab={docks.leftTab} onTab={id => setDocks({ leftTab: id })} onDropTab={dropTab('left')}
+            tab={docks.leftTab} onTab={id => setDocks({ leftTab: id })} onDropTab={dropTab('left')} dock="left"
           >
             {docks.leftTab === 'project' ? <ProjectPanel /> : <div className="h-full overflow-auto as-scroll ae-sheet"><Inspector /></div>}
           </Panel>
@@ -708,7 +716,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
               className="flex-1" active={focus === 'left2'} onFocus={() => setFocus('left2' as never)}
               tabs={allRightTabsFull.filter(t => leftExtra.includes(t.id))} tab={leftExtraCur} onTab={id => setDocks({ leftExtraTab: id })}
               onTabContext={(id, x, y) => setTabMenu({ id, x, y, side: 'left' })}
-              onClose={() => moveTab(leftExtraCur, 'right')} onDropTab={dropTab('left')}
+              onClose={() => moveTab(leftExtraCur, 'right')} onDropTab={dropTab('left')} dock="left"
             >
               <div className={`h-full min-h-0 overflow-auto as-scroll ae-sheet ${extTabs.some(t => t.id === leftExtraCur) ? 'flex flex-col' : ''}`}>{tabBody(leftExtraCur)}</div>
             </Panel>
@@ -736,7 +744,7 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
                 className="flex-1" active={focus === 'right'} onFocus={() => setFocus('right')}
                 tabs={rightTabs} tab={rightCur} onTab={id => setDocks({ rightTab: id })}
                 onTabContext={(id, x, y) => setTabMenu({ id, x, y, side: 'right' })}
-                onClose={() => setDocks({ rightCollapsed: true })} onDropTab={dropTab('right')}
+                onClose={() => setDocks({ rightCollapsed: true })} onDropTab={dropTab('right')} dock="right"
               >
                 <div className={`h-full min-h-0 overflow-auto as-scroll ae-sheet ${extTab ? 'flex flex-col' : ''}`}>{rightBody}</div>
               </Panel>
@@ -813,11 +821,12 @@ export function AEWorkspace({ panels }: { panels: Record<string, PanelEl> }) {
 
 // ------------------------------------------------------------------ chrome
 
-function Panel({ tabs, tab, onTab, children, className = '', style, active, onFocus, onClose, tabIcon, onTabContext, onDropTab }: {
+function Panel({ tabs, tab, onTab, children, className = '', style, active, onFocus, onClose, tabIcon, onTabContext, onDropTab, dock }: {
   tabs: { id: string; title: string }[]; tab: string; onTab: (id: string) => void; children: ReactNode
   className?: string; style?: React.CSSProperties; active?: boolean; onFocus?: () => void; onClose?: () => void; tabIcon?: boolean
   onTabContext?: (id: string, x: number, y: number) => void
   onDropTab?: (id: string) => void
+  dock?: 'left' | 'right'
 }) {
   const [hot, setHot] = useState(false)
   // Tab strip overflow (AE-style): mouse wheel scrolls the strip sideways,
@@ -856,7 +865,7 @@ function Panel({ tabs, tab, onTab, children, className = '', style, active, onFo
   const nudge = (dir: number) => { const el = strip.current; if (el) { el.scrollBy({ left: dir * Math.max(120, el.clientWidth * 0.7), behavior: 'smooth' }); setTimeout(measure, 350) } }
   const many = tabs.length > 1
   return (
-    <div className={`ae-panel ${className}`} style={{ ...style, ...(hot ? { outline: '2px solid #8b5cf6', outlineOffset: -2, boxShadow: 'inset 0 0 0 9999px rgba(139,92,246,0.10)' } : null) }} data-active={active ? '1' : '0'} onPointerDownCapture={onFocus}
+    <div className={`ae-panel ${className}`} style={{ ...style, ...(hot ? { outline: '2px solid #8b5cf6', outlineOffset: -2, boxShadow: 'inset 0 0 0 9999px rgba(139,92,246,0.10)' } : null) }} data-active={active ? '1' : '0'} data-dock={dock} onPointerDownCapture={onFocus}
       onDragOver={onDropTab ? e => { if (e.dataTransfer.types.includes('as-tab')) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; if (!hot) setHot(true) } } : undefined}
       onDragLeave={onDropTab ? e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setHot(false) } : undefined}
       onDrop={onDropTab ? e => { const id = e.dataTransfer.getData('as-tab'); setHot(false); if (id && !tabs.some(t => t.id === id)) { e.preventDefault(); e.stopPropagation(); onDropTab(id) } } : undefined}>

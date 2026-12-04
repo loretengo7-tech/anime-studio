@@ -533,3 +533,6 @@ input, textarea, select { font-size: 16px; }
 
 /* native controls follow the brand accent */
 input[type="checkbox"], input[type="radio"], input[type="range"], progress { accent-color: var(--ae-accent); }
+
+/* AE-style docking target while dragging a floating panel */
+.ae-panel[data-dock-hot="1"] { outline: 2px solid #8b5cf6; outline-offset: -2px; box-shadow: inset 0 0 0 9999px rgba(139, 92, 246, 0.12); }

@@ -328,7 +328,7 @@ export function ExtensionFloatingWindows() {
     <>
       {floating.map((f, i) => (
         <FloatPane key={f.key} title={f.title} w={Math.min(f.width, 1200)} h={Math.min(f.height, 820)} offset={i}
-          onClose={() => close(f.key)} onDock={() => dock(f.extId, f.panelId)}>
+          onClose={() => close(f.key)} onDock={(side?: 'left' | 'right') => { dock(f.extId, f.panelId); window.dispatchEvent(new CustomEvent('as-dock-ext', { detail: { key: f.key, side: side ?? 'right' } })) }}>
           <ExtensionView extId={f.extId} panelId={f.panelId} />
         </FloatPane>
       ))}
@@ -341,25 +341,36 @@ export function ExtensionFloatingWindows() {
   )
 }
 
-function FloatPane({ title, w, h, offset, onClose, onDock, children }: { title: string; w: number; h: number; offset: number; onClose: () => void; onDock?: () => void; children: ReactNode }) {
+function FloatPane({ title, w, h, offset, onClose, onDock, children }: { title: string; w: number; h: number; offset: number; onClose: () => void; onDock?: (side?: 'left' | 'right') => void; children: ReactNode }) {
   const [pos, setPos] = useState({ x: 120 + offset * 28, y: 90 + offset * 28 })
   const [size, setSize] = useState({ w, h })
   const drag = useRef<{ x: number; y: number; px: number; py: number; mode: 'move' | 'size' } | null>(null)
+  // AE-style docking: dragging the title bar over a panel group lights it up; dropping docks it there
+  const hot = useRef<HTMLElement | null>(null)
+  const setHot = (el: HTMLElement | null) => { if (hot.current === el) return; hot.current?.removeAttribute('data-dock-hot'); hot.current = el; el?.setAttribute('data-dock-hot', '1') }
+  const targetAt = (x: number, y: number) => (onDock ? (document.elementsFromPoint(x, y).find(el => (el as HTMLElement).dataset?.dock) as HTMLElement | undefined) ?? null : null)
+  const end = (e: React.PointerEvent) => {
+    const d = drag.current
+    drag.current = null
+    const t = d?.mode === 'move' ? targetAt(e.clientX, e.clientY) : null
+    setHot(null)
+    if (t && onDock) onDock(t.dataset.dock as 'left' | 'right')
+  }
   const move = (e: React.PointerEvent) => {
     const d = drag.current
     if (!d) return
-    if (d.mode === 'move') setPos({ x: d.px + e.clientX - d.x, y: Math.max(0, d.py + e.clientY - d.y) })
+    if (d.mode === 'move') { setPos({ x: d.px + e.clientX - d.x, y: Math.max(0, d.py + e.clientY - d.y) }); setHot(targetAt(e.clientX, e.clientY)) }
     else setSize({ w: Math.max(240, d.px + e.clientX - d.x), h: Math.max(160, d.py + e.clientY - d.y) })
   }
   return (
     <div className="fixed z-[240] bg-[#262626] border border-black shadow-[0_18px_60px_rgba(0,0,0,0.7)] rounded-[4px] flex flex-col"
       style={{ left: pos.x, top: pos.y, width: size.w, height: size.h || undefined, maxHeight: '88vh', maxWidth: '96vw' }}
-      onPointerMove={move} onPointerUp={() => { drag.current = null }}>
+      onPointerMove={move} onPointerUp={end} onPointerCancel={end}>
       <div className="h-7 shrink-0 flex items-center px-2 gap-1 bg-[#1f1f1f] border-b border-black text-[12px] text-zinc-200 cursor-move select-none rounded-t-[4px]"
         onPointerDown={e => { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y, mode: 'move' } }}>
         <Puzzle size={12} className="text-sky-400" />
         <span className="flex-1 truncate">{title}</span>
-        {onDock && <button className="tb-btn !w-6 !h-6" title="Dock in the right panel group" onPointerDown={e => e.stopPropagation()} onClick={onDock}><PanelRight size={12} /></button>}
+        {onDock && <button className="tb-btn !w-6 !h-6" title="Dock in the right panel group" onPointerDown={e => e.stopPropagation()} onClick={() => onDock()}><PanelRight size={12} /></button>}
         <button className="tb-btn !w-6 !h-6" onPointerDown={e => e.stopPropagation()} onClick={onClose} aria-label="Close"><X size={13} /></button>
       </div>
       <div className="flex-1 min-h-0 flex flex-col overflow-auto as-scroll">{children}</div>
