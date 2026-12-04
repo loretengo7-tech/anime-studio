@@ -142,9 +142,9 @@ class PlaybackEngine {
   private renderScaleForQuality(): number {
     if (!this.doc) return 0.5
     const q = this.previewQuality
-    const maxDim = q === 'quarter' ? 480 : q === 'half' ? 960 : 1920
-    const srcMax = Math.max(this.doc.composition.width, this.doc.composition.height)
-    return Math.min(1, maxDim / srcMax)
+    // like After Effects: Full = every comp pixel, Half = ½, Quarter = ¼ (fixed fractions of the
+    // comp size — capping by pixels made Half and Full identical on 1080-wide comps)
+    return q === 'quarter' ? 0.25 : q === 'half' ? 0.5 : 1
   }
 
   syncCanvasSize(canvas: HTMLCanvasElement) {
