@@ -704,3 +704,31 @@ export function saveTemplate(spec: TemplateSpec, a: EditAnalysis, ref: AssetMeta
   return item
 }
 export function deleteTemplate(id: string) { try { localStorage.setItem(LS, JSON.stringify(listTemplates().filter(t => t.id !== id))) } catch { } }
+
+/**
+ * Second opinion: the compare & correct loop only tunes numbers. For scenes still off after it,
+ * Claude sees the measured differences (and the reference frames of those shots) and fixes the
+ * STRUCTURE of the spec: missing / wrong effects, speed, shake, flashes, camera type.
+ */
+export async function reviseTemplate(
+  spec: TemplateSpec, a: EditAnalysis,
+  failing: { i: number; start: number; end: number; score: number; off: { label: string; ref: number; got: number }[] }[],
+  signal?: AbortSignal,
+): Promise<TemplateSpec> {
+  const ids = new Set(failing.map(f => f.i))
+  const content: Anthropic.ContentBlockParam[] = [
+    { type: 'text', text: `CURRENT TEMPLATE (already built and rendered):\n${JSON.stringify(spec)}` },
+    { type: 'text', text: `SCENES STILL DIFFERENT FROM THE REFERENCE after automatic number tuning (ref = reference, got = our render):\n${JSON.stringify(failing)}` },
+  ]
+  for (const f of a.frames.filter(f => ids.has(f.seg)).slice(0, 24)) {
+    content.push({ type: 'text', text: `reference shot ${f.seg} · ${f.pos} · t=${f.at}s` })
+    content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.jpeg } })
+  }
+  content.push({ type: 'text', text: 'Fix ONLY those scenes so the rebuilt edit matches the reference: add the effects/flashes/shake/speed/camera that are missing, remove what the reference does not have, correct intensities. Keep every other segment exactly as it is. Answer ONLY with the full corrected template JSON, same shape, no markdown.' })
+  const raw = await askClaude({ kind: 'template', system: SYSTEM + catalog(), messages: [{ role: 'user', content }], maxTokens: 32000, signal })
+  const i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}')
+  if (i0 < 0 || i1 <= i0) throw new Error('Claude no devolvió la corrección.')
+  const r = TemplateZ.safeParse(JSON.parse(raw.slice(i0, i1 + 1)))
+  if (!r.success) throw new Error('Corrección con formato inválido.')
+  return sanitize(r.data, a)
+}

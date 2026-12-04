@@ -8,7 +8,7 @@ import { useEditorStore } from '@/lib/store/editorStore'
 import type { AssetMeta } from '@/lib/engine/types'
 import { ProGate } from './AccountPanel'
 import {
-  analyzeReference, requestTemplate, buildTemplateProject, fillTemplate, clearTemplate,
+  analyzeReference, requestTemplate, reviseTemplate, buildTemplateProject, fillTemplate, clearTemplate,
   listTemplates, saveTemplate, deleteTemplate, type EditAnalysis, type TemplateSpec, type SavedTemplate,
 } from '@/lib/ai/editTemplate'
 import { importFiles } from './ae/aeActions'
@@ -118,9 +118,22 @@ function AITemplatesInner() {
       try {
         const { matchTemplate } = await import('@/lib/ai/templateMatch')
         const m = await matchTemplate(useEditorStore.getState().doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase, progress }))
-        useEditorStore.getState().replaceDoc(m.doc, true)
+        let best = m
+        const avg = (x: MatchReport) => x.scenes.reduce((t, s) => t + s.after, 0) / Math.max(1, x.scenes.length)
+        // still off after number tuning → Claude fixes the structure of those scenes, rebuild, re-measure, keep the better one
+        if (!m.report.passAll && analysis.frames?.length) {
+          try {
+            const failing = m.report.scenes.filter(s => !s.pass).map(s => ({ i: s.i, start: s.start, end: s.end, score: Math.round(s.after), off: s.metrics.filter(x => !x.ok).map(x => ({ label: x.label, ref: +x.ref.toFixed(3), got: +x.after.toFixed(3) })) }))
+            setBusy({ phase: `Claude corrigiendo ${failing.length} escena(s) que no quedaron iguales…`, progress: 0.9 })
+            const spec2 = await reviseTemplate(spec, { ...analysis, frames: analysis.frames }, failing)
+            const r2 = await directReplace(spec2, { ...analysis, frames: analysis.frames }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt }, (phase, progress) => setBusy({ phase, progress }))
+            const m2 = await matchTemplate(r2.doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase: 'Re-comparando: ' + phase, progress }))
+            if (avg(m2.report) > avg(m.report)) best = m2
+          } catch (e) { setWarns(w => [...w, 'Corrección con Claude: ' + (e instanceof Error ? e.message : String(e))]) }
+        }
+        useEditorStore.getState().replaceDoc(best.doc, true)
         playbackEngine.clearCache()
-        setMatch(m.report)
+        setMatch(best.report)
       } catch (e) { setWarns(w => [...w, 'Comparación con el template: ' + (e instanceof Error ? e.message : String(e))]) }
       toast({ kind: 'success', title: 'Reemplazo directo listo', detail: `${r.scenes} escenas · tus clips al 100 % (el precomp / Twixtor lo hacés vos)${r.warnings.length ? ' · revisá los avisos' : ''}` })
     } catch (e) {
