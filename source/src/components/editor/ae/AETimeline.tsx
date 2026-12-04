@@ -512,7 +512,17 @@ export function AETimeline() {
         let ns = snap(d.start0 + dt, c.id, snapOn)
         const endSnap = snap(d.start0 + dt + d.dur0, c.id, snapOn) - d.dur0
         if (snapOn && Math.abs(endSnap - (d.start0 + dt)) < Math.abs(ns - (d.start0 + dt))) ns = endSnap
+        // AE: dragging a clip past 0 slides its head out of the comp → here that part is trimmed off
+        // (in-point moves forward), so you can drag left to cut the start comfortably
+        const over = Math.min(0, ns)
         c.start = Math.max(0, ns)
+        if ((c.kind === 'video' || c.kind === 'audio') && !d.others.length) {
+          const sp = Math.max(0.05, c.speed || 1)
+          const cut = Math.min(-over, d.dur0 - 1 / fps)
+          ;(c as VideoClip).inPoint = d.in0 + cut * sp
+          c.duration = d.dur0 - cut
+          if (cut > 0) for (const k of c.keyframes) k.keyframes = k.keyframes.map(kf => ({ ...kf, time: kf.time - cut }))
+        }
         const delta = c.start - d.start0
         for (const o of d.others) { const oc = doc2.clips.find(x => x.id === o.id); if (oc) oc.start = Math.max(0, o.start0 + delta) }
       } else if (d.mode === 'trimL') {
