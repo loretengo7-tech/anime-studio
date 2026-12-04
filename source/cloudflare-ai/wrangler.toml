@@ -1,0 +1,6 @@
+name = "animestudio-ai"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+[vars]
+SUPABASE_URL = "https://wiowdniuhuilukmflvhp.supabase.co"

@@ -10,6 +10,7 @@ import { createClient, type Session, FunctionsHttpError } from '@supabase/supaba
 import { create } from 'zustand'
 
 const SUPABASE_URL = 'https://wiowdniuhuilukmflvhp.supabase.co'
+const AI_WORKER_URL = 'https://animestudio-ai.animestudio-ai.workers.dev'
 const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_toiSHL6KD3IL0qqkS-mKFA_FoFvFu6m'
 /** Where e-mail confirmation / password-reset links land (must be in Auth → URL Configuration). */
 export const SITE_URL = 'https://animestudio.online'
@@ -113,6 +114,17 @@ export class AIAccessError extends Error {
 export async function callAI<T = { text: string; stop_reason: string }>(body: Record<string, unknown>): Promise<T> {
   const { data: s } = await supabase.auth.getSession()
   if (!s.session) throw new AIAccessError('not_signed_in', 'Sign in to use the AI (Account in Settings).')
+  // AI gateway on Cloudflare first (no 150 s limit while the model thinks); Supabase function as backup
+  try {
+    const r = await fetch(AI_WORKER_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${s.session.access_token}` }, body: JSON.stringify(body) })
+    if (r.status !== 404 && r.status < 500) {
+      const d = await r.json()
+      if (r.ok) { if (body.action === 'run') void useAccount.getState().refreshPlan(); return d as T }
+      const code = d.error === 'subscription_required' || d.error === 'quota_reached' || d.error === 'not_signed_in' ? d.error : 'other'
+      if (code !== 'other') window.dispatchEvent(new CustomEvent('as-ai-paywall', { detail: code }))
+      throw new AIAccessError(code, d.message || 'The AI request failed.')
+    }
+  } catch (e) { if (e instanceof AIAccessError) throw e /* network / worker down → Supabase */ }
   const { data, error } = await supabase.functions.invoke('ai', { body })
   if (error) {
     let payload: { error?: string; message?: string } = {}

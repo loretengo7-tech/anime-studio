@@ -253,14 +253,14 @@ const TEMPLATE_EFFECTS = ['glow', 'sx_deep_glow', 'rgb_split', 'chromatic_aberra
 const CAMERA = ['none', 'zoom_in', 'zoom_out', 'pan_left_right', 'pan_right_left', 'rotate', 'ken_burns', 'push_in_shake'] as const
 const VELOCITY = ['none', ...Object.keys(VELOCITY_PRESETS)]
 
-const EffectZ = z.object({ type: z.string(), params: z.record(z.string(), z.number()).optional() })
+const EffectZ = z.object({ type: z.string(), params: z.record(z.string(), z.coerce.number()).optional() })
 const SegZ = z.object({
-  i: z.number().int(),
+  i: z.coerce.number().int(),
   role: z.string().default('shot'),
   slotHint: z.string().default('any clip'),
-  camera: z.object({ type: z.string().default('none'), intensity: z.number().default(1) }).default({ type: 'none', intensity: 1 }),
-  shake: z.number().default(0),
-  velocity: z.object({ preset: z.string().default('none'), intensity: z.number().default(1) }).default({ preset: 'none', intensity: 1 }),
+  camera: z.object({ type: z.string().default('none'), intensity: z.coerce.number().default(1) }).default({ type: 'none', intensity: 1 }),
+  shake: z.coerce.number().default(0),
+  velocity: z.object({ preset: z.string().default('none'), intensity: z.coerce.number().default(1) }).default({ preset: 'none', intensity: 1 }),
   flashIn: z.boolean().default(false),
   effects: z.array(EffectZ).default([]),
   text: z.object({ content: z.string(), animation: z.string().optional(), position: z.string().optional(), size: z.string().optional(), glow: z.boolean().optional() }).nullable().optional(),
@@ -325,7 +325,7 @@ export async function requestTemplate(a: EditAnalysis, userNotes: string, signal
   const i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}')
   if (i0 < 0 || i1 <= i0) throw new Error('Claude did not return a template (no JSON in the answer).')
   let json: unknown
-  try { json = JSON.parse(raw.slice(i0, i1 + 1)) } catch { throw new Error('The template JSON from Claude was malformed — try again.') }
+  try { json = parseLooseJSON(raw.slice(i0, i1 + 1)) } catch { throw new Error('The template JSON from Claude was malformed — try again.') }
   const r = TemplateZ.safeParse(json)
   if (!r.success) throw new Error(`The template did not match the expected format: ${r.error.issues[0]?.message ?? 'invalid'}`)
   return sanitize(r.data, a)
@@ -728,14 +728,25 @@ export async function reviseTemplate(
   }
   content.push({ type: 'text', text: `How to read the differences:
 - Shake / camera off: "shake" is 0..1 (≈ shakePx/20); if got < ref raise it proportionally, if got > ref lower it. Travel → camera.type pan/push and intensity; zoom → camera zoom_in/zoom_out with intensity ≈ |zoomChange|*4.
-- Flash off: set flashIn true on the shot whose start matches the reference flash time; remove it where the reference has none.
+- Flash off: flashIn true ONLY on shots that contain a reference flash time listed above; set flashIn false everywhere else (a got flash with no reference flash means remove it).
 - Blur / glow / aberration / sharpness off: add, remove or scale the matching effect from the catalog (directional/motion blur, glow, chromatic aberration, sharpen) with params proportional to ref/got.
 - Brightness / contrast / colour off: adjust or add the colour effects.
 Fix ONLY those scenes so the rebuilt edit matches the reference: add the effects/flashes/shake/speed/camera that are missing, remove what the reference does not have, correct intensities. Keep every other segment exactly as it is. Answer ONLY with the full corrected template JSON, same shape, no markdown.` })
   const raw = await askClaude({ kind: 'template', system: SYSTEM + catalog(), messages: [{ role: 'user', content }], maxTokens: 32000, signal })
   const i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}')
   if (i0 < 0 || i1 <= i0) throw new Error('Claude no devolvió la corrección.')
-  const r = TemplateZ.safeParse(JSON.parse(raw.slice(i0, i1 + 1)))
+  const r = TemplateZ.safeParse(parseLooseJSON(raw.slice(i0, i1 + 1)))
   if (!r.success) throw new Error('Corrección con formato inválido.')
   return sanitize(r.data, a)
+}
+
+/** JSON from smaller models: strip code fences, comments, trailing commas; add missing commas between values. */
+function parseLooseJSON(t: string): unknown {
+  try { return JSON.parse(t) } catch { /* repair below */ }
+  const fixed = t
+    .replace(/```(?:json)?/g, '')
+    .replace(/\/\/[^\n"]*$/gm, '')
+    .replace(/,\s*([}\]])/g, '$1')
+    .replace(/([}\]"\d]|true|false|null)\s*\n\s*(?=["{\[])/g, '$1,\n')
+  return JSON.parse(fixed)
 }

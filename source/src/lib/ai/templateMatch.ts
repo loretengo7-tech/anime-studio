@@ -461,8 +461,7 @@ export async function matchTemplate(
     let nul = layer.parentId ? doc.clips.find(c => c.id === layer.parentId) ?? null : null
     if (!nul) {
       // the template moves but our shot has no camera: bring the measured move in
-      const mm = a.motion?.[s.i]
-      if (!mm) return null
+      const mm = a.motion?.[s.i] ?? { t: [0], x: [0], y: [0], scale: [1] }
       const len = s.end - s.start
       const kf = (vals: number[]): Keyframe[] => mm.t.map((t, i) => ({ id: uid('kf'), time: Math.min(len, t), value: +vals[i].toFixed(3), easing: 'linear' as const }))
       let track = doc.tracks.find(t => t.name === 'Cámara (template)')
@@ -518,8 +517,29 @@ export async function matchTemplate(
     if (fail.has('shake') || fail.has('travel') || fail.has('zoom')) {
       const cam = camOf(s, layer)
       if (cam) {
-        const ratio = (want: number, got: number, gain: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, gain * (got > 1e-3 ? Math.max(0.33, Math.min(3, want / got)) : want > 1e-3 ? 2 : 1)))
-        if (fail.has('shake')) { cam.gS = ratio(r.shake, g.shake, cam.gS, 0, 4); s.actions.push(`Shake ×${cam.gS.toFixed(2)}`) }
+        const ratio = (want: number, got: number, gain: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, gain * (got > 1e-3 ? Math.max(0.2, Math.min(5, want / got)) : want > 1e-3 ? 3 : 1)))
+        // our shake far below the template's: scaling a near-still camera does nothing, so the
+        // template's own measured jitter goes on the null's x/y (once), then the gain tunes it
+        // the jitter comes from the SAME measurement the comparison uses (reference frames of this
+        // scene): integrate its frame-to-frame motion, keep the high-frequency part, add it on top
+        const rs = r.samples, ts = allTimes[s.i]
+        if (fail.has('shake') && g.shake < 0.4 * r.shake && rs.length >= 4 && !(cam as { injected?: boolean }).injected) {
+          const nul = doc.clips.find(c => c.id === cam.nullId)
+          const k = W / M_W, n = Math.min(rs.length, ts.length)
+          const px: number[] = [0], py: number[] = [0]
+          for (let i = 1; i < n; i++) { px.push(px[i - 1] + rs[i].dx * k); py.push(py[i - 1] - rs[i].dy * k) }
+          const jx = px.map((v, i) => v - smoothArr(px, 4)[i]), jy = py.map((v, i) => v - smoothArr(py, 4)[i])
+          if (nul) for (const [prop, jit] of [['x', jx], ['y', jy]] as const) {
+            const tr = (nul.keyframes ??= []).find(q => q.property === prop)
+            const baseAt = (t: number) => { const kf = tr?.keyframes ?? []; if (!kf.length) return 0; let j = 0; while (j < kf.length - 1 && kf[j + 1].time <= t) j++; return kf[j].value as number }
+            const kf: Keyframe[] = jit.map((v, i) => { const t = Math.max(0, ts[i] - s.start); return { id: uid('kf'), time: +t.toFixed(4), value: +(baseAt(t) + v).toFixed(3), easing: 'linear' as const } })
+            if (tr) tr.keyframes = kf; else nul.keyframes.push({ property: prop, keyframes: kf })
+            cam.base.set(prop, { t: kf.map(q => q.time), v: kf.map(q => q.value as number) })
+          }
+          ;(cam as { injected?: boolean }).injected = true
+          cam.gS = 1
+          s.actions.push('Shake del template copiado (medido cuadro a cuadro)')
+        } else if (fail.has('shake')) { cam.gS = ratio(r.shake, g.shake, cam.gS, 0, 10); s.actions.push(`Shake ×${cam.gS.toFixed(2)}`) }
         if (fail.has('travel')) { cam.gT = ratio(r.travel, g.travel, cam.gT, 0, 3); s.actions.push(`Paneo ×${cam.gT.toFixed(2)}`) }
         if (fail.has('zoom') && Math.abs(g.zoom) > 1e-3 && Math.sign(g.zoom) === Math.sign(r.zoom)) { cam.gZ = Math.max(0, Math.min(3, cam.gZ * Math.sqrt(Math.max(0.33, Math.min(3, r.zoom / g.zoom))))); s.actions.push(`Zoom ×${cam.gZ.toFixed(2)}`) }
         applyCam(s)
@@ -576,8 +596,10 @@ export async function matchTemplate(
     if (fail.has('glow') && (s.knobs.has('glow') || layer.effects?.some(e => e.type === 'glow') || r.glow - g.glow > 2 * Math.max(0.006, 0.35 * r.glow))) {
       if (!s.knobs.has('glow')) {
         const had = layer.effects?.find(e => e.type === 'glow')
-        const e = had ?? fxOf(layer, 'glow', 'match', { intensity: 0, threshold: 0.6, radius: 12 })
-        s.knobs.set('glow', { label: 'Glow', get: () => e.params.intensity as number, set: v => { e.params.intensity = v }, min: 0, max: 3, maxStep: 0.8, slope0: 0.02, hist: [] })
+        const e = had ?? fxOf(layer, 'glow', 'match', { intensity: 0, threshold: 0.35, radius: 20 })
+        // darker footage than the template: a high threshold leaves nothing to glow
+        if ((e.params.threshold as number) > 0.4) e.params.threshold = 0.4
+        s.knobs.set('glow', { label: 'Glow', get: () => e.params.intensity as number, set: v => { e.params.intensity = v }, min: 0, max: 5, maxStep: 0.8, slope0: 0.02, hist: [] })
       }
       if (step(s.knobs.get('glow')!, g.glow, r.glow)) s.actions.push(`Glow → ${s.knobs.get('glow')!.get().toFixed(2)}`)
     }

@@ -1,0 +1,1 @@
+{ "name": "animestudio-ai", "private": true, "dependencies": { "@anthropic-ai/sdk": "1.14.0", "@supabase/supabase-js": "^2" }, "devDependencies": { "wrangler": "^4" } }

@@ -1,26 +1,24 @@
 // AnimeStudio — AI gateway (Supabase Edge Function "ai")
 //
 // The Claude API key lives ONLY here, as the secret ANTHROPIC_API_KEY. The app never sees it.
-// Every request: verify the signed-in user → admin or active Pro subscription → monthly
-// quota → call Claude (model chosen here, not by the client) → record token usage.
+// Every request: verify the signed-in user → plan (Básico / Full: paid, free grant or rank) → not
+// banned → monthly quota (from the database: ai_limits / ai_limit_overrides, set in the admin panel)
+// → call Claude (model chosen here, not by the client) → record token usage.
 //
 // POST body:
 //   { "action": "status" }                                  → plan, usage, limits
 //   { "action": "run", "kind": "template" | "chat", "system": string, "messages": [...], "max_tokens"?: number }
+//   { "action": "use", "kind": "roto" }                     → counts one Roto IA use (quota checked here)
 import Anthropic from 'npm:@anthropic-ai/sdk@1.14.0'
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 
 const MODEL = Deno.env.get('AI_MODEL') ?? 'claude-opus-5-5'
-// monthly AI quota per rank (owner: none). Env vars override the Pro defaults.
-const LIMITS = {
-  pro: { template: Number(Deno.env.get('PRO_TEMPLATES_PER_MONTH') ?? 30), chat: Number(Deno.env.get('PRO_CHATS_PER_MONTH') ?? 200) },
-  admin: { template: 100, chat: 500 },
-  beta: { template: 25, chat: 150 },
-}
 // burst guard: completed AI requests per user per minute
 const PER_MINUTE = Number(Deno.env.get('AI_REQUESTS_PER_MINUTE') ?? 10)
 const EFFORT = { template: 'medium', chat: 'low' } as const
 const MAX_TOKENS = { template: 32000, chat: 16000 }
+// the app shows "x / limit": an unlimited quota is sent to it as this number
+const UNLIMITED = 999999
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -31,23 +29,23 @@ const json = (status: number, body: unknown) => new Response(JSON.stringify(body
 
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
 
-function monthStart() { const d = new Date(); return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString() }
+type Kind = 'template' | 'chat' | 'roto'
+type Status = {
+  role: 'owner' | 'admin' | 'beta' | null; isAdmin: boolean; pro: boolean; tier: 'basic' | 'full' | null
+  source: 'paddle' | 'grant' | 'role' | null; status: string; billing: string | null; periodEnd: string | null
+  cancelAtPeriodEnd: boolean; grantEnd: string | null; grantTier: string | null; roleExpiresAt: string | null
+  banned: boolean; used: Record<Kind, number>; limits: Record<Kind, number | null> | null
+}
 
+// one source of truth: public.account_status (rank with expiry, paid plan, free grants, quotas)
 async function account(userId: string) {
-  const [{ data: profile }, { data: sub }, { data: usage }] = await Promise.all([
-    admin.from('profiles').select('is_admin, email, role, role_expires_at').eq('id', userId).maybeSingle(),
-    admin.from('subscriptions').select('status, plan, current_period_end').eq('user_id', userId).maybeSingle(),
-    admin.from('ai_usage').select('kind').eq('user_id', userId).gte('created_at', monthStart()),
-  ])
-  const used = { template: 0, chat: 0 }
-  for (const u of usage ?? []) used[u.kind as 'template' | 'chat']++
-  // rank: owner / admin / beta (beta expires); the old is_admin flag counts as admin
-  let role: 'owner' | 'admin' | 'beta' | null = profile?.role ?? (profile?.is_admin ? 'admin' : null)
-  if (role === 'beta' && profile?.role_expires_at && new Date(profile.role_expires_at) <= new Date()) role = null
-  const isAdmin = role === 'owner' || role === 'admin'
-  const active = !!sub && (sub.status === 'active' || sub.status === 'trialing' || (sub.status === 'canceled' && !!sub.current_period_end && new Date(sub.current_period_end) > new Date()))
-  const limits = role === 'owner' ? null : role ? LIMITS[role] : LIMITS.pro
-  return { role, isAdmin, pro: !!role || active, status: sub?.status ?? 'none', periodEnd: sub?.current_period_end ?? null, used, limits }
+  const { data, error } = await admin.rpc('account_status', { p_user: userId })
+  if (error || !data) throw new Error(`account_status: ${error?.message ?? 'empty'}`)
+  const s = data as Status
+  const quota = s.limits // null = owner (no limits); a null field = unlimited
+  // the app (older versions too) expects numbers for template / chat
+  const limits = quota ? { template: quota.template ?? UNLIMITED, chat: quota.chat ?? UNLIMITED, roto: quota.roto ?? UNLIMITED } : null
+  return { ...s, limits, quota }
 }
 
 Deno.serve(async req => {
@@ -60,21 +58,38 @@ Deno.serve(async req => {
   const user = userData?.user
   if (userErr || !user) return json(401, { error: 'not_signed_in', message: 'Sign in to use the AI.' })
 
-  let body: { action?: string; kind?: 'template' | 'chat'; system?: string; messages?: unknown[]; max_tokens?: number }
+  let body: { action?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number }
   try { body = await req.json() } catch { return json(400, { error: 'bad_json' }) }
 
-  const acc = await account(user.id)
+  let acc: Awaited<ReturnType<typeof account>>
+  try { acc = await account(user.id) } catch (e) {
+    console.error(e)
+    return json(500, { error: 'account', message: 'Could not read your plan — try again in a minute.' })
+  }
   if (body.action === 'status') return json(200, acc)
+  if (acc.banned) return json(403, { error: 'banned', message: 'This account is suspended.' })
+
+  // Roto IA runs in the app: the server only counts each use against the monthly quota
+  if (body.action === 'use') {
+    if (body.kind !== 'roto') return json(400, { error: 'unknown_kind' })
+    if (!acc.pro) return json(402, { error: 'subscription_required', message: 'Roto AI needs an AnimeStudio plan.' })
+    if (acc.limits && acc.used.roto >= acc.limits.roto) {
+      return json(429, { error: 'quota_reached', message: `You used your ${acc.limits.roto} Roto AI uses for this month.` })
+    }
+    const { error } = await admin.from('ai_usage').insert({ user_id: user.id, kind: 'roto' })
+    if (error) return json(500, { error: 'usage', message: 'Could not record the use — try again.' })
+    return json(200, { ok: true, used: { ...acc.used, roto: acc.used.roto + 1 }, limits: acc.limits })
+  }
   if (body.action !== 'run') return json(400, { error: 'unknown_action' })
 
   const kind = body.kind === 'template' ? 'template' : 'chat'
-  if (!acc.pro) return json(402, { error: 'subscription_required', message: 'AI is part of AnimeStudio Pro.' })
+  if (!acc.pro) return json(402, { error: 'subscription_required', message: 'AI needs an AnimeStudio plan.' })
   if (acc.limits && acc.used[kind] >= acc.limits[kind]) {
     return json(429, { error: 'quota_reached', message: `You used your ${acc.limits[kind]} ${kind === 'template' ? 'templates' : 'AI messages'} for this month.` })
   }
 
   if (acc.role !== 'owner') {
-    const { count } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).gte('created_at', new Date(Date.now() - 60_000).toISOString())
+    const { count } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).in('kind', ['template', 'chat']).gte('created_at', new Date(Date.now() - 60_000).toISOString())
     if ((count ?? 0) >= PER_MINUTE) return json(429, { error: 'rate_limited', message: 'Too many AI requests in a minute — wait a moment and try again.' })
   }
 
@@ -99,6 +114,7 @@ Deno.serve(async req => {
     try {
       let msg: { model: string; stop_reason: string | null; usage: { input_tokens?: number | null; output_tokens?: number | null }; content: { type: string; text?: string }[] }
       if (p.type === 'gemini') msg = await callGemini(p, system, messages, maxTokens)
+      else if (p.type === 'openai') msg = await callOpenAI(p, system, messages, maxTokens)
       else {
       const client = new Anthropic({
         ...(p.auth === 'bearer' ? { apiKey: null, authToken: p.key } : { apiKey: p.key }),
@@ -124,7 +140,7 @@ Deno.serve(async req => {
         }).finalMessage()
       }
       }
-      await admin.from('ai_usage').insert({ user_id: user.id, kind, model: `${msg.model}${p.baseURL || p.type === 'gemini' ? ' @' + p.name : ''}`, input_tokens: msg.usage.input_tokens ?? 0, output_tokens: msg.usage.output_tokens ?? 0 })
+      await admin.from('ai_usage').insert({ user_id: user.id, kind, model: `${msg.model}${p.baseURL || p.type !== 'anthropic' ? ' @' + p.name : ''}`, input_tokens: msg.usage.input_tokens ?? 0, output_tokens: msg.usage.output_tokens ?? 0 })
       if (msg.stop_reason === 'refusal') return json(422, { error: 'refused', message: 'Claude declined this request.' })
       const text = msg.content.map(b => (b.type === 'text' ? b.text ?? '' : '')).join('')
       if (failures.length) console.warn('ai served by backup', p.name, 'after', failures.join(' | '))
@@ -143,7 +159,7 @@ Deno.serve(async req => {
 function clean(v: string | undefined) {
   // values pasted into the dashboard often carry spaces, line breaks, quotes or invisible characters
   // …and sometimes the whole line "NAME=value" (or "export NAME=value") instead of just the value
-  return (v ?? '').replace(/[\s\u200B-\u200D\u2060\uFEFF"'\u201C\u201D\u2018\u2019]/g, '').replace(/^(export)?[A-Za-z_][A-Za-z0-9_]*=/, '')
+  return (v ?? '').replace(/[\s​-‍⁠﻿"'“”‘’]/g, '').replace(/^(export)?[A-Za-z_][A-Za-z0-9_]*=/, '')
 }
 // A secret may hold several pasted lines ("ANTHROPIC_BASE_URL=…\nANTHROPIC_MODEL=…"): read them as
 // settings for that same provider number.
@@ -186,11 +202,14 @@ function keyChain() {
   }
   // Google Gemini (free tier at aistudio.google.com): GEMINI_API_KEY (+ optional GEMINI_MODEL).
   // Tried after the Claude keys, or first with AI_PRIMARY=gemini.
+  // OpenAI-compatible servers (e.g. Z.ai GLM: images work there): ZAI_API_KEY (+ ZAI_MODEL, ZAI_BASE_URL)
+  const zk = clean(Deno.env.get('ZAI_API_KEY'))
+  if (zk) out.push({ type: 'openai', name: 'zai', key: zk, baseURL: (clean(Deno.env.get('ZAI_BASE_URL')) || 'https://api.z.ai/api/paas/v4').replace(/\/+$/, ''), model: clean(Deno.env.get('ZAI_MODEL')) || 'glm-4.6v-flash', auth: 'bearer' })
   const g = providerGemini()
   if (g) { if (clean(Deno.env.get('AI_PRIMARY')).toLowerCase() === 'gemini') out.unshift(g); else out.push(g) }
   return out
 }
-type Provider = { type: 'anthropic' | 'gemini'; name: string; key: string; baseURL?: string; model: string; auth: 'bearer' | 'x-api-key' }
+type Provider = { type: 'anthropic' | 'gemini' | 'openai'; name: string; key: string; baseURL?: string; model: string; auth: 'bearer' | 'x-api-key' }
 function providerGemini(): Provider | null {
   const raw = Deno.env.get('GEMINI_API_KEY')
   const b = envBlob(raw)
@@ -237,4 +256,29 @@ async function callGemini(p: Provider, system: string, messages: unknown[], maxT
     }
   }
   throw new Error(`Gemini ${last}`)
+}
+
+// Anthropic-style messages → OpenAI chat completions (images as data URLs)
+async function callOpenAI(p: Provider, system: string, messages: unknown[], maxTokens: number) {
+  type Block = { type: string; text?: string; source?: { media_type?: string; data?: string } }
+  const conv = (messages as { role: string; content: string | Block[] }[]).map(m => ({
+    role: m.role,
+    content: typeof m.content === 'string' ? m.content : m.content.map(b => b.type === 'image'
+      ? { type: 'image_url', image_url: { url: `data:${b.source?.media_type ?? 'image/jpeg'};base64,${b.source?.data ?? ''}` } }
+      : { type: 'text', text: b.text ?? '' }),
+  }))
+  const r = await fetch(`${p.baseURL}/chat/completions`, {
+    method: 'POST', signal: AbortSignal.timeout(140_000),
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.key}` },
+    body: JSON.stringify({ model: p.model, max_tokens: maxTokens, messages: [{ role: 'system', content: system }, ...conv] }),
+  })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(`${p.model}: ${r.status} ${JSON.stringify(j).slice(0, 200)}`)
+  const c = j.choices?.[0]
+  return {
+    model: j.model ?? p.model,
+    stop_reason: c?.finish_reason === 'length' ? 'max_tokens' : 'end_turn',
+    usage: { input_tokens: j.usage?.prompt_tokens ?? 0, output_tokens: j.usage?.completion_tokens ?? 0 },
+    content: [{ type: 'text', text: typeof c?.message?.content === 'string' ? c.message.content : '' }],
+  }
 }
