@@ -433,13 +433,17 @@ export function toggleTimeRemap(): number {
       if (c.keyframes.some(k => k.property === 'remap')) { c.keyframes = c.keyframes.filter(k => k.property !== 'remap'); continue }
       const pc = c.kind === 'precomp' ? d.precomps?.find(p => p.id === (c as PrecompClip).precompId) : null
       const fps = pc?.composition.fps ?? d.composition.fps
-      const a = pc ? 0 : clipSourceTime(c, 0)
-      const b = pc ? precompInnerTime(c, c.duration, fps) : clipSourceTime(c, c.duration)
-      // AE puts the last key one frame before the out point (the last visible frame)
+      // AE puts the last key one frame before the out point (the last visible frame). Both keys hold
+      // EXACTLY the source time shown at their own time, so enabling the remap changes no frame
+      // (the end key used to be one SOURCE frame early at one COMP frame early → with 24/120 fps
+      // footage in a 60 fps comp the whole clip drifted and the motion showed up later)
       const f = 1 / Math.max(1, d.composition.fps)
+      const tEnd = Math.max(f, c.duration - f)
+      const a = pc ? precompInnerTime(c, 0, fps) : clipSourceTime(c, 0)
+      const b = pc ? precompInnerTime(c, tEnd, fps) : clipSourceTime(c, tEnd)
       c.keyframes.push({ property: 'remap', keyframes: [
-        { id: uid('kf'), time: 0, value: a, easing: 'linear' },
-        { id: uid('kf'), time: Math.max(f, c.duration - f), value: Math.max(a, b - 1 / Math.max(1, fps)), easing: 'linear' },
+        { id: uid('kf'), time: 0, value: +a.toFixed(6), easing: 'linear' },
+        { id: uid('kf'), time: tEnd, value: +Math.max(a, b).toFixed(6), easing: 'linear' },
       ] })
     }
   })
@@ -460,7 +464,16 @@ export function toggleKeyAtCTI(clipId: string, props: string[]) {
         if (tr) tr.keyframes = tr.keyframes.filter(kf => Math.abs(kf.time - lt) >= tol)
         continue
       }
-      const v = evalProperty(c, p as never, lt)
+      let v = evalProperty(c, p as never, lt)
+      if (p === 'remap') {
+        // Time Remap key = the source frame on screen right now, snapped onto that footage frame
+        // (an in-between value would show a different/blended frame and shift the motion)
+        const src = c.kind === 'precomp' ? null : d.assets.find(a => a.id === (c as { assetId?: string }).assetId)
+        const pc = c.kind === 'precomp' ? d.precomps?.find(x => x.id === (c as PrecompClip).precompId) : null
+        const sf = Math.max(1, src?.fps || pc?.composition.fps || d.composition.fps)
+        if (!tr || !tr.keyframes.length) v = pc ? precompInnerTime(c, lt, sf) : clipSourceTime(c, lt)
+        v = Math.floor(v * sf + 1e-4) / sf + 0.25 / sf
+      }
       if (!tr) { tr = { property: p, keyframes: [] }; c.keyframes.push(tr) }
       tr.keyframes.push({ id: uid('kf'), time: lt, value: v, easing: 'linear' })
       tr.keyframes.sort((a, b) => a.time - b.time)
