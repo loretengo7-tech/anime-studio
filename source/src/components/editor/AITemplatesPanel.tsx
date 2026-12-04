@@ -121,15 +121,21 @@ function AITemplatesInner() {
         let best = m
         const avg = (x: MatchReport) => x.scenes.reduce((t, s) => t + s.after, 0) / Math.max(1, x.scenes.length)
         // still off after number tuning → Claude fixes the structure of those scenes, rebuild, re-measure, keep the better one
-        if (!m.report.passAll && analysis.frames?.length) {
+        // still off after number tuning → Claude fixes the structure of those scenes, rebuild, re-measure;
+        // up to 5 rounds, each one starts from the best version so far and sees what earlier rounds tried
+        let bestSpec = spec
+        const tried: string[] = []
+        for (let round = 1; round <= 5 && !best.report.passAll && analysis.frames?.length; round++) {
           try {
-            const failing = m.report.scenes.filter(s => !s.pass).map(s => ({ i: s.i, start: s.start, end: s.end, score: Math.round(s.after), off: s.metrics.filter(x => !x.ok).map(x => ({ label: x.label, ref: +x.ref.toFixed(3), got: +x.after.toFixed(3) })) }))
-            setBusy({ phase: `Claude corrigiendo ${failing.length} escena(s) que no quedaron iguales…`, progress: 0.9 })
-            const spec2 = await reviseTemplate(spec, { ...analysis, frames: analysis.frames }, failing)
-            const r2 = await directReplace(spec2, { ...analysis, frames: analysis.frames }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt }, (phase, progress) => setBusy({ phase, progress }))
-            const m2 = await matchTemplate(r2.doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase: 'Re-comparando: ' + phase, progress }))
-            if (avg(m2.report) > avg(m.report)) best = m2
-          } catch (e) { setWarns(w => [...w, 'Corrección con Claude: ' + (e instanceof Error ? e.message : String(e))]) }
+            const failing = best.report.scenes.filter(s => !s.pass).map(s => ({ i: s.i, start: s.start, end: s.end, score: Math.round(s.after), off: s.metrics.filter(x => !x.ok).map(x => ({ label: x.label, ref: +x.ref.toFixed(3), got: +x.after.toFixed(3), tolerance: +x.tol.toFixed(3) })) }))
+            setBusy({ phase: `Claude corrigiendo ${failing.length} escena(s) · ronda ${round}/5…`, progress: 0.9 })
+            const spec2 = await reviseTemplate(bestSpec, { ...analysis, frames: analysis.frames }, failing, tried)
+            const r2 = await directReplace(spec2, { ...analysis, frames: analysis.frames }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt }, (phase, progress) => setBusy({ phase: `Ronda ${round}/5 · ${phase}`, progress }))
+            const m2 = await matchTemplate(r2.doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase: `Ronda ${round}/5 · ${phase}`, progress }))
+            const before = avg(best.report), after = avg(m2.report)
+            tried.push(`round ${round}: score ${before.toFixed(0)} → ${after.toFixed(0)} (${after > before ? 'kept' : 'worse, discarded'})`)
+            if (after > before) { best = m2; bestSpec = spec2 } else if (round >= 3) break
+          } catch (e) { setWarns(w => [...w, 'Corrección con Claude: ' + (e instanceof Error ? e.message : String(e))]); break }
         }
         useEditorStore.getState().replaceDoc(best.doc, true)
         playbackEngine.clearCache()

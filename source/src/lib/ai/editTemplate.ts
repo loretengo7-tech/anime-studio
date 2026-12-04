@@ -713,18 +713,25 @@ export function deleteTemplate(id: string) { try { localStorage.setItem(LS, JSON
 export async function reviseTemplate(
   spec: TemplateSpec, a: EditAnalysis,
   failing: { i: number; start: number; end: number; score: number; off: { label: string; ref: number; got: number }[] }[],
-  signal?: AbortSignal,
+  tried: string[] = [], signal?: AbortSignal,
 ): Promise<TemplateSpec> {
   const ids = new Set(failing.map(f => f.i))
   const content: Anthropic.ContentBlockParam[] = [
     { type: 'text', text: `CURRENT TEMPLATE (already built and rendered):\n${JSON.stringify(spec)}` },
     { type: 'text', text: `SCENES STILL DIFFERENT FROM THE REFERENCE after automatic number tuning (ref = reference, got = our render):\n${JSON.stringify(failing)}` },
+    { type: 'text', text: `MEASURED CAMERA OF THE REFERENCE per shot (shakePx = shake RMS in px, travelPx, zoomChange):\n${JSON.stringify(failing.map(f => ({ i: f.i, ...(a.motion?.[f.i] ? { shakePx: a.motion[f.i]!.shake, travelPx: a.motion[f.i]!.travel, zoomChange: a.motion[f.i]!.zoom } : {}), flashes: a.flashes.filter(t => t >= f.start && t < f.end) })))}` },
+    ...(tried.length ? [{ type: 'text' as const, text: `EARLIER CORRECTION ROUNDS: ${tried.join('; ')}. If a round got worse, try a different fix than that one.` }] : []),
   ]
   for (const f of a.frames.filter(f => ids.has(f.seg)).slice(0, 24)) {
     content.push({ type: 'text', text: `reference shot ${f.seg} · ${f.pos} · t=${f.at}s` })
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.jpeg } })
   }
-  content.push({ type: 'text', text: 'Fix ONLY those scenes so the rebuilt edit matches the reference: add the effects/flashes/shake/speed/camera that are missing, remove what the reference does not have, correct intensities. Keep every other segment exactly as it is. Answer ONLY with the full corrected template JSON, same shape, no markdown.' })
+  content.push({ type: 'text', text: `How to read the differences:
+- Shake / camera off: "shake" is 0..1 (≈ shakePx/20); if got < ref raise it proportionally, if got > ref lower it. Travel → camera.type pan/push and intensity; zoom → camera zoom_in/zoom_out with intensity ≈ |zoomChange|*4.
+- Flash off: set flashIn true on the shot whose start matches the reference flash time; remove it where the reference has none.
+- Blur / glow / aberration / sharpness off: add, remove or scale the matching effect from the catalog (directional/motion blur, glow, chromatic aberration, sharpen) with params proportional to ref/got.
+- Brightness / contrast / colour off: adjust or add the colour effects.
+Fix ONLY those scenes so the rebuilt edit matches the reference: add the effects/flashes/shake/speed/camera that are missing, remove what the reference does not have, correct intensities. Keep every other segment exactly as it is. Answer ONLY with the full corrected template JSON, same shape, no markdown.` })
   const raw = await askClaude({ kind: 'template', system: SYSTEM + catalog(), messages: [{ role: 'user', content }], maxTokens: 32000, signal })
   const i0 = raw.indexOf('{'), i1 = raw.lastIndexOf('}')
   if (i0 < 0 || i1 <= i0) throw new Error('Claude no devolvió la corrección.')
