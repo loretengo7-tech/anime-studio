@@ -1,0 +1,19 @@
+name: Modal cloud compare test
+on:
+  push:
+    branches: [claude/modal-test]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q modal && sudo apt-get install -y -qq ffmpeg
+      - name: sample videos (ref with cuts, out slightly shifted)
+        run: |
+          ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=30:d=2 -f lavfi -i smptebars=size=640x360:rate=30:d=2 -filter_complex "[0][1]concat=n=2" ref.mp4
+          ffmpeg -loglevel error -f lavfi -i testsrc=size=640x360:rate=30:d=2.1 -f lavfi -i smptebars=size=640x360:rate=30:d=1.9 -filter_complex "[0][1]concat=n=2,eq=brightness=0.05" out.mp4
+      - run: modal run cloud/compare.py --ref ref.mp4 --out out.mp4
+        env:
+          MODAL_TOKEN_ID: ${{ secrets.MODAL_TOKEN_ID }}
+          MODAL_TOKEN_SECRET: ${{ secrets.MODAL_TOKEN_SECRET }}
