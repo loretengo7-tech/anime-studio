@@ -61,3 +61,6 @@ twixtor
 motion_tile
 offset
 beat_zoom
+chroma_key
+tilt_shift
+directional_blur

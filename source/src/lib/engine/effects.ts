@@ -97,9 +97,9 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'zoom_blur', name: 'Zoom Blur', category: 'motion', heavy: true,
-    description: 'Radial burst blur from center — speed & impact.',
+    description: 'Radial zoom blur from center — matches AE Radial Blur (Zoom).',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.35, uniform: 'amount' },
+      { key: 'amount', label: 'Amount', min: 0, max: 100, step: 1, default: 15, uniform: 'amount' },
       { key: 'centerX', label: 'Center X', min: -1, max: 1, step: 0.01, default: 0, uniform: 'centerX' },
       { key: 'centerY', label: 'Center Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'centerY' },
     ],
