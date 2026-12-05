@@ -1,0 +1,24 @@
+name: fx-nemotron
+on:
+  push:
+    branches: [claude/fx-glm]
+    paths: [.github/workflows/fx-nemotron.yml, cloud/fx/run.py, cloud/fx/go]
+  workflow_dispatch:
+concurrency: fx-nemotron
+jobs:
+  fx:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - run: npm ci --ignore-scripts
+        working-directory: source
+      - run: git config user.name "fx-bot" && git config user.email "fx-bot@users.noreply.github.com"
+      - run: python3 cloud/fx/run.py
+        env: { NVIDIA_API_KEY: "${{ secrets.NVIDIA_API_KEY }}" }
+      - if: always()
+        run: |
+          git add cloud/fx/done.txt; git commit -qm "fx progress" || true; git push origin HEAD:claude/fx-glm
