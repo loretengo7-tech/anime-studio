@@ -363,12 +363,14 @@ export const EFFECT_DEFS: EffectDef[] = [
   // ------------------------------------------------ Perspective
   {
     type: 'bulge', name: 'Bulge / Pinch', category: 'perspective', heavy: true,
-    description: 'Lens-style bulge (positive) or pinch (negative) warp.',
+    description: 'Lens-style bulge (positive) or pinch (negative) warp. Matches After Effects Bulge effect.',
     params: [
-      { key: 'amount', label: 'Amount', min: -1, max: 1, step: 0.01, default: 0.4, uniform: 'bulgeAmount' },
-      { key: 'radius', label: 'Radius', min: 0.1, max: 1.5, step: 0.01, default: 0.7, uniform: 'bulgeRadius' },
-      { key: 'centerX', label: 'Center X', min: -1, max: 1, step: 0.01, default: 0, uniform: 'bulgeCX' },
-      { key: 'centerY', label: 'Center Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'bulgeCY' },
+      { key: 'amount', label: 'Bulge Height', min: -100, max: 100, step: 0.1, default: 0, uniform: 'bulgeAmount' },
+      { key: 'radius', label: 'Radius', min: 0, max: 1, step: 0.001, default: 0.5, uniform: 'bulgeRadius' },
+      { key: 'centerX', label: 'Center X', min: 0, max: 1, step: 0.001, default: 0.5, uniform: 'bulgeCX' },
+      { key: 'centerY', label: 'Center Y', min: 0, max: 1, step: 0.001, default: 0.5, uniform: 'bulgeCY' },
+      { key: 'taper', label: 'Taper Radius', min: 0, max: 1, step: 0.001, default: 0, uniform: 'bulgeTaper' },
+      { key: 'antialias', label: 'Antialiasing', min: 0, max: 1, step: 1, default: 1, uniform: 'bulgeAA' },
     ],
   },
   {

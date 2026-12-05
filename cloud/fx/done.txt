@@ -93,3 +93,5 @@ particles
 halftone
 bass_boost
 treble_boost
+reverb
+compressor
