@@ -92,3 +92,4 @@ lightning
 particles
 halftone
 bass_boost
+treble_boost

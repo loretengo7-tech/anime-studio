@@ -346,10 +346,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'reverb', name: 'Reverb', category: 'audio',
-    description: 'Algorithmic room reverb (generated impulse).',
+    description: 'Algorithmic room reverb simulating acoustic spaces.',
     params: [
-      { key: 'mix', label: 'Mix', min: 0, max: 1, step: 0.01, default: 0.25, uniform: 'mix' },
-      { key: 'decay', label: 'Decay (s)', min: 0.2, max: 6, step: 0.1, default: 1.8, uniform: 'decay' },
+      { key: 'mix', label: 'Mix', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'mix' },
+      { key: 'decay', label: 'Reverb Time (s)', min: 0.1, max: 10, step: 0.1, default: 1.0, uniform: 'decay' },
     ],
   },
   {
