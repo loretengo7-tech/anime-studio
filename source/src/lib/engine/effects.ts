@@ -449,11 +449,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'neon_edges', name: 'Neon Edges', category: 'stylize', heavy: true,
-    description: 'Glowing outline traced on edges — cyber look.',
+    description: 'Glowing neon outlines on edges — cyberpunk look.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 3, step: 0.01, default: 1.2, uniform: 'neonIntensity' },
-      { key: 'hue', label: 'Hue (deg)', min: 0, max: 360, step: 1, default: 320, uniform: 'neonHue' },
-      { key: 'threshold', label: 'Edge Threshold', min: 0.05, max: 0.9, step: 0.01, default: 0.3, uniform: 'neonThresh' },
+      { key: 'intensity', label: 'Glow Intensity', min: 0, max: 5, step: 0.01, default: 1.0, uniform: 'neonIntensity' },
+      { key: 'hue', label: 'Glow Hue (deg)', min: 0, max: 360, step: 1, default: 200, uniform: 'neonHue' },
+      { key: 'threshold', label: 'Edge Threshold', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'neonThresh' },
     ],
   },
   {

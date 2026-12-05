@@ -103,3 +103,5 @@ kaleido
 tilt_2d
 drop_shadow
 posterize
+pixelate
+sketch
