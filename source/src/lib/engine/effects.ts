@@ -557,10 +557,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   // ------------------------------------------------ extra lighting / color
   {
     type: 'soft_bloom', name: 'Soft Bloom', category: 'lighting', heavy: true,
-    description: 'Wide, gentle bloom — dreamy highlight wash.',
+    description: 'Gentle bloom/glow — matches After Effects Glow effect (threshold & intensity).',
     params: [
-      { key: 'threshold', label: 'Threshold', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'bloomThresh' },
-      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 0.6, uniform: 'bloomIntensity' },
+      { key: 'threshold', label: 'Glow Threshold', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'bloomThresh' },
+      { key: 'intensity', label: 'Glow Intensity', min: 0, max: 10, step: 0.01, default: 1.0, uniform: 'bloomIntensity' },
     ],
   },
   {

@@ -115,3 +115,4 @@ sakura_petals
 aurora_waves
 grid_overlay
 motion_echo
+camera_shake
