@@ -68,3 +68,7 @@ zoom_blur
 radial_blur
 gaussian_blur
 motion_trails
+glow
+aura
+lens_flare
+light_leak

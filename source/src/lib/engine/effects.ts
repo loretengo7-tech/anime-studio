@@ -171,10 +171,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'vignette', name: 'Vignette', category: 'lighting',
-    description: 'Darkened edges for cinematic focus.',
+    description: 'Darkens or lightens the edges of the clip.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.45, uniform: 'amount' },
-      { key: 'softness', label: 'Softness', min: 0.01, max: 1, step: 0.01, default: 0.5, uniform: 'softness' },
+      { key: 'amount', label: 'Amount (stops)', min: -5, max: 5, step: 0.1, default: 0, uniform: 'amount' },
+      { key: 'softness', label: 'Feather', min: 0, max: 100, step: 1, default: 50, uniform: 'softness' },
     ],
   },
 
