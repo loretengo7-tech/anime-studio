@@ -21,9 +21,9 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'tile', name: 'Split Screen / Tile', category: 'perspective',
-    description: 'Repeat the picture in an N×N grid (2 = 4-up split screen).',
+    description: 'Tiles the layer in an N×N grid, repeating the image. Like AE CC Tile with a single grid count parameter.',
     params: [
-      { key: 'count', label: 'Grid (N×N)', min: 1, max: 4, step: 1, default: 2, uniform: 'count' },
+      { key: 'count', label: 'Grid Count (N×N)', min: 1, max: 10, step: 1, default: 2, uniform: 'count' },
     ],
   },
   {

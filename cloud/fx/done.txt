@@ -55,3 +55,4 @@ pro_bcc_light_wrap
 pro_gauss_blur
 pro_tilt_shift
 gaussian_blur
+mirror
