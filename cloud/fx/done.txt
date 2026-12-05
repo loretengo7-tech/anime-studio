@@ -17,3 +17,8 @@ sx_impact_frame
 sx_rgb_shake
 sx_cel_shade
 sx_manga_tone
+sx_pixel_sort
+sx_film
+sx_duotone
+sx_hue_cycle
+sx_sharpen
