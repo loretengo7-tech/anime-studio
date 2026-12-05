@@ -16,6 +16,8 @@ import { defaultParams } from '@/lib/engine/effects'
 import type { EditAnalysis, TemplateSpec } from './editTemplate'
 import { buildTemplateProject } from './editTemplate'
 import { askClaude } from './aiClient'
+import { planVelocity, applyVelocity } from './v2/velocityTransfer'
+import { pickWindow, refEnergyNorm } from './v2/windowPick'
 
 
 export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean }
@@ -359,8 +361,6 @@ export async function directReplace(
   doc.precomps = []
 
   // template energy: which shots are "action"
-  const segMotion = a.segments.map(s => s.motion)
-  const med = [...segMotion].sort((x, y) => x - y)[Math.floor(segMotion.length / 2)] ?? 0
   const windowOf = new Map<number, number>()    // scene group → chosen in-point
   const usedWin = new Map<string, [number, number][]>()
   const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number }[] = []
@@ -372,28 +372,14 @@ export async function directReplace(
     const p = prof[g % prof.length]
     const asset = p.asset
     const len = Math.max(1 / fps, seg.end - seg.start)
-    // the clip goes in as it is (100 % speed): pre-comps, Twixtor and Time Remap are the user's
-    // call. A clip shorter than the shot keeps the shot's length (the user stretches it).
-    const srcLen = Math.max(0.05, Math.min(len, (asset.duration || len) - 0.02))
+    const plan = planVelocity(a, k, s)
+    const srcLen = Math.max(0.05, Math.min(len * plan.sourceFactor, (asset.duration || len) - 0.02))
 
     // ---- best moment (once per scene: repeated shots reuse it, like the template)
     let src0 = windowOf.get(g)
     if (src0 === undefined) {
-      const action = seg.motion >= med || s?.role === 'drop' || s?.role === 'impact'
-      const wN = Math.max(1, Math.round(srcLen / p.step))
       const taken = usedWin.get(asset.id) ?? []
-      let best = 0, bestScore = -Infinity
-      for (let i = 0; i + wN <= Math.max(wN, p.energy.length); i++) {
-        const t0 = i * p.step
-        if (t0 + srcLen > (asset.duration || srcLen) + 1e-3) break
-        let e = 0
-        for (let j = i; j < Math.min(p.energy.length, i + wN); j++) e += p.energy[j]
-        e /= wN
-        let score = action ? e : -e
-        if (taken.some(([x0, x1]) => t0 < x1 && t0 + srcLen > x0)) score -= 1e6 // another scene already uses it
-        if (score > bestScore) { bestScore = score; best = t0 }
-      }
-      src0 = asset.kind === 'video' ? +best.toFixed(3) : 0
+      src0 = asset.kind === 'video' ? pickWindow({ ...p, duration: asset.duration || srcLen }, srcLen, refEnergyNorm(a, k), taken) : 0
       windowOf.set(g, src0)
       usedWin.set(asset.id, [...taken, [src0, src0 + srcLen]])
     }
@@ -403,6 +389,7 @@ export async function directReplace(
       ? { ...base, kind: 'image', assetId: asset.id, label: defaultLabel('image') } as Clip
       : { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
     reframeJobs.push({ layer, asset, g, src0, srcLen, len }) // any resolution: decided below from the REAL frame size
+    for (const n of applyVelocity(layer, plan, asset.fps || a.fps || 30)) aiStep('speed', `${plan.note} · ${n}`, seg.start, a.duration)
     if (refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), refColor, opts.ccAmount ?? 1)]
     // the template's music is the only audio: the clips' own sound muddies it
     layer.muted = true
