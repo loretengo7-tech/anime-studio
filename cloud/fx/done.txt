@@ -89,3 +89,6 @@ speed_lines
 impact_flash
 energy_burst
 lightning
+particles
+halftone
+bass_boost

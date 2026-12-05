@@ -341,8 +341,8 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'treble_boost', name: 'Treble Boost', category: 'audio',
-    description: 'High-shelf boost for crisp edits.',
-    params: [{ key: 'gainDB', label: 'Gain (dB)', min: 0, max: 18, step: 0.5, default: 4, uniform: 'gain' }],
+    description: 'High-shelf filter for treble boost or cut. Gain in dB, corner frequency fixed at 4 kHz.',
+    params: [{ key: 'gainDB', label: 'Gain (dB)', min: -18, max: 18, step: 0.5, default: 0, uniform: 'gain' }],
   },
   {
     type: 'reverb', name: 'Reverb', category: 'audio',
