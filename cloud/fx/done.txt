@@ -82,3 +82,5 @@ exposure
 contrast
 saturation
 temperature
+tint
+lift_gamma_gain

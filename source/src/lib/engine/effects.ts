@@ -262,8 +262,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'vibrance', name: 'Vibrance', category: 'color',
-    description: 'Smart saturation that protects skin/already-saturated tones.',
-    params: [{ key: 'amount', label: 'Amount', min: -1, max: 1, step: 0.01, default: 0, uniform: 'amount' }],
+    description: 'Adjusts saturation with vibrance (protects skin tones) and saturation controls.',
+    params: [
+      { key: 'amount', label: 'Vibrance', min: -100, max: 100, step: 1, default: 0, uniform: 'amount' },
+      { key: 'saturation', label: 'Saturation', min: -100, max: 100, step: 1, default: 0, uniform: 'saturation' },
+    ],
   },
 
   // ------------------------------------------------ Anime
