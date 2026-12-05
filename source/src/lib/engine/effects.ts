@@ -565,11 +565,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'godrays', name: 'God Rays', category: 'lighting', heavy: true,
-    description: 'Radial light shafts from a point.',
+    description: 'Generates radial light rays from a center point, similar to After Effects CC Light Rays.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 0.7, uniform: 'godIntensity' },
-      { key: 'x', label: 'Source X', min: -1, max: 1, step: 0.01, default: -0.3, uniform: 'godX' },
-      { key: 'y', label: 'Source Y', min: -1, max: 1, step: 0.01, default: 0.4, uniform: 'godY' },
+      { key: 'x', label: 'Center X', min: -1, max: 1, step: 0.01, default: 0, uniform: 'godX' },
+      { key: 'y', label: 'Center Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'godY' },
+      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 0.5, uniform: 'godIntensity' },
       { key: 'rays', label: 'Ray Count', min: 4, max: 24, step: 1, default: 10, uniform: 'godRays' },
     ],
   },
