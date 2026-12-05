@@ -41,12 +41,33 @@ interfaz de Twixtor (`effects.ts` L30-43) y el módulo los HONRA TODOS:
 | Frame Num (keyframable) | `frameNum` | ídem en modo Frame Num |
 | Frame Interp | `interp` | **Nearest** → sin interp · **Blend** → mezcla ponderada · **Motion Weighted Blend** → motor completo: **RIFE** (PC) o flujo GPU (móvil) |
 | Motion Vectors | `vectors` | No Motion Vectors / Sloppy / Best / Ultra → calidad del motor (Sloppy = res baja, Best = alta, como Twixtor) |
-| Vector Detail | `vectorDetail` | detalle del campo de vectores → escala la resolución de trabajo del flujo (0.5 = 1×, rango efectivo 0.5×–1.5×) |
+| Vector Image Details | `vectorDetail` | detalle del campo de vectores → escala la resolución de trabajo del flujo (0.5 = 1×, rango efectivo 0.5×–1.5×) |
 | Image Prep | `imagePrep` | None / Contrast-Edge Enhance — pre-proceso para footage oscura o plana (mejora el tracking, igual que en Twixtor) |
 | Smart Blend | `smartBlend` | en cortes de escena: mezcla cruzada suave en vez de corte seco |
-| Warping | `warping` | Inverse = flujo bidireccional A→B · Forward = flujo estimado B→A |
+| Warping | `warping` | Inverse = flujo bidireccional A→B · Forward = flujo estimado B→A. Con Motion Weighted Blend intermedio (≠ 0/100), elige el lado dominante del mix |
 | Cuts marking | (auto) | detección automática de cortes por luma (umbral 0.18, el mismo del Video Lab); en el corte se usa el frame real |
-| Motion blur | `shutterAngle` **(nuevo, registrado en runtime)** | Shutter Angle 0–360° (0 = off), el "add or remove motion blur" de Twixtor. El módulo lo agrega a la UI **sin tocar `effects.ts`** (muta el registro en runtime; el Inspector lo renderiza genéricamente y el Graph Editor lo anima) |
+
+**Controles Pro adicionales de AE**, registrados EN RUNTIME por el módulo sobre
+la misma entrada `twixtor` de `EFFECT_DEFS` (sin tocar `effects.ts`; aparecen
+en el Inspector, son keyframables y `evalEffectParam` resuelve sus defaults
+dinámicamente vía `EFFECT_MAP[type]?.params.find(...)` de `keyframes.ts:148`):
+
+| Control Pro (igual que AE) | Param registrado | Qué hace Twixtor Pro con él |
+|---|---|---|
+| Motion Sensitivity | `motionSens` | 0–100, **default 70** (el default de Twixtor 8 según release notes de RE:Vision). Bajo = menos píxeles moviéndose (reduce warping no deseado, como el tutorial oficial), alto = tracking agresivo. Ajusta el nivel de calidad (< 40 baja un nivel, ≥ 85 sube uno) y la resolución de trabajo (×0.6–1.4) |
+| Motion Weighted Blend | `mwBlend` | 0–100, default 50. Warp **dual**: estima Inverse (A→B) y Forward (B→A) y los mezcla con ese peso — el warp patentado de Twixtor. Con `warping` eliges el lado dominante en los extremos |
+| Foreground / Background | `fgbg` | Off / Luma Matte / Alpha. Separa plano cercano y fondo y compone cada plano con su warp (FG→Forward, BG→Inverse), reduciendo el tearing donde se cruzan — el mismo objetivo que la separación por matte de Twixtor Pro |
+| Source Split | `sourceSplit` | 0–100, default 50. Umbral % del matte luma que separa FG/BG (borde suave ±6 %). En modo Alpha el matte es el propio canal alfa |
+| Motion Blur | `shutterAngle` | Shutter Angle 0–360° (0 = off, 180° = cine), el "add or remove motion blur" de Twixtor |
+
+Lista de controles verificada contra RE:Vision Effects:
+[revisionfx.com/products/twixtor/after-effects](https://revisionfx.com/products/twixtor/after-effects)
+(Speed, Frame-by-Frame keyframable, Motion Blur, matte FG/BG, 12 track points,
+splines, Motion Vectors import/export, RGB+A tracking),
+[release notes](https://revisionfx.com/products/twixtor/after-effects/release-notes)
+(defaults Motion Sensitivity 70 y Twixtor Pro = Blend en v8) y
+[manual OFX Pro](https://www.scribd.com/document/901339249/Twixtor-Manual-OFX-PRO-2025)
+(Time Remap Mode: Speed % / Frame Num).
 
 El flujo AE completo — precomp a los fps del clip → Twixtor → Time Remap con
 gráfica → lento y fluido — funciona con la combinación de `speed.ts` +
@@ -60,7 +81,7 @@ gráfica → lento y fluido — funciona con la combinación de `speed.ts` +
 |---|---|---|
 | `src/lib/engine/speed.ts` | L125-146 | `twixtorSourceTime(clip, localTime, autoFps)` — integra Speed % (keyframes) y Frame Num. El módulo NO recalcula esto: llama a `clipSourceTime()` que ya lo resuelve (remap → twixtor → curva → speed). |
 | `src/lib/engine/speed.ts` | L157-162 | `precompInnerTime(clip, localTime, pc.composition.fps)` — Twixtor sobre capas precomp. El flujo AE del usuario ya funciona por acá. |
-| `src/lib/engine/effects.ts` | L12, L30-43 | `EFFECT_DEFS` (array exportado y mutable) + efecto `twixtor`. El módulo registra `shutterAngle` en runtime sobre esa entrada. |
+| `src/lib/engine/effects.ts` | L12, L30-43 | `EFFECT_DEFS` (array exportado y mutable) + efecto `twixtor`. El módulo registra los 5 params Pro que faltan en runtime sobre esa entrada. |
 | `src/lib/engine/compositor.ts` | L32, L2083-2125 | `TextureSource = HTMLVideoElement | HTMLImageElement | ImageBitmap | HTMLCanvasElement`. Video: `st = clipSourceTime(vc, effLocal)` → `provider.get(vc, st)`. Precomp: `renderPrecomp(..., precompInnerTime(...), provider, ...)` → **la síntesis aplica también dentro de precomps anidadas** (hasta 4 niveles). |
 | `src/lib/media/mediaManager.ts` | L40-45, L55, L216 | `synthesisHook(clip, sourceTime)` y `synthesisCovers(clip, sourceTime)` (puntos de inyección), `urlOf(assetId)`, `assets: Map<string, AssetMeta>`, `seek(el, t, {exact, capMs})`. |
 | `src/lib/engine/interpolation.ts` | L24, L1359-1369, L1460 | `InterpQuality`, `PairInterpolator(quality, outMaxDim).setPair(a,b).synth(t)`, `buildInterpSession(clip, sourceDuration, sampleFps, onProgress, quality)`. El módulo reutiliza `PairInterpolator` como backend `'flow'` y copia el patrón de extracción por seeks exactos. |
@@ -115,7 +136,7 @@ llamando al motor anterior.
 ### Nota de diseño: por qué cero modificaciones
 
 - **Hook con prioridad + cadena**: `installTwixtorProHook()` guarda el hook anterior (`installSynthesisHook` del motor actual) y le delega lo que no cubre. Es resistente: si el motor viejo limpia el puntero (`clearSynthesisHook`), se reinstala en la próxima llamada.
-- **Params nuevos en runtime**: `registerTwixtorProControls()` agrega `shutterAngle` a la entrada `twixtor` de `EFFECT_DEFS` (idempotente). `EFFECT_DEFS` es un array exportado — no hay que tocar `effects.ts`.
+- **Params nuevos en runtime**: `registerTwixtorProControls()` agrega a la entrada `twixtor` de `EFFECT_DEFS` los 5 controles Pro que faltan (idempotente): `motionSens`, `mwBlend`, `fgbg`, `sourceSplit` y `shutterAngle`. `EFFECT_DEFS` es un array exportado — no hay que tocar `effects.ts`. El Inspector renderiza `def.params.map(...)` genérico (`Inspector.tsx:546`) y `evalEffectParam` resuelve defaults dinámicamente (`keyframes.ts:148`), así que también los efectos ya creados los muestran.
 - **El blob del asset**: el módulo usa `mediaManager.urlOf(assetId)` (misma fuente que el motor actual): `fetch` + `decodeAllFrames` para archivos ≤128 MB (una sola pasada, sin seeks — ideal para los clips RIFE cortos) y fallback por seeks exactos (`mediaManager.seek(el, t, {exact:true, capMs:4000})`, techo de 1024 frames con muestreo) para cualquier otro caso.
 - **Eventos**: al quedar lista una sesión emite `as-twixtor-ready` y también `as-interp-ready` (el evento que el playback ya escucha para limpiar su cache y re-renderizar).
 
@@ -133,21 +154,31 @@ llamando al motor anterior.
    el backend cambia (nearest / blend / rife-flow) — igual que Twixtor.
 4. **Motion Vectors** = Sloppy / Best / Ultra → cambia la calidad (tamaño de
    trabajo y grilla RIFE 4 / 8 / 12).
-5. **Shutter Angle**: 180° en acción rápida → motion blur visible; 0 → off.
+5. **Motion Blur (Shutter Angle)**: 180° en acción rápida → motion blur visible; 0 → off.
    (El control aparece en el Inspector sin tocar effects.ts.)
-6. **Image Prep** = Contrast/Edge Enhance con footage oscura → el flujo pega
+6. **Motion Sensitivity**: 30 → menos warping en zonas ambiguas (calidad baja un
+   nivel); 90 → tracking agresivo (sube un nivel). Comparar el warp en footage
+   con texto en pantalla.
+7. **Motion Weighted Blend**: 0 con Warping=Inverse → warp puro A→B; 0 con
+   Forward → puro B→A; 50 → mezcla dual (default AE). Rampa 0→100 → el carácter
+   de los artefactos cambia de un warp al otro, sin saltos.
+8. **Foreground/Background + Source Split**: modo Luma con umbral 50 en un clip
+   con sujeto claro sobre fondo oscuro → el sujeto (FG) sigue el warp Forward y
+   el fondo el Inverse; menos tearing en los bordes de cruce. Modo Alpha con
+   footage con canal alfa → el matte es el alfa mismo.
+9. **Image Prep** = Contrast/Edge Enhance con footage oscura → el flujo pega
    mejor; el frame final sale de la fuente sin alterar (el enhance es solo para
    el tracking).
-7. **fps no enteros**: clip 239.76 fps → `inputFps` auto toma 239.76; sin drift
-   (los tiempos de fuente son en segundos, no en índices).
-8. **Cortes de escena**: clip con corte dentro de la ventana → en el corte se
-   usa el frame real (sin ghosts); con Smart Blend → cruzado suave.
-9. **Precomp anidada**: Twixtor dentro de un precomp dentro de otro precomp →
-   el gancho aplica porque `provider.get` pasa el mismo `mediaManager`.
-10. **Reabrir proyecto**: clip con `smoothInterp` persistido → `restoreTwixtorProSessions` lo reconstruye en background.
-11. **Móvil**: sin `animeStudioDesktop.twixtorRife` → `autoBackend()` cae a
+10. **fps no enteros**: clip 239.76 fps → `inputFps` auto toma 239.76; sin drift
+    (los tiempos de fuente son en segundos, no en índices).
+11. **Cortes de escena**: clip con corte dentro de la ventana → en el corte se
+    usa el frame real (sin ghosts); con Smart Blend → cruzado suave.
+12. **Precomp anidada**: Twixtor dentro de un precomp dentro de otro precomp →
+    el gancho aplica porque `provider.get` pasa el mismo `mediaManager`.
+13. **Reabrir proyecto**: clip con `smoothInterp` persistido → `restoreTwixtorProSessions` lo reconstruye en background.
+14. **Móvil**: sin `animeStudioDesktop.twixtorRife` → `autoBackend()` cae a
     `'flow'`; la UI muestra el backend elegido (evento `as-twixtor-ready`).
-12. **Export**: renderizar 60 fps con la sesión lista → frames sintetizados en
+15. **Export**: renderizar 60 fps con la sesión lista → frames sintetizados en
     el MP4 final, sin seeks del decodificador durante los tramos cubiertos.
 
 ## 6. Limitaciones honestas (mantener la transparencia de la app)
@@ -157,9 +188,15 @@ llamando al motor anterior.
   no neural). No hay cloud ni modelo remoto.
 - El bake hornea 60 slots/s sobre la ventana cubierta: en ventanas muy largas
   conviene hornear por tramos (el usuario ya lo hace por clip).
-- Los extras Pro de Twixtor (Guides / track points, Foreground/Background,
-  Slicing, import/export de vectores) NO están implementados — la UI del
-  efecto de la app tampoco los tenía. Quedan como roadmap.
+- **FG/BG y Source Split** están implementados con un **matte interno** (luma
+  con umbral = Source Split %, o el canal alfa). El Twixtor Pro de AE acepta
+  además hasta 4 capas matte externas — acá el matte es interno, no una capa
+  aparte del proyecto. Con Motion Weighted Blend o FG/BG activos el flujo se
+  estima en ambas direcciones (2× trabajo de flow, solo en el bake).
+- Los extras Pro de AE que **no** son replicables 1:1 en el motor web quedan
+  documentados como roadmap: **Guiding** (12 tracking points / splines —
+  requiere UI de puntos que la app no tiene) e **import/export de secuencias
+  de Motion Vectors** externas (el driver RIFE calcula las suyas por par).
 - Los demos de `reference/demos/` se generaron con el script de referencia
   (`twixtor_reference.py`, ffmpeg) que implementa la misma matemática de curva
   (integración de Speed % a 120 Hz, igual que `twixtorSourceTime`) para tener

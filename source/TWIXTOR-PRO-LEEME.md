@@ -3,12 +3,13 @@
 ## Qué es este paquete
 
 El **efecto Twixtor de After Effects, completo, para anime-studio**, con los
-**mismos controles que el Twixtor de AE** (Speed %, Frame Num, Frame Interp,
-Motion Vectors Sloppy/Best/Ultra, Vector Detail, Image Prep, Smart Blend,
-Warping, motion blur por Shutter Angle). Todo se agregó **sin tocar ni una
-línea de tu código** — es 100 % aditivo.
+**mismos controles que el Twixtor Pro de AE** (Speed %, Frame Num, Frame Interp,
+Motion Vectors Sloppy/Best/Ultra, Vector Image Details, Image Prep, Smart Blend,
+Warping, **Motion Sensitivity**, **Motion Weighted Blend**, **Foreground/
+Background + Source Split**, motion blur por Shutter Angle). Todo se agregó
+**sin tocar ni una línea de tu código** — es 100 % aditivo.
 
-Tu Claude lo conecta con la guía **[INTEGRACION.md](INTEGRACION.md)** (o
+Tu Claude lo conecta con la guía **[TWIXTOR-PRO-INTEGRACION.md](TWIXTOR-PRO-INTEGRACION.md)** (o
 directamente con el script, ver abajo).
 
 ## Respuesta a tu pregunta: ¿vas a poder hacer tu flujo de AE?
@@ -25,10 +26,11 @@ módulo completa el último 5 %:
 | Time Remap al precomp: 0.5 s → 2 s con la gráfica | Time Remap con curvas + **Graph Editor que anima el Speed % del Twixtor** |
 | **Lento y muy fluido** (Twixtor trabajando) | **Twixtor Pro**: síntesis neuronal **RIFE 4.6** — el mismo motor de Flowframes, ya empaquetado en tu app de PC — y en móvil, flujo óptico GPU |
 
-## Controles — igual que el Twixtor de After Effects
+## Controles — igual que el Twixtor Pro de After Effects
 
 No se inventó nada nuevo: tu app ya tenía la UI de Twixtor y ahora el motor la
-honra entera.
+honra entera. Lista verificada contra la página, los release notes y el manual
+de RE:Vision Effects (revisionfx.com).
 
 | Control (como en AE) | Qué hace |
 |---|---|
@@ -37,12 +39,21 @@ honra entera.
 | **Frame Num** | Modo alternativo: remapeás por número de frame. |
 | **Frame Interp** | Nearest / Blend / **Motion Weighted Blend** (el Twixtor de verdad: RIFE en PC, flujo GPU en móvil). |
 | **Motion Vectors** | No Motion Vectors / Sloppy / Best / Ultra — calidad del tracking, como AE. |
-| **Vector Detail** | Detalle del campo de vectores (resolución de trabajo del flujo). |
+| **Vector Image Details** | Detalle del campo de vectores (resolución de trabajo del flujo). |
+| **Motion Sensitivity** | 0–100, default 70 (el de Twixtor 8). Bajo = menos warping no deseado; alto = tracking agresivo. |
+| **Motion Weighted Blend** | 0–100, default 50: mezcla el warp Inverse con el Forward (warp dual, el corazón de Twixtor). |
+| **Foreground / Background** | Off / Luma Matte / Alpha: separa sujeto y fondo y los interpola por separado — menos tearing donde se cruzan. |
+| **Source Split** | Umbral % del matte luma que separa FG/BG. |
 | **Image Prep** | None / Contrast-Edge Enhance — para footage oscura o plana (truco clásico de Twixtor). |
 | **Smart Blend** | Mezcla inteligente en los cortes de escena. |
-| **Warping** | Inverse / Forward. |
-| **Shutter Angle** (nuevo) | Motion blur de Twixtor: 0 = off, 180° = cine. Aparece solo en el Inspector, keyframable, **sin tocar tu effects.ts** (el módulo lo registra en runtime). |
+| **Warping** | Inverse / Forward — el lado dominante del warp. |
+| **Motion Blur** (nuevo) | Shutter Angle: 0 = off, 180° = cine. Aparece solo en el Inspector, keyframable, **sin tocar tu effects.ts** (el módulo registra los 5 controles Pro nuevos en runtime). |
 | Cuts | Detección automática de cortes (el "cuts marking" de Twixtor): en un corte se usa el frame real, nunca hay ghosts. |
+
+Los únicos controles Pro de AE que no se replican (porque necesitan UI de
+puntos o capas externas que la app no tiene): **Guiding** (12 track points /
+splines) e import/export de secuencias de Motion Vectors externas. Quedan
+documentados como roadmap en la guía.
 
 ## Instalación express (para tu Claude)
 
