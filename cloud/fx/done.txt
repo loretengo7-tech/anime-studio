@@ -123,3 +123,9 @@ hue_shift
 color_balance
 s_curve
 sharpen
+cartoon
+turbulent_displace
+posterize_time
+slider_control
+checkbox_control
+angle_control
