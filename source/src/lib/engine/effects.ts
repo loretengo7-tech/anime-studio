@@ -504,12 +504,12 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'sakura_petals', name: 'Sakura Petals', category: 'generate',
-    description: 'Falling cherry blossom petals.',
+    description: 'Procedural falling cherry blossom petals with wind, gravity, and rotation.',
     params: [
-      { key: 'density', label: 'Density', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'sakuraDensity' },
-      { key: 'speed', label: 'Fall Speed', min: 0.1, max: 3, step: 0.05, default: 0.5, uniform: 'sakuraSpeed' },
-      { key: 'sway', label: 'Sway', min: 0, max: 3, step: 0.05, default: 1, uniform: 'sakuraSway' },
-      { key: 'size', label: 'Size', min: 0.5, max: 4, step: 0.1, default: 1.4, uniform: 'sakuraSize' },
+      { key: 'density', label: 'Birth Rate', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'sakuraDensity' },
+      { key: 'speed', label: 'Fall Speed', min: 0, max: 10, step: 0.1, default: 1.0, uniform: 'sakuraSpeed' },
+      { key: 'sway', label: 'Wind', min: 0, max: 10, step: 0.1, default: 2.0, uniform: 'sakuraSway' },
+      { key: 'size', label: 'Particle Size', min: 0.1, max: 5, step: 0.1, default: 1.0, uniform: 'sakuraSize' },
     ],
   },
   {

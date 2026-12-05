@@ -110,3 +110,4 @@ oil_paint
 duotone
 film_grain
 starfield
+rain_overlay
