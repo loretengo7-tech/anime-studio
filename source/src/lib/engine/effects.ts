@@ -514,11 +514,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'aurora_waves', name: 'Aurora', category: 'generate',
-    description: 'Flowing aurora curtains of light.',
+    description: 'Flowing aurora curtains of light with adjustable color, intensity, and animation speed.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 0.8, uniform: 'auroraIntensity' },
-      { key: 'hue', label: 'Hue (deg)', min: 0, max: 360, step: 1, default: 150, uniform: 'auroraHue' },
-      { key: 'speed', label: 'Flow Speed', min: 0.1, max: 4, step: 0.05, default: 0.8, uniform: 'auroraSpeed' },
+      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 1.0, uniform: 'auroraIntensity' },
+      { key: 'hue', label: 'Hue', min: 0, max: 360, step: 1, default: 120, uniform: 'auroraHue' },
+      { key: 'speed', label: 'Speed', min: 0.1, max: 4, step: 0.05, default: 1.0, uniform: 'auroraSpeed' },
     ],
   },
   {
