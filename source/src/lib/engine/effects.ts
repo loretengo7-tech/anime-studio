@@ -434,9 +434,9 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'pixelate', name: 'Pixelate / Mosaic', category: 'stylize',
-    description: 'Block mosaic — retro or censorship.',
+    description: 'Pixelate layer into square blocks — retro or censorship.',
     params: [
-      { key: 'size', label: 'Block Size (px)', min: 2, max: 80, step: 1, default: 12, uniform: 'pixSize' },
+      { key: 'size', label: 'Block Size', min: 1, max: 500, step: 1, default: 20, uniform: 'pixSize' },
     ],
   },
   {

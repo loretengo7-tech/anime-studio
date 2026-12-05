@@ -100,3 +100,6 @@ twirl
 ripple
 fisheye
 kaleido
+tilt_2d
+drop_shadow
+posterize
