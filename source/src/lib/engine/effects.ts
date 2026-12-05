@@ -120,13 +120,13 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'motion_trails', name: 'Motion Trails', category: 'motion', heavy: true,
-    description: 'Frame-echo trails via feedback buffer.',
+    description: 'Creates motion trails by echoing previous frames with decay, matching After Effects Echo behavior.',
     params: [
-      { key: 'decay', label: 'Trail Persistence', min: 0, max: 0.95, step: 0.01, default: 0.6, uniform: 'decay' },
-      { key: 'intensity', label: 'Echo Intensity', min: 0, max: 2, step: 0.01, default: 1, uniform: 'fbInt' },
+      { key: 'decay', label: 'Decay', min: 0, max: 0.99, step: 0.01, default: 0.5, uniform: 'decay' },
+      { key: 'intensity', label: 'Starting Intensity', min: 0, max: 2, step: 0.01, default: 1, uniform: 'fbInt' },
       { key: 'blend', label: 'Echo Operator', min: 0, max: 2, step: 1, default: 0, uniform: 'fbMode', choices: ['Maximum', 'Add', 'Screen'] },
-      { key: 'tintHue', label: 'Echo Tint Hue', min: 0, max: 360, step: 1, default: 0, uniform: 'fbHue' },
-      { key: 'tintSat', label: 'Echo Tint Amount', min: 0, max: 1, step: 0.01, default: 0, uniform: 'fbSat' },
+      { key: 'tintHue', label: 'Echo Hue', min: 0, max: 360, step: 1, default: 0, uniform: 'fbHue' },
+      { key: 'tintSat', label: 'Echo Saturation', min: 0, max: 1, step: 0.01, default: 0, uniform: 'fbSat' },
     ],
   },
 

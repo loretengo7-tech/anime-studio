@@ -66,3 +66,4 @@ tilt_shift
 directional_blur
 zoom_blur
 radial_blur
+gaussian_blur
