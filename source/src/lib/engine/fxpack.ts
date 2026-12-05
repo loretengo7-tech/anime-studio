@@ -487,12 +487,20 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_rgb_shake', name: 'RGB Shake', category: 'stylize',
       description: 'Animated RGB channel split that jitters — punchy on beats and shakes.',
-      params: [P('amount', 'Offset (px)', 0, 60, 0.5, 12), P('speed', 'Speed', 0, 40, 0.5, 14), P('angle', 'Angle', 0, 360, 1, 0)],
+      params: [P('amount', 'Offset (px)', 0, 100, 0.5, 10), P('speed', 'Speed (Hz)', 0, 30, 0.1, 2), P('angle', 'Angle', 0, 360, 1, 0), P('jitterAmount', 'Jitter Amount', 0, 1, 0.01, 0.3), P('jitterSpeed', 'Jitter Speed (Hz)', 0, 60, 0.5, 15), P('mode', 'Mode', 0, 1, 1, 0), P('rbBias', 'R/B Balance', 0, 1, 0.01, 0.5)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_speed, u_p_angle;
-      void main(){ float t=floor(u_time*u_p_speed); float j=(hash(vec2(t,1.7))-0.5)*2.0; float a=radians(u_p_angle)+j;
-      vec2 o=vec2(cos(a),sin(a))*u_p_amount*(0.5+abs(j))/u_res; vec4 c=T(u_orig,v_uv);
-      gl_FragColor=vec4(T(u_orig,v_uv+o).r,c.g,T(u_orig,v_uv-o).b,c.a); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_speed, u_p_angle, u_p_jitterAmount, u_p_jitterSpeed, u_p_mode, u_p_rbBias;
+      void main(){ vec2 uv=v_uv; vec4 center=T(u_orig,uv); vec2 offset_uv=vec2(u_p_amount)/u_res;
+      float base_phase=u_time*u_p_speed*6.28318530718; float base_wave=sin(base_phase);
+      float jitter_t=u_time*u_p_jitterSpeed; float jitter_frame=floor(jitter_t); float jitter_frac=fract(jitter_t);
+      float jitter1=hash(vec2(jitter_frame,123.456))-0.5; float jitter2=hash(vec2(jitter_frame+1.0,123.456))-0.5;
+      float jitter_frac_smooth=jitter_frac*jitter_frac*(3.0-2.0*jitter_frac); float jitter=mix(jitter1,jitter2,jitter_frac_smooth)*2.0;
+      float angle=radians(u_p_angle)+jitter*u_p_jitterAmount*0.5; vec2 dir=vec2(cos(angle),sin(angle));
+      float wave_factor=0.5+0.5*base_wave; vec2 base_offset=dir*offset_uv*wave_factor;
+      if(u_p_mode<0.5){ float bias=u_p_rbBias; vec2 r_off=base_offset*(0.5+bias); vec2 b_off=-base_offset*(1.5-bias);
+        float r=T(u_orig,uv+r_off).r; float g=center.g; float b=T(u_orig,uv+b_off).b; gl_FragColor=vec4(r,g,b,center.a); }
+      else{ vec2 r_off=base_offset; vec2 g_off=vec2(0.0); vec2 b_off=-base_offset;
+        float r=T(u_orig,uv+r_off).r; float g=T(u_orig,uv+g_off).g; float b=T(u_orig,uv+b_off).b; gl_FragColor=vec4(r,g,b,center.a); } }` }],
   },
   {
     def: {

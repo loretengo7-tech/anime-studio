@@ -10,3 +10,7 @@ sx_shockwave
 sx_twirl
 sx_kaleido
 sx_chroma
+sx_glitch
+sx_vhs
+sx_focus_lines
+sx_impact_frame
