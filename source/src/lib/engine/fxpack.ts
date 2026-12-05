@@ -1207,9 +1207,9 @@ EFFECTS.push(
         float hit=step(1.0-u_p_amount*0.6,h21(cell+fr));
         uv+=hit*(vec2(h21(cell+fr+1.0),h21(cell+fr+2.0))-0.5)*bs*4.0;
         float line=floor(v_uv.y*u_res.y/3.0); uv.x+=step(1.0-u_p_lineShift*0.3,h21(vec2(line,fr)))*(h21(vec2(line,fr+5.0))-0.5)*0.1*u_p_amount;
-        vec3 c=vec3(T(u_orig,uv+vec2(u_p_bleed*0.01*hit,0.0)).r, T(u_orig,uv).g, T(u_orig,uv-vec2(u_p_bleed*0.01*hit,0.0)).b);
-        if(hit>0.5 && u_p_quant>0.0){ float q=mix(32.0,4.0,u_p_quant); c=floor(c*q)/q; }
-        gl_FragColor=vec4(c,T(u_orig,v_uv).a); }` }] },
+        vec2 offset = vec2(u_p_bleed * 0.01 * hit, 0.0); vec3 c = vec3(T(u_orig, uv + offset).r, T(u_orig, uv).g, T(u_orig, uv - offset).b);
+        if (hit > 0.5 && u_p_quant > 0.0) { float q = mix(32.0, 4.0, u_p_quant); float noise = fract(sin(dot(v_uv, vec2(12.9898, 78.233))) * 43758.5453); c = floor(c * q + noise) / q; }
+        gl_FragColor = vec4(c, T(u_orig, v_uv).a); }` }] },
   { def: { type: 'pro_bcc_cross_glitch', name: 'BCC Cross Glitch', category: 'stylize', description: 'BCC Cross Glitch: horizontal and vertical block displacement, RGB separation, scan lines and noise.',
       params: [P('amount', 'Glitch Amount', 0, 1, 0.01, 0.5), P('blockH', 'Block Height (px)', 2, 200, 0.5, 30), P('blockW', 'Block Width (px)', 2, 400, 0.5, 120), P('dispH', 'Horizontal Displace', 0, 1, 0.01, 0.4),
         P('dispV', 'Vertical Displace', 0, 1, 0.01, 0.15), P('split', 'Color Split (px)', 0, 60, 0.5, 10), P('scan', 'Scan Lines', 0, 1, 0.01, 0.2), P('noise', 'Noise', 0, 1, 0.01, 0.15),

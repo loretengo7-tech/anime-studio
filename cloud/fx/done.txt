@@ -47,3 +47,6 @@ pro_s_digitaldamage
 pro_bcc_cross_glitch
 pro_bcc_prism
 pro_s_rackdefocus
+pro_s_vignette
+pro_s_huesatbright
+pro_s_glowdist
