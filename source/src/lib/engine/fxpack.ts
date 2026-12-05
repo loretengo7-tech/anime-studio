@@ -420,14 +420,31 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_glitch', name: 'Digital Damage', category: 'stylize',
       description: 'Datamosh-style block glitches, RGB tears and scan displacement.',
-      params: [P('amount', 'Amount', 0, 1, 0.01, 0.4), P('blocks', 'Block Count', 2, 60, 1, 18), P('speed', 'Speed', 0, 30, 0.5, 12), P('shift', 'RGB Shift', 0, 0.1, 0.001, 0.02)],
+      params: [P('amount', 'Amount', 0, 1, 0.01, 0.4), P('blocks', 'Block Count', 2, 60, 1, 18), P('speed', 'Speed', 0, 30, 0.5, 12), P('shift', 'RGB Shift', 0, 0.1, 0.001, 0.02), P('direction', 'Direction', 0, 1, 1, 0), P('seed', 'Seed', 0, 1000, 1, 0), P('smooth', 'Smooth Blocks', 0, 1, 1, 1)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_blocks, u_p_speed, u_p_shift;
-      void main(){ float t=floor(u_time*u_p_speed); vec2 b=floor(v_uv*vec2(u_p_blocks,u_p_blocks*0.6)); float n=hash(b+t);
-      vec2 uv=v_uv; if(n<u_p_amount*0.5){ uv.x+=(hash(b*1.7+t)-0.5)*0.15*u_p_amount; }
-      float line=hash(vec2(floor(v_uv.y*120.0),t)); if(line<u_p_amount*0.12) uv.x+=(line-0.05)*0.4;
-      float s=u_p_shift*(n<u_p_amount?1.0:0.25);
-      vec4 g=T(u_orig,uv); gl_FragColor=vec4(T(u_orig,uv+vec2(s,0.0)).r,g.g,T(u_orig,uv-vec2(s,0.0)).b,g.a); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_blocks, u_p_speed, u_p_shift, u_p_direction, u_p_seed, u_p_smooth;
+      float hash(vec2 p){ p=fract(p*0.1031); p+=dot(p,p+33.33); return fract(p.x*p.y*73.33); }
+      void main(){
+        float t=floor(u_time*u_p_speed)+u_p_seed;
+        vec2 blockCount=vec2(u_p_blocks,u_p_blocks*0.6);
+        vec2 blockId=floor(v_uv*blockCount);
+        float n=hash(blockId+vec2(t,0.0));
+        vec2 uv=v_uv;
+        float blockGlitch=smoothstep(0.0,u_p_amount*0.5,n);
+        float blockOffset=(hash(blockId*1.7+vec2(t,0.0))-0.5)*0.15*u_p_amount;
+        if(u_p_direction<0.5) uv.x+=blockOffset*blockGlitch; else uv.y+=blockOffset*blockGlitch;
+        float lineId=floor(v_uv.y*120.0);
+        float lineHash=hash(vec2(lineId,t));
+        float lineGlitch=smoothstep(0.0,u_p_amount*0.12,lineHash);
+        float lineOffset=(lineHash-0.05)*0.4;
+        if(u_p_direction<0.5) uv.x+=lineOffset*lineGlitch; else uv.y+=lineOffset*lineGlitch;
+        float shiftAmount=u_p_shift*mix(0.25,1.0,blockGlitch);
+        vec2 shiftVec=u_p_direction<0.5?vec2(shiftAmount,0.0):vec2(0.0,shiftAmount);
+        vec4 center=T(u_orig,uv);
+        vec4 r=T(u_orig,uv+shiftVec);
+        vec4 b=T(u_orig,uv-shiftVec);
+        gl_FragColor=vec4(r.r,center.g,b.b,center.a);
+      }` }],
   },
   {
     def: {
