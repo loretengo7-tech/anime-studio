@@ -393,6 +393,7 @@ function openVideo(url: string): Promise<HTMLVideoElement> {
     el.onloadeddata = () => { clearTimeout(t); res(el) }
     el.onerror = () => { clearTimeout(t); rej(new Error('video load error')) }
     el.src = url
+    el.load()
   })
 }
 
