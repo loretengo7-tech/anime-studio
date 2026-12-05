@@ -1149,13 +1149,14 @@ EFFECTS.push(
       void main(){ vec4 o=T(u_orig,v_uv); float asp=u_res.x/u_res.y; vec2 L=vec2(u_p_x,u_p_y); vec2 d=v_uv-L; d.x*=asp; float r=length(d)/u_p_scale; float th=atan(d.y,d.x)+u_p_rotate*0.0174533;
         vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); vec3 col=vec3(0.0);
         col+=tint*u_p_glow*exp(-r*9.0)*1.2 + vec3(1.0)*u_p_glow*exp(-r*40.0);
-        col+=tint*u_p_rays*pow(abs(cos(th*u_p_nrays*0.5)),20.0)*exp(-r*5.0);
+        col+=tint*u_p_rays*pow(abs(cos(th*u_p_nrays*0.5)),8.0)*exp(-r*5.0);
         float sa=u_p_streakAng*0.0174533; vec2 sd=vec2(cos(sa),sin(sa)); float along=abs(dot(d,sd)), across=abs(dot(d,vec2(-sd.y,sd.x)));
-        col+=mix(tint,vec3(0.6,0.8,1.0),0.5)*u_p_streak*exp(-across*120.0/u_p_scale)*exp(-along*2.5/u_p_scale);
-        col+=tint*u_p_ring*smoothstep(0.03,0.0,abs(r-0.35))*0.6;
+        col+=mix(tint,vec3(0.6,0.8,1.0),0.5)*u_p_streak*exp(-across*80.0/u_p_scale)*exp(-along*2.0/u_p_scale);
+        col+=tint*u_p_ring*(1.0-smoothstep(0.0,0.03,abs(r-0.35)))*0.6;
         vec2 axis=vec2(0.5)-L; for(int i=1;i<=5;i++){ float fi=float(i); vec2 gp=L+axis*(fi*0.45); vec2 gd=v_uv-gp; gd.x*=asp; float gr=length(gd)/u_p_scale;
-          float sz=0.02+0.03*fract(fi*0.37); col+=hsv2rgb(vec3(fract(u_p_hue/360.0+fi*0.13),0.6,1.0))*u_p_ghosts*0.35*smoothstep(sz,sz*0.6,gr); }
-        gl_FragColor=vec4(clamp(o.rgb+col*u_p_bright,0.0,1.0),o.a); }` }] },
+          float sz=0.02+0.03*fract(fi*0.37); col+=hsv2rgb(vec3(fract(u_p_hue/360.0+fi*0.13),0.6,1.0))*u_p_ghosts*0.35*(1.0-smoothstep(0.0,sz,gr)); }
+        vec3 outCol=o.rgb+col*u_p_bright;
+        gl_FragColor=vec4(clamp(outCol,0.0,1.0),o.a); }` }] },
   { def: { type: 'pro_s_rays', name: 'S_Rays', category: 'lighting', heavy: true, description: 'Sapphire S_Rays: volumetric light rays streaming from bright areas away from a center point.',
       params: [P('cx', 'Center X', -0.5, 1.5, 0.001, 0.5), P('cy', 'Center Y', -0.5, 1.5, 0.001, 0.4), P('length', 'Ray Length', 0, 1, 0.005, 0.4), P('bright', 'Brightness', 0, 6, 0.01, 1),
         P('thr', 'Threshold', 0, 1, 0.01, 0.5), P('gamma', 'Threshold Gamma', 0.1, 4, 0.01, 1), P('fromSrc', 'Color From Source', 0, 1, 0.01, 1), P('hue', 'Color Hue', 0, 360, 1, 45), P('sat', 'Color Saturation', 0, 1, 0.01, 0.3),
