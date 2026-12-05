@@ -597,10 +597,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 's_curve', name: 'S-Curve Contrast', category: 'color',
-    description: 'Filmic S-curve with pivot control.',
+    description: 'Filmic S-curve with pivot control. Matches typical filmic curve plugins (amount 0–1, pivot 0–1).',
     params: [
-      { key: 'amount', label: 'Strength', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'scAmount' },
-      { key: 'pivot', label: 'Pivot', min: 0.2, max: 0.8, step: 0.01, default: 0.5, uniform: 'scPivot' },
+      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'scAmount' },
+      { key: 'pivot', label: 'Pivot', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'scPivot' },
     ],
   },
   {

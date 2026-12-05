@@ -120,3 +120,4 @@ soft_bloom
 godrays
 rim_light
 hue_shift
+color_balance
