@@ -495,11 +495,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'rain_overlay', name: 'Rain', category: 'generate',
-    description: 'Procedural rain streaks + mist.',
+    description: 'Simulates rain falling from the sky. Matches After Effects CC Rainfall.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 1, step: 0.01, default: 0.45, uniform: 'rainIntensity' },
-      { key: 'angle', label: 'Angle (deg)', min: -45, max: 45, step: 1, default: 12, uniform: 'rainAngle' },
-      { key: 'speed', label: 'Fall Speed', min: 0.2, max: 6, step: 0.1, default: 2.5, uniform: 'rainSpeed' },
+      { key: 'intensity', label: 'Amount', min: 0, max: 100, step: 1, default: 50, uniform: 'rainIntensity' },
+      { key: 'angle', label: 'Angle', min: -180, max: 180, step: 1, default: 0, uniform: 'rainAngle' },
+      { key: 'speed', label: 'Speed', min: 0, max: 1000, step: 1, default: 500, uniform: 'rainSpeed' },
     ],
   },
   {
