@@ -701,7 +701,6 @@ const EFFECTS: PackEffect[] = [
         float ph = 6.2831853 * (s / max(u_p_width, 1.0)) - u_time * u_p_speed * 6.2831853 + u_p_phase * 0.0174533;
         float ch = u_p_chaos * (vn(px / (60.0 / u_p_chaosScale) + u_time * u_p_chaosSpeed) * 2.0 - 1.0) * 3.14159;
         float w = sin(ph + ch), dw = cos(ph + ch);
-        // pinning: fade the displacement to 0 at pinned edges
         float pin = 1.0;
         if (u_p_pinL > 0.5) pin *= smoothstep(0.0, 0.15, v_uv.x);
         if (u_p_pinR > 0.5) pin *= smoothstep(0.0, 0.15, 1.0 - v_uv.x);
@@ -722,21 +721,59 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_lens_blur', name: 'BCC Lens Blur', category: 'stylize', heavy: true,
       description: 'Optical lens blur (bokeh): bright highlights bloom into iris-shaped discs instead of a gaussian smear.',
-      params: [P('radius', 'Blur Radius', 0, 80, 0.5, 14), P('blades', 'Iris Blades (0 = round)', 0, 9, 1, 0), P('rotation', 'Iris Rotation', 0, 360, 1, 0),
-        P('thr', 'Highlight Threshold', 0, 1, 0.01, 0.75), P('gain', 'Highlight Gain', 0, 6, 0.05, 2), P('mix', 'Mix with Original', 0, 1, 0.01, 1)],
+      params: [P('radius', 'Blur Radius', 0, 200, 0.5, 14), P('blades', 'Iris Blades (0 = round)', 0, 12, 1, 0), P('rotation', 'Iris Rotation', 0, 360, 1, 0),
+        P('thr', 'Highlight Threshold', 0, 1, 0.01, 0.85), P('gain', 'Highlight Gain', 0, 10, 0.1, 2.5), P('bloom', 'Highlight Bloom', 0, 1, 0.01, 0.0), P('mix', 'Mix with Original', 0, 1, 0.01, 1)],
     },
     passes: [
-      { input: 'orig', scale: 0.5, fs: HEAD + `uniform float u_p_thr, u_p_gain;
-      void main(){ vec4 c=T(u_orig,v_uv); float l=dot(c.rgb,vec3(0.299,0.587,0.114)); float h=smoothstep(u_p_thr,1.0,l);
-        gl_FragColor=vec4(c.rgb*(1.0+u_p_gain*h)/(1.0+u_p_gain*0.35), c.a); }` },
+      { input: 'orig', scale: 0.5, fs: HEAD + `uniform float u_p_thr, u_p_gain, u_p_bloom;
+      void main(){
+        vec4 c = T(u_orig, v_uv);
+        vec3 lin = pow(c.rgb, vec3(2.2));
+        float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+        float h = smoothstep(u_p_thr, 1.0, l);
+        vec3 boosted = lin * (1.0 + u_p_gain * h);
+        if (u_p_bloom > 0.0) {
+          float b = smoothstep(u_p_thr, 1.0, l * 0.5);
+          boosted += lin * u_p_bloom * b * 2.0;
+        }
+        gl_FragColor = vec4(boosted * c.a, c.a);
+      }` },
       { scale: 0.5, radius: p => (p.radius ?? 14) * 0.5, fs: HEAD + `uniform float u_p_blades, u_p_rotation, u_p_gain;
-      void main(){ vec2 px=1.0/u_res; vec4 acc=vec4(0.0); float ws=0.0; float N=max(3.0,u_p_blades); float rot=u_p_rotation*0.0174533;
-        for(int i=0;i<96;i++){ float fi=float(i); float r=sqrt((fi+0.5)/96.0); float th=fi*2.39996323;
-          if(u_p_blades>2.5){ float seg=6.2831853/N; float a=mod(th-rot,seg)-seg*0.5; r*=cos(seg*0.5)/cos(a); }
-          vec4 t=T(u_tex, v_uv+vec2(cos(th),sin(th))*r*u_radius*px); float w=1.0+dot(t.rgb,vec3(0.33))*u_p_gain*0.5; acc+=t*w; ws+=w; }
-        gl_FragColor=acc/ws; }` },
-      { input: 'orig', aux: 1, fs: HEAD + `uniform float u_p_mix, u_p_gain;
-      void main(){ vec4 o=T(u_orig,v_uv); vec4 b=T(u_aux,v_uv); b.rgb*=(1.0+u_p_gain*0.35)/(1.0+u_p_gain*0.12); gl_FragColor=vec4(mix(o.rgb,clamp(b.rgb,0.0,1.0),u_p_mix), mix(o.a,b.a,u_p_mix)); }` },
+      void main(){
+        vec2 px = 1.0 / u_res;
+        vec4 acc = vec4(0.0);
+        float ws = 0.0;
+        float blades = u_p_blades;
+        float rot = u_p_rotation * 0.0174533;
+        for(int i = 0; i < 96; i++){
+          float fi = float(i);
+          float r = sqrt((fi + 0.5) / 96.0);
+          float th = fi * 2.39996323;
+          if(blades >= 3.0){
+            float seg = 6.2831853 / blades;
+            float a = mod(th - rot, seg) - seg * 0.5;
+            float corner = 0.12;
+            float ca = cos(seg * 0.5);
+            float cb = cos(a);
+            r *= ca / max(cb, ca * corner);
+          }
+          vec2 tap = v_uv + vec2(cos(th), sin(th)) * r * u_radius * px;
+          vec4 t = T(u_tex, tap);
+          float w = t.a * (1.0 + dot(t.rgb, vec3(0.333)) * u_p_gain * 0.25);
+          acc += t * w;
+          ws += w;
+        }
+        gl_FragColor = acc / max(ws, 1e-5);
+      }` },
+      { input: 'orig', aux: 1, fs: HEAD + `uniform float u_p_mix;
+      void main(){
+        vec4 o = T(u_orig, v_uv);
+        vec4 b = T(u_aux, v_uv);
+        vec3 b_srgb = pow(clamp(b.rgb / max(b.a, 1e-5), 0.0, 1.0), vec3(1.0/2.2));
+        vec3 o_srgb = pow(o.rgb, vec3(1.0/2.2));
+        vec3 out_srgb = mix(o_srgb, b_srgb, u_p_mix);
+        gl_FragColor = vec4(pow(out_srgb, vec3(2.2)), mix(o.a, b.a, u_p_mix));
+      }` },
     ],
   },
   {

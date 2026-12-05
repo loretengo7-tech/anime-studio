@@ -23,3 +23,6 @@ sx_duotone
 sx_hue_cycle
 sx_sharpen
 sx_enhance
+sx_ink
+sx_speed_burst
+sx_bcc_wave
