@@ -7,3 +7,4 @@ sx_light_rays
 sx_lens_flare
 sx_light_leak
 sx_shockwave
+sx_twirl

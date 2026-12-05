@@ -386,11 +386,23 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_kaleido', name: 'Kaleidoscope', category: 'distortion',
       description: 'Mirrored radial segments — psychedelic openings and transitions.',
-      params: [P('segments', 'Segments', 2, 16, 1, 6), P('rotation', 'Rotation (°)', -360, 360, 1, 0), P('zoom', 'Zoom', 0.3, 3, 0.01, 1)],
+      params: [P('segments', 'Segments', 1, 100, 1, 6), P('rotation', 'Rotation (°)', -360, 360, 1, 0), P('zoom', 'Zoom', 0.01, 10, 0.01, 1), P('centerX', 'Center X', -1, 1, 0.01, 0), P('centerY', 'Center Y', -1, 1, 0.01, 0)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_segments, u_p_rotation, u_p_zoom;
-      void main(){ float ar=u_res.x/u_res.y; vec2 d=(v_uv-0.5)*vec2(ar,1.0)/u_p_zoom; float r=length(d); float a=atan(d.y,d.x)+radians(u_p_rotation);
-      float seg=6.28318/u_p_segments; a=mod(a,seg); a=abs(a-seg*0.5); vec2 p=vec2(cos(a),sin(a))*r; gl_FragColor=T(u_orig,0.5+p/vec2(ar,1.0)); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_segments, u_p_rotation, u_p_zoom, u_p_centerX, u_p_centerY;
+      void main(){
+        vec2 center = vec2(0.5 + u_p_centerX * 0.5, 0.5 - u_p_centerY * 0.5);
+        float ar = u_res.x / u_res.y;
+        vec2 d = (v_uv - center) * vec2(ar, 1.0) / u_p_zoom;
+        float r = length(d);
+        float a = atan(d.y, d.x) + radians(u_p_rotation);
+        float seg = 6.28318530718 / u_p_segments;
+        a = mod(a + seg * 0.5, seg) - seg * 0.5;
+        a = abs(a);
+        vec2 p = vec2(cos(a), sin(a)) * r;
+        vec2 uv = center + p / vec2(ar, 1.0);
+        vec4 c = T(u_orig, uv);
+        gl_FragColor = c;
+      }` }],
   },
   // ------------------------------------------------------------- stylize
   {
