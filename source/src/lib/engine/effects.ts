@@ -575,10 +575,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'rim_light', name: 'Rim Light', category: 'lighting', heavy: true,
-    description: 'Edge-based highlight — separates subject from bg.',
+    description: 'Adds a colored rim highlight along edges to separate subject from background — similar to After Effects CC Light Rays rim lighting.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 3, step: 0.01, default: 1, uniform: 'rimIntensity' },
-      { key: 'hue', label: 'Tint Hue (deg)', min: 0, max: 360, step: 1, default: 40, uniform: 'rimHue' },
+      { key: 'intensity', label: 'Rim Intensity', min: 0, max: 10, step: 0.01, default: 1.0, uniform: 'rimIntensity' },
+      { key: 'hue', label: 'Rim Color Hue (deg)', min: 0, max: 360, step: 1, default: 40, uniform: 'rimHue' },
     ],
   },
   {
