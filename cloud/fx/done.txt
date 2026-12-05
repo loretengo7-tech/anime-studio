@@ -50,3 +50,8 @@ pro_s_rackdefocus
 pro_s_vignette
 pro_s_huesatbright
 pro_s_glowdist
+pro_s_glowedges
+pro_bcc_light_wrap
+pro_gauss_blur
+pro_tilt_shift
+gaussian_blur

@@ -13,10 +13,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   // ------------------------------------------------ New (CapCut-style) — mirror / tile / key / tilt-shift / beat zoom
   {
     type: 'mirror', name: 'Mirror', category: 'perspective',
-    description: 'Mirror one half onto the other. Mode 1 = horizontal, 2 = vertical, 3 = both.',
+    description: 'Mirrors one half of the layer onto the other. Horizontal reflects top↔bottom, Vertical reflects left↔right, Both creates a four-way kaleidoscope.',
     params: [
-      { key: 'mode', label: 'Mode (1 H · 2 V · 3 both)', min: 1, max: 3, step: 1, default: 1, uniform: 'mode' },
-      { key: 'position', label: 'Axis Position', min: 0.1, max: 0.9, step: 0.01, default: 0.5, uniform: 'position' },
+      { key: 'mode', label: 'Mirror Direction', min: 1, max: 3, step: 1, default: 1, uniform: 'mode', choices: ['Horizontal', 'Vertical', 'Both'] },
+      { key: 'position', label: 'Reflection Center', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'position' },
     ],
   },
   {
