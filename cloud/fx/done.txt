@@ -32,3 +32,10 @@ sx_blur_mocurves
 sx_ai_matte
 sx_char_recolor
 sx_cutout
+sx_posterize
+sx_bcc_ripple_dissolve
+pro_s_shake
+pro_bcc_camera_shake
+pro_s_glow
+pro_bcc_glow
+pro_s_lensflare
