@@ -79,3 +79,6 @@ glitch
 wave_distortion
 screen_distortion
 exposure
+contrast
+saturation
+temperature

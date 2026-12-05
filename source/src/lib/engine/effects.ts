@@ -248,8 +248,8 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'tint', name: 'Tint', category: 'color',
-    description: 'Green ↔ magenta balance shift.',
-    params: [{ key: 'value', label: 'Tint (magenta +)', min: -1, max: 1, step: 0.01, default: 0, uniform: 'value' }],
+    description: 'Adjusts the green–magenta balance. Negative values shift toward green, positive toward magenta.',
+    params: [{ key: 'value', label: 'Tint', min: -1, max: 1, step: 0.01, default: 0, uniform: 'value' }],
   },
   {
     type: 'lift_gamma_gain', name: 'Lift / Gamma / Gain', category: 'color',
