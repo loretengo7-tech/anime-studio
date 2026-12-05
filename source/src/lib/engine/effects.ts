@@ -523,11 +523,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'grid_overlay', name: 'Grid / HUD', category: 'generate',
-    description: 'Tech grid overlay with scanning glow.',
+    description: 'Procedural tech grid with animated scanline glow. Matches After Effects Grid effect parameters where applicable.',
     params: [
-      { key: 'spacing', label: 'Spacing (px)', min: 8, max: 120, step: 1, default: 32, uniform: 'gridSpacing' },
-      { key: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, default: 0.3, uniform: 'gridOpacity' },
-      { key: 'glow', label: 'Scan Glow', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'gridGlow' },
+      { key: 'spacing', label: 'Size', min: 1, max: 500, step: 1, default: 50, uniform: 'gridSpacing' },
+      { key: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, default: 1.0, uniform: 'gridOpacity' },
+      { key: 'glow', label: 'Scan Glow', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'gridGlow' },
     ],
   },
   // ------------------------------------------------ Time
