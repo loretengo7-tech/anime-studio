@@ -62,10 +62,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'beat_zoom', name: 'Beat Zoom', category: 'motion',
-    description: 'Punch-in zoom pulse repeating at a steady rate.',
+    description: 'Punch-in scale pulse repeating at a steady rate.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 0.5, step: 0.01, default: 0.15, uniform: 'amount' },
-      { key: 'rate', label: 'Rate (Hz)', min: 0.5, max: 8, step: 0.1, default: 2, uniform: 'rate' },
+      { key: 'amount', label: 'Zoom Amount', min: 0, max: 1, step: 0.01, default: 0.2, uniform: 'amount' },
+      { key: 'rate', label: 'Frequency (Hz)', min: 0.1, max: 10, step: 0.1, default: 2, uniform: 'rate' },
     ],
   },
   {

@@ -58,3 +58,5 @@ gaussian_blur
 mirror
 tile
 twixtor
+motion_tile
+offset
