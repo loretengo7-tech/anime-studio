@@ -60,3 +60,4 @@ tile
 twixtor
 motion_tile
 offset
+beat_zoom

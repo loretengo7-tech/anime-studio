@@ -70,10 +70,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'chroma_key', name: 'Chroma Key', category: 'stylize',
-    description: 'Remove a key color (default green) to make it transparent.',
+    description: 'Keys out a hue range (default green screen). Adjust Screen Gain (tolerance) and Screen Softness (edge feather) for clean matte.',
     params: [
-      { key: 'tolerance', label: 'Tolerance', min: 0, max: 0.5, step: 0.005, default: 0.2, uniform: 'tolerance' },
-      { key: 'softness', label: 'Edge Softness', min: 0, max: 0.3, step: 0.005, default: 0.08, uniform: 'softness' },
+      { key: 'tolerance', label: 'Screen Gain', min: 0, max: 1, step: 0.005, default: 0.3, uniform: 'tolerance' },
+      { key: 'softness', label: 'Screen Softness', min: 0, max: 1, step: 0.005, default: 0.1, uniform: 'softness' },
       { key: 'hue', label: 'Key Hue (deg)', min: 0, max: 360, step: 1, default: 120, uniform: 'hue' },
     ],
   },
