@@ -200,19 +200,24 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_edge_glow', name: 'Neon Edge Glow', category: 'lighting', heavy: true,
       description: 'Finds edges and lights them like neon tubes (great on line art and text).',
-      params: [P('width', 'Edge Width', 0.5, 6, 0.1, 1.5), P('radius', 'Glow Radius', 1, 60, 1, 18), P('intensity', 'Intensity', 0, 5, 0.05, 1.8), P('hue', 'Hue', 0, 360, 1, 285), P('cycle', 'Hue Cycle (°/s)', 0, 360, 1, 0), P('keep', 'Keep Source', 0, 1, 0.01, 1)],
+      params: [P('width', 'Edge Width', 0.5, 8, 0.1, 2.0), P('radius', 'Glow Radius', 1, 80, 1, 20), P('intensity', 'Intensity', 0, 10, 0.05, 2.5), P('hue', 'Hue', 0, 360, 1, 285), P('saturation', 'Saturation', 0, 1, 0.01, 0.9), P('brightness', 'Brightness', 0, 2, 0.01, 1.0), P('cycle', 'Hue Cycle (°/s)', 0, 360, 1, 0), P('threshold', 'Edge Threshold', 0, 1, 0.001, 0.05), P('keep', 'Keep Source', 0, 1, 0.01, 1)],
     },
     passes: [
-      { input: 'orig', fs: HEAD + `uniform float u_p_width, u_p_hue, u_p_cycle;
-        void main(){ vec2 px=u_p_width/u_res; float a=0.0;
-        float c=luma(T(u_orig,v_uv).rgb)+T(u_orig,v_uv).a;
-        for(int i=0;i<8;i++){ float ang=float(i)*0.785398; vec2 o=vec2(cos(ang),sin(ang))*px; vec4 s=T(u_orig,v_uv+o); a=max(a, abs(luma(s.rgb)+s.a-c)); }
-        float e=smoothstep(0.08,0.45,a); vec3 col=hsv2rgb(vec3(fract((u_p_hue+u_time*u_p_cycle)/360.0),0.85,1.0));
+      { input: 'orig', fs: HEAD + `uniform float u_p_width, u_p_hue, u_p_saturation, u_p_brightness, u_p_cycle, u_p_threshold;
+        void main(){ vec2 px=u_p_width/u_res; float edge=0.0; float c=T(u_orig,v_uv).a;
+        for(int i=0;i<16;i++){ float ang=float(i)*0.392699; vec2 o=vec2(cos(ang),sin(ang))*px; float s=T(u_orig,v_uv+o).a; edge=max(edge, abs(s-c)); }
+        float e=smoothstep(u_p_threshold, u_p_threshold+0.15, edge);
+        float hue=fract((u_p_hue+u_time*u_p_cycle)/360.0);
+        vec3 col=hsv2rgb(vec3(hue, u_p_saturation, u_p_brightness));
         gl_FragColor=vec4(col*e, e); }` },
       ...blurPair(0.5, p => p.radius),
       { input: 2, aux: 0, fs: HEAD + `uniform float u_p_intensity, u_p_keep;
         void main(){ vec4 o=T(u_orig,v_uv); vec4 g=T(u_tex,v_uv)*u_p_intensity; vec4 e=T(u_aux,v_uv);
-        vec3 col=o.rgb*u_p_keep + g.rgb + e.rgb; gl_FragColor=vec4(col, clamp(max(o.a*u_p_keep, max(g.a,e.a)),0.0,1.0)); }` },
+        vec3 glow=g.rgb + e.rgb;
+        vec3 col=o.rgb*u_p_keep + glow;
+        float ga=max(g.a, e.a);
+        float oa=o.a*u_p_keep;
+        gl_FragColor=vec4(col, clamp(max(oa, ga),0.0,1.0)); }` },
     ],
   },
   {
