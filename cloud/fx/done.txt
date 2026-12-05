@@ -67,3 +67,4 @@ directional_blur
 zoom_blur
 radial_blur
 gaussian_blur
+motion_trails

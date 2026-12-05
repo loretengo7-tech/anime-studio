@@ -135,9 +135,9 @@ export const EFFECT_DEFS: EffectDef[] = [
     type: 'glow', name: 'Glow', category: 'lighting', heavy: true,
     description: 'Bright-pass glow around highlights — the classic anime bloom.',
     params: [
-      { key: 'threshold', label: 'Threshold', min: 0, max: 1, step: 0.01, default: 0.55, uniform: 'threshold' },
-      { key: 'intensity', label: 'Intensity', min: 0, max: 3, step: 0.01, default: 0.8, uniform: 'intensity' },
-      { key: 'radius', label: 'Radius (px)', min: 2, max: 40, step: 1, default: 12, uniform: 'radius' },
+      { key: 'threshold', label: 'Glow Threshold', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'threshold' },
+      { key: 'intensity', label: 'Glow Intensity', min: 0, max: 3, step: 0.01, default: 1.0, uniform: 'intensity' },
+      { key: 'radius', label: 'Glow Radius (px)', min: 0, max: 200, step: 0.5, default: 20, uniform: 'radius' },
     ],
   },
   {
