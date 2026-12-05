@@ -20,4 +20,5 @@ jobs:
       - run: python3 cloud/fx/run.py
         env: { NVIDIA_API_KEY: "${{ secrets.NVIDIA_API_KEY }}" }
       - if: always()
-        run: git add cloud/fx/done.txt; git commit -qm "fx: progress" || true; git push origin HEAD:claude/fx-glm
+        run: |
+          git add cloud/fx/done.txt; git commit -qm "fx progress" || true; git push origin HEAD:claude/fx-glm
