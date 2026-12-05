@@ -113,9 +113,9 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'gaussian_blur', name: 'Gaussian Blur', category: 'motion',
-    description: 'Soft uniform blur.',
+    description: 'Soft uniform blur matching After Effects Gaussian Blur (Blurriness).',
     params: [
-      { key: 'amount', label: 'Radius (px)', min: 0, max: 40, step: 0.5, default: 6, uniform: 'amount' },
+      { key: 'amount', label: 'Blurriness', min: 0, max: 200, step: 0.5, default: 6, uniform: 'amount' },
     ],
   },
   {

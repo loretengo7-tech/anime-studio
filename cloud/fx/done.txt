@@ -64,3 +64,5 @@ beat_zoom
 chroma_key
 tilt_shift
 directional_blur
+zoom_blur
+radial_blur
