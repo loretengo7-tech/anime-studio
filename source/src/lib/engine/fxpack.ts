@@ -149,21 +149,51 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_deep_glow', name: 'Super Glow', category: 'lighting', heavy: true,
       description: 'Physically-inspired multi-radius glow. Bright parts bloom far beyond the layer — the classic anime highlight.',
-      params: [P('threshold', 'Threshold', 0, 1, 0.01, 0.55), P('radius', 'Radius', 1, 80, 1, 30), P('intensity', 'Exposure', 0, 6, 0.05, 1.6),
-        P('hue', 'Tint Hue', 0, 360, 1, 275), P('tint', 'Tint Amount', 0, 1, 0.01, 0.35), P('chroma', 'Aberration', 0, 1, 0.01, 0.2)],
+      params: [P('threshold', 'Threshold', 0, 1, 0.01, 0.55), P('radius', 'Radius', 1, 80, 1, 30), P('intensity', 'Intensity', 0, 6, 0.05, 1.6),
+        P('hue', 'Tint Hue', 0, 360, 1, 275), P('tint', 'Tint Amount', 0, 1, 0.01, 0.35), P('chroma', 'Aberration', 0, 1, 0.01, 0.2),
+        P('softness', 'Threshold Softness', 0, 0.5, 0.01, 0.08), P('color_a', 'Glow Color A', 0, 1, 0.01, 1.0), P('color_b', 'Glow Color B', 0, 1, 0.01, 0.0),
+        P('blend_mode', 'Blend Mode', 0, 2, 1, 0), P('composite', 'Composite Original', 0, 1, 1, 1)],
     },
     passes: [
-      { input: 'orig', scale: 0.5, fs: HEAD + `uniform float u_p_threshold; void main(){ vec4 c=T(u_orig,v_uv); float l=luma(c.rgb); float b=smoothstep(u_p_threshold, u_p_threshold+0.25, l); gl_FragColor=vec4(c.rgb*b*c.a, b*c.a); }` },
-      ...blurPair(0.5, p => p.radius * 0.5),
-      ...blurPair(0.25, p => p.radius),
-      { input: 2, aux: 4, fs: HEAD + `uniform float u_p_intensity, u_p_hue, u_p_tint, u_p_chroma;
-        void main(){ vec4 o=T(u_orig,v_uv); vec2 d=(v_uv-0.5)*0.01*u_p_chroma;
-        vec3 a=vec3(T(u_tex,v_uv+d).r, T(u_tex,v_uv).g, T(u_tex,v_uv-d).b);
-        vec3 b=vec3(T(u_aux,v_uv+d*2.0).r, T(u_aux,v_uv).g, T(u_aux,v_uv-d*2.0).b);
-        vec3 g=(a*0.6+b*1.4)*u_p_intensity; vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,1.0,1.0));
-        g=mix(g, g*tint*1.6, u_p_tint);
-        vec3 col=o.rgb + g*(1.0-o.rgb*0.35);
-        gl_FragColor=vec4(col, max(o.a, clamp(luma(g),0.0,1.0))); }` },
+      { input: 'orig', scale: 0.5, fs: HEAD + `uniform float u_p_threshold, u_p_softness; void main(){ vec4 c=T(u_orig,v_uv); float l=luma(c.rgb); float b=smoothstep(u_p_threshold, u_p_threshold+max(u_p_softness,0.001), l); gl_FragColor=vec4(c.rgb*b, b*c.a); }` },
+      ...blurPair(0.5, p => p.radius * 0.33),
+      ...blurPair(0.5, p => p.radius * 0.67),
+      ...blurPair(0.5, p => p.radius),
+      { input: 2, aux: 4, fs: HEAD + `uniform float u_p_intensity, u_p_hue, u_p_tint, u_p_chroma, u_p_color_a, u_p_color_b, u_p_blend_mode, u_p_composite;
+        void main(){
+          vec4 o=T(u_orig,v_uv);
+          vec2 px=1.0/u_res;
+          vec2 d=vec2(u_p_chroma*0.005,0.0)*px;
+          
+          vec3 a=vec3(T(u_tex,v_uv+d).r, T(u_tex,v_uv).g, T(u_tex,v_uv-d).b);
+          vec3 b=vec3(T(u_aux,v_uv+d*2.0).r, T(u_aux,v_uv).g, T(u_aux,v_uv-d*2.0).b);
+          vec3 c=vec3(T(u_tex,v_uv+d*3.0).r, T(u_tex,v_uv).g, T(u_tex,v_uv-d*3.0).b);
+          
+          vec3 g=(a*0.333 + b*0.5 + c*1.0)*u_p_intensity;
+          
+          vec3 colA=hsv2rgb(vec3(u_p_hue/360.0, u_p_color_a, 1.0));
+          vec3 colB=hsv2rgb(vec3(u_p_hue/360.0, u_p_color_b, 1.0));
+          float lg=luma(g);
+          vec3 tint=mix(colB, colA, smoothstep(0.1, 0.9, lg));
+          g=mix(g, g*tint, u_p_tint);
+          
+          g=pow(g, vec3(1.0/2.2));
+          vec3 base=pow(o.rgb, vec3(1.0/2.2));
+          vec3 result;
+          if(u_p_blend_mode < 0.5){
+            result=base + g*(1.0-base);
+          }else if(u_p_blend_mode < 1.5){
+            result=base + g;
+          }else{
+            result=base < 0.5 ? 2.0*base*g : 1.0-2.0*(1.0-base)*(1.0-g);
+          }
+          result=pow(result, vec3(2.2));
+          
+          float ga=clamp(luma(g),0.0,1.0);
+          float oa=o.a;
+          vec3 final_rgb=mix(result, o.rgb, 1.0-u_p_composite);
+          gl_FragColor=vec4(final_rgb, max(oa, ga*u_p_composite));
+        }` },
     ],
   },
   {
