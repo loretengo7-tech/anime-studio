@@ -259,18 +259,67 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_lens_flare', name: 'Lens Flare', category: 'lighting',
       description: 'Procedural anamorphic flare with ghosts and streak. Animate the position for camera moves.',
-      params: [P('x', 'Position X', -0.2, 1.2, 0.005, 0.75), P('y', 'Position Y', -0.2, 1.2, 0.005, 0.25), P('intensity', 'Brightness', 0, 3, 0.05, 1), P('hue', 'Hue', 0, 360, 1, 205), P('streak', 'Anamorphic Streak', 0, 2, 0.05, 1), P('ghosts', 'Ghosts', 0, 2, 0.05, 1)],
+      params: [P('x', 'Position X', -0.2, 1.2, 0.005, 0.5), P('y', 'Position Y', -0.2, 1.2, 0.005, 0.5), P('intensity', 'Brightness', 0, 5, 0.05, 1), P('hue', 'Hue', 0, 360, 1, 45), P('streak', 'Anamorphic Streak', 0, 3, 0.05, 1), P('ghosts', 'Ghosts', 0, 3, 0.05, 1), P('scale', 'Scale', 0.1, 3, 0.05, 1), P('rotation', 'Rotation', -180, 180, 1, 0), P('blend', 'Blend With Original', 0, 1, 0.01, 1)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_x, u_p_y, u_p_intensity, u_p_hue, u_p_streak, u_p_ghosts;
-      void main(){ vec4 o=T(u_orig,v_uv); float ar=u_res.x/u_res.y; vec2 p=vec2(u_p_x,u_p_y); vec2 d=(v_uv-p)*vec2(ar,1.0);
-      float r=length(d); vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,0.6,1.0));
-      vec3 f=vec3(1.0,0.95,0.85)*exp(-r*18.0)*1.6 + tint*exp(-r*5.0)*0.35;
-      f+=tint*exp(-abs(d.y)*90.0)*exp(-abs(d.x)*1.6)*u_p_streak*0.9;
-      vec2 axis=vec2(0.5)-p;
-      for(int i=1;i<=5;i++){ float k=float(i)*0.38; vec2 g=(v_uv-(p+axis*k*1.4))*vec2(ar,1.0); float gr=length(g); float sz=0.02+0.03*fract(k*3.7);
-        f+=hsv2rgb(vec3(fract(u_p_hue/360.0+k*0.15),0.7,1.0))*smoothstep(sz,sz*0.6,gr)*0.25*u_p_ghosts; }
-      f+=tint*smoothstep(0.012,0.0,abs(r-0.28))*0.25*u_p_ghosts;
-      f*=u_p_intensity; gl_FragColor=vec4(o.rgb+f*(1.0-o.rgb*0.4), max(o.a,clamp(luma(f),0.0,1.0))); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_x, u_p_y, u_p_intensity, u_p_hue, u_p_streak, u_p_ghosts, u_p_scale, u_p_rotation, u_p_blend;
+      // Dither for banding-free gradients
+      float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+      float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y); }
+      vec3 srgb_to_linear(vec3 c){ return pow(c,vec3(2.2)); }
+      vec3 linear_to_srgb(vec3 c){ return pow(c,vec3(1.0/2.2)); }
+      void main(){
+        vec4 o=T(u_orig,v_uv);
+        vec3 base = srgb_to_linear(o.rgb);
+        float ar=u_res.x/u_res.y;
+        vec2 center=vec2(u_p_x,u_p_y);
+        float scale = u_p_scale;
+        float rot = radians(u_p_rotation);
+        float cr=cos(rot), sr=sin(rot);
+        vec2 d=(v_uv-center)*vec2(ar,1.0)/scale;
+        d=vec2(d.x*cr-d.y*sr, d.x*sr+d.y*cr);
+        float r=length(d);
+        vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,0.55,1.0));
+        // Main flare core - gaussian falloff for smoothness
+        float core = exp(-r*r*25.0);
+        // Halo - wider gaussian
+        float halo = exp(-r*r*6.0);
+        // Anamorphic streak - horizontal ellipse
+        float streak = exp(-d.y*d.y*120.0) * exp(-d.x*d.x*2.5) * u_p_streak;
+        // Chromatic aberration on streak
+        vec3 streakCol = tint * streak * 0.85;
+        streakCol.r *= 1.05; streakCol.b *= 0.95;
+        // Ghosts - 6 positions
+        vec3 ghosts = vec3(0.0);
+        float ghostIntensity = u_p_ghosts * 0.35;
+        vec2 axis = (vec2(0.5)-center)/scale;
+        axis = vec2(axis.x*cr-axis.y*sr, axis.x*sr+axis.y*cr);
+        for(int i=1;i<=6;i++){
+          float k=float(i)*0.28;
+          vec2 gpos = center + axis * k * 1.6 * scale;
+          vec2 gd = (v_uv-gpos)*vec2(ar,1.0)/scale;
+          gd = vec2(gd.x*cr-gd.y*sr, gd.x*sr+gd.y*cr);
+          float gr = length(gd);
+          float gsize = 0.015 + 0.025*fract(k*3.7);
+          float gfall = smoothstep(gsize, gsize*2.5, gr);
+          vec3 ghue = hsv2rgb(vec3(fract(u_p_hue/360.0 + k*0.12), 0.65, 1.0));
+          ghosts += ghue * (1.0-gfall) * ghostIntensity * (0.7+0.3*sin(k*10.0));
+        }
+        // Ring artifact
+        float ring = smoothstep(0.26, 0.28, r) * (1.0-smoothstep(0.28, 0.30, r));
+        vec3 ringCol = tint * ring * 0.22 * u_p_ghosts;
+        // Combine all flare components in linear space
+        vec3 flare = tint * (core*1.8 + halo*0.45) + streakCol + ghosts + ringCol;
+        flare *= u_p_intensity;
+        // Subtle dither to prevent banding
+        flare += (noise(v_uv*128.0+u_time*10.0)-0.5)*0.003;
+        // Composite: screen blend for flare, then blend with original
+        vec3 result = 1.0 - (1.0-base)*(1.0-flare);
+        result = mix(base, result, u_p_blend);
+        // Alpha: max of original and flare luminance
+        float flareAlpha = clamp(luma(flare),0.0,1.0);
+        float outAlpha = max(o.a, flareAlpha);
+        gl_FragColor=vec4(linear_to_srgb(result), outAlpha);
+      }` }],
   },
   {
     def: {
