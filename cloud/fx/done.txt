@@ -46,3 +46,4 @@ pro_bcc_film_damage
 pro_s_digitaldamage
 pro_bcc_cross_glitch
 pro_bcc_prism
+pro_s_rackdefocus

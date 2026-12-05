@@ -1164,10 +1164,9 @@ EFFECTS.push(
     passes: [
       { input: 'orig', scale: 0.5, fs: GLOWPASS() },
       { scale: 0.5, fs: HEAD + `uniform float u_p_cx, u_p_cy, u_p_length;
-        void main(){ vec2 c=vec2(u_p_cx,u_p_cy); vec4 acc=vec4(0.0); float w=0.0; for(int i=0;i<48;i++){ float t=float(i)/47.0; float k=1.0-u_p_length*t; float wi=1.0-t*0.85; acc+=T(u_tex,c+(v_uv-c)*k)*wi; w+=wi; } gl_FragColor=acc/w; }` },
+        void main(){ vec2 c=vec2(u_p_cx,u_p_cy); vec4 acc=vec4(0.0); float w=0.0; for(int i=0;i<32;i++){ float t=float(i)/31.0; float k=1.0-u_p_length*t; float wt=exp(-6.0*(t-0.5)*(t-0.5)); vec4 s=T(u_tex,c+(v_uv-c)*k); s.rgb=vec3(pow(s.r,2.2),pow(s.g,2.2),pow(s.b,2.2)); acc+=s*wt; w+=wt; } vec3 res=acc.rgb/w; res=vec3(pow(res.r,1.0/2.2),pow(res.g,1.0/2.2),pow(res.b,1.0/2.2)); gl_FragColor=vec4(clamp(res,0.0,1.0),acc.a/w); }` },
       { input: 'orig', aux: 1, fs: HEAD + `uniform float u_p_bright, u_p_fromSrc, u_p_hue, u_p_sat, u_p_only;
-        void main(){ vec4 o=T(u_orig,v_uv); vec3 g=T(u_aux,v_uv).rgb*u_p_bright*2.0; vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); g=mix(vec3(luma(g))*tint,g,u_p_fromSrc);
-          vec3 base=u_p_only>0.5?vec3(0.0):o.rgb; gl_FragColor=vec4(clamp(1.0-(1.0-base)*(1.0-clamp(g,0.0,1.0)),0.0,1.0),max(o.a,clamp(luma(g),0.0,1.0))); }` },
+        void main(){ vec4 o=T(u_orig,v_uv); vec4 g4=T(u_aux,v_uv); vec3 g=g4.rgb*u_p_bright*2.0; vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); float gLuma=luma(g); g=mix(vec3(gLuma)*tint,g,u_p_fromSrc); vec3 base=u_p_only>0.5?vec3(0.0):o.rgb; vec3 baseLin=vec3(pow(base.r,2.2),pow(base.g,2.2),pow(base.b,2.2)); vec3 gClamped=clamp(g,0.0,1.0); vec3 gLin=vec3(pow(gClamped.r,2.2),pow(gClamped.g,2.2),pow(gClamped.b,2.2)); vec3 resultLin=1.0-(1.0-baseLin)*(1.0-gLin); vec3 result=vec3(pow(resultLin.r,1.0/2.2),pow(resultLin.g,1.0/2.2),pow(resultLin.b,1.0/2.2)); float dither=(fract(sin(dot(v_uv,vec2(12.9898,78.233)))*43758.5453)-0.5)*0.0039; result+=dither; float alpha=max(o.a,clamp(gLuma,0.0,1.0)); gl_FragColor=vec4(clamp(result,0.0,1.0),alpha); }` },
     ] },
   { def: { type: 'pro_s_lightleak', name: 'S_LightLeak', category: 'lighting', description: 'Sapphire S_LightLeak: organic film light leaks drifting over the frame.',
       params: [P('bright', 'Brightness', 0, 4, 0.01, 1), P('hue', 'Leak Color Hue', 0, 360, 1, 25), P('sat', 'Leak Saturation', 0, 1, 0.01, 0.85), P('hue2', 'Second Color Hue', 0, 360, 1, 340),
