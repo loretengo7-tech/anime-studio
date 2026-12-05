@@ -5,39 +5,63 @@
  * existente: se registra como gancho de síntesis con PRIORIDAD sobre el motor
  * de flujo óptico actual y degrada elegantemente a él.
  *
- * REGLA DE ORO: TODOS los controles son los de Twixtor en After Effects.
- * El efecto 'twixtor' de la app ya expone la UI de Twixtor (effects.ts L30-43) y
- * este módulo los HONRA TODOS leyéndolos del effect instance:
+ * REGLA DE ORO: TODOS los controles son los de Twixtor Pro en After Effects.
+ * Lista verificada contra RE:Vision Effects (revisionfx.com/products/twixtor/
+ * after-effects, release-notes y manual OFX Pro). El efecto 'twixtor' de la app
+ * ya expone la UI base (effects.ts L30-43) y este módulo HONRA TODOS los
+ * controles, registrando EN RUNTIME los que faltan (sin tocar effects.ts):
  *
- *   Control AE (Twixtor)             → backend Twixtor Pro
- *   ---------------------------------+-------------------------------------------
- *   Input: Frame Rate (inputFps)     → fps de fuente (0 = auto → AssetMeta.fps)
- *   Time Remap Mode (mode)           → Speed % / Frame Num — resuelto por
- *                                      speed.ts twixtorSourceTime() (integración
- *                                      de la curva a 120 Hz, igual que AE)
- *   Speed % (speed, keyframable)     → ídem, con Graph Editor (fx:<id>:speed)
- *   Frame Num (frameNum)             → ídem
- *   Frame Interp (interp)            → 0 Nearest → backend 'nearest'
- *                                      1 Blend → backend 'blend'
- *                                      2 Motion Weighted Blend → 'rife' (PC) o
- *                                        'flow' (móvil/web) — el Twixtor de verdad
- *   Motion Vectors (vectors)         → No Motion Vectors / Sloppy / Best / Ultra
- *                                      → calidad del flujo (como en Twixtor:
- *                                      Sloppy = 1/4 res, Best = res completa)
- *   Vector Detail (vectorDetail)     → detalle del campo de vectores → escala la
- *                                      resolución de trabajo del flujo (0.5 = 1×)
- *   Image Prep (imagePrep)           → None / Contrast-Edge Enhance (para footage
- *                                      oscura o plana, igual que en Twixtor)
- *   Smart Blend (smartBlend)         → mezcla inteligente en cortes de escena
- *   Warping (warping)                → Inverse (bidireccional) / Forward (flujo
- *                                      estimado hacia adelante)
- *   Cuts marking                     → detección automática de cortes (luma),
- *                                      en el corte se usa el frame real
- *   Motion blur                      → Shutter Angle 0..360 (0 = off), como el
- *                                      "add motion blur" de Twixtor. Param nuevo
- *                                      registrado EN RUNTIME por este módulo
- *                                      (sin tocar effects.ts) — aparece solo en
- *                                      la UI del Twixtor y es keyframable.
+ *   Control AE (Twixtor Pro)          → backend Twixtor Pro
+ *   ----------------------------------+------------------------------------------
+ *   Input: Frame Rate (inputFps)      → fps de fuente (0 = auto → AssetMeta.fps)
+ *   Time Remap Mode (mode)            → Speed % / Frame Num — resuelto por
+ *                                       speed.ts twixtorSourceTime() (integración
+ *                                       de la curva a 120 Hz, igual que AE)
+ *   Speed % (speed, keyframable)      → ídem, con Graph Editor (fx:<id>:speed)
+ *   Frame Num (frameNum)              → ídem
+ *   Frame Interp (interp)             → 0 Nearest → backend 'nearest'
+ *                                       1 Blend → backend 'blend'
+ *                                       2 Motion Weighted Blend → 'rife' (PC) o
+ *                                         'flow' (móvil/web) — el Twixtor de verdad
+ *   Motion Vectors (vectors)          → No Motion Vectors / Sloppy / Best / Ultra
+ *                                       → calidad del flujo (Sloppy = 1/4 res,
+ *                                       Best = res completa, Ultra = +res)
+ *   Vector Detail (vectorDetail)      → "Vector Image Details" → escala la
+ *                                       resolución de trabajo del flujo (0.5 = 1×)
+ *   Image Prep (imagePrep)            → None / Contrast-Edge Enhance (para footage
+ *                                       oscura o plana, igual que en Twixtor)
+ *   Smart Blend (smartBlend)          → mezcla inteligente en cortes de escena
+ *   Warping (warping)                 → Inverse / Forward — elige el warp que
+ *                                       domina cuando Motion Weighted Blend es
+ *                                       extremo (0 o 100)
+ *   ── registrados EN RUNTIME por este módulo (aparecen en la Inspector UI,
+ *      keyframables, idempotente) ──
+ *   Motion Sensitivity (motionSens)   → 0..100, default 70 (el default de
+ *                                       Twixtor 8 según release notes). Bajo =
+ *                                       menos píxeles moviéndose (menos warp),
+ *                                       alto = tracking agresivo → ajusta nivel
+ *                                       de calidad y resolución de trabajo
+ *   Motion Weighted Blend (mwBlend)   → 0..100, default 50 → mezcla el warp
+ *                                       Inverse con el Forward ponderada por
+ *                                       movimiento (warp dual, como AE)
+ *   Foreground / Background (fgbg)    → Off / Luma Matte / Alpha → separa plano
+ *                                       cercano y fondo y los compone con el
+ *                                       matte (en AE Pro es una capa matte
+ *                                       externa; acá el matte es interno)
+ *   Source Split (sourceSplit)        → 0..100, default 50 → umbral % del matte
+ *                                       luma que separa FG/BG
+ *   Motion Blur (shutterAngle)        → Shutter Angle 0..360 (0 = off), como el
+ *                                       "add motion blur" de Twixtor
+ *   Cuts marking                      → detección automática de cortes (luma),
+ *                                       en el corte se usa el frame real
+ *                                       (Smart Blend cruza suave si está on)
+ *
+ * Controles Pro de AE NO replicables 1:1 en el motor web (documentados, no
+ * falsificados): Guiding con 12 tracking points / splines (requiere UI de
+ * puntos que la app no tiene), import/export de secuencias de Motion Vectors
+ * externas y hasta 4 mattes de capas externas. Su equivalente funcional acá:
+ * la calidad de vectors (Motion Vectors), los cortes automáticos y el matte
+ * interno de FG/BG.
  *
  * BACKENDS (por orden de calidad, elegidos por Frame Interp / auto):
  *   'rife'    → RIFE 4.6 neuronal vía rife-ncnn-vulkan (app de PC, Vulkan) —
@@ -138,6 +162,12 @@ function detailScale(fx: EffectInstance | null): number {
   return Math.min(1.5, Math.max(0.5, vd * 2))
 }
 
+/** Motion Sensitivity (0..100, default 70) → multiplicador de resolución extra. */
+function sensitivityScale(fx: EffectInstance | null): number {
+  const sens = fx ? (fx.params.motionSens ?? 70) : 70
+  return Math.min(1.4, Math.max(0.6, 0.6 + 0.8 * Math.min(100, Math.max(0, sens)) / 100))
+}
+
 // ---------------------------------------------------------------------------
 // Estado de sesiones + gancho de síntesis
 // ---------------------------------------------------------------------------
@@ -189,20 +219,23 @@ export function installTwixtorProHook(): void {
 }
 
 /**
- * Registra los controles Twixtor Pro que faltan en la UI del efecto — EN
- * RUNTIME, sin tocar effects.ts. Hoy: Shutter Angle (motion blur de Twixtor,
- * 0 = off). Idempotente. El Inspector los renderiza genéricamente
- * (def.params.map) y el Graph Editor los anima (fx:<id>:<key>).
+ * Registra los controles Twixtor Pro de AE que faltan en la UI del efecto — EN
+ * RUNTIME, sin tocar effects.ts. Idempotente. El Inspector los renderiza
+ * genéricamente (def.params.map con choices → select, resto → SliderRow
+ * keyframable) y evalEffectParam resuelve sus defaults dinámicamente
+ * (EFFECT_MAP[type]?.params.find en keyframes.ts L148), así que también los
+ * efectos ya creados los muestran con el default correcto.
  */
 export function registerTwixtorProControls(): void {
   const def = EFFECT_DEFS.find(e => e.type === 'twixtor')
   if (!def) return
-  if (!def.params.some(p => p.key === 'shutterAngle')) {
-    def.params.push({
-      key: 'shutterAngle', label: 'Shutter Angle (motion blur)',
-      min: 0, max: 360, step: 1, default: 0, uniform: 'tw',
-    })
-  }
+  type P = { key: string; label: string; min: number; max: number; step: number; default: number; uniform: string; choices?: string[] }
+  const add = (p: P) => { if (!def.params.some(q => q.key === p.key)) (def.params as unknown as P[]).push(p) }
+  add({ key: 'motionSens', label: 'Motion Sensitivity', min: 0, max: 100, step: 1, default: 70, uniform: 'tw' })
+  add({ key: 'mwBlend', label: 'Motion Weighted Blend', min: 0, max: 100, step: 1, default: 50, uniform: 'tw' })
+  add({ key: 'fgbg', label: 'Foreground / Background', min: 0, max: 2, step: 1, default: 0, uniform: 'tw', choices: ['Off', 'Luma Matte', 'Alpha'] })
+  add({ key: 'sourceSplit', label: 'Source Split', min: 0, max: 100, step: 1, default: 50, uniform: 'tw' })
+  add({ key: 'shutterAngle', label: 'Motion Blur (Shutter Angle)', min: 0, max: 360, step: 1, default: 0, uniform: 'tw' })
 }
 
 export function getTwixtorSession(clipId: string): TwixtorSession | null {
@@ -320,6 +353,24 @@ function upToOutput(work: HTMLCanvasElement | ImageBitmap, maxPx: number): HTMLC
   return c
 }
 
+function cloneCanvas(src: HTMLCanvasElement | ImageBitmap): HTMLCanvasElement {
+  const [w, h] = dims(src)
+  const c = document.createElement('canvas')
+  c.width = w; c.height = h
+  c.getContext('2d')!.drawImage(src as CanvasImageSource, 0, 0)
+  return c
+}
+
+/** Invierte un matte (alpha 1−a) para el flip de Warping en el composite FG/BG. */
+function invertCanvas(src: HTMLCanvasElement): HTMLCanvasElement {
+  const c = cloneCanvas(src)
+  const x = c.getContext('2d', { willReadFrequently: true })!
+  const d = x.getImageData(0, 0, c.width, c.height)
+  for (let i = 0; i < d.data.length; i += 4) d.data[i + 3] = 255 - d.data[i + 3]
+  x.putImageData(d, 0, 0)
+  return c
+}
+
 /** Mezcla A con peso (1-frac) sobre B con peso frac (Frame Interp: Blend). */
 function blendWeighted(a: HTMLCanvasElement | ImageBitmap, b: HTMLCanvasElement | ImageBitmap,
   frac: number, maxDim: number): HTMLCanvasElement {
@@ -369,9 +420,13 @@ class TwixtorSessionImpl implements TwixtorSession {
   private enhance: boolean      // Image Prep: Contrast/Edge Enhance
   private smartBlend: boolean   // Smart Blend (cortes)
   private forwardWarp: boolean  // Warping: Forward
+  private mwBlend = 0.5         // Motion Weighted Blend 0..1 (AE 0..100, def 50)
+  private fgbgMode = 0          // Foreground/Background: 0 Off · 1 Luma · 2 Alpha
+  private sourceSplit = 0.5     // Source Split % (umbral del matte luma)
   private frames: WorkFrame[] = []          // frames de trabajo (toda la ventana)
   private times: number[] = []              // tiempo de fuente de cada frame
   private outCache = new Map<number, HTMLCanvasElement | ImageBitmap>() // slot de salida → frame
+  private matteCache = new Map<string, HTMLCanvasElement>() // matte FG/BG por frame
   private flow: PairInterpolator | null = null
   private rifeCache = new Map<string, HTMLCanvasElement>() // `pair:quant` → canvas
   private shut = 0
@@ -388,6 +443,9 @@ class TwixtorSessionImpl implements TwixtorSession {
     this.enhance = !!fx && Math.round(fx.params.imagePrep ?? 0) === 1
     this.smartBlend = !!fx && Math.round(fx.params.smartBlend ?? 0) === 1
     this.forwardWarp = !!fx && Math.round(fx.params.warping ?? 0) === 1
+    this.mwBlend = Math.min(1, Math.max(0, (fx ? (fx.params.mwBlend ?? 50) : 50) / 100))
+    this.fgbgMode = Math.max(0, Math.min(2, Math.round(fx ? (fx.params.fgbg ?? 0) : 0)))
+    this.sourceSplit = Math.min(1, Math.max(0, (fx ? (fx.params.sourceSplit ?? 50) : 50) / 100))
     this.shut = Math.max(0, Math.min(360, fx ? (fx.params.shutterAngle ?? 0) : 0))
   }
 
@@ -400,6 +458,7 @@ class TwixtorSessionImpl implements TwixtorSession {
     this.frames = []
     this.outCache.clear()
     this.rifeCache.clear()
+    this.matteCache.clear()
     this.flow?.dispose()
     this.flow = null
   }
@@ -453,20 +512,124 @@ class TwixtorSessionImpl implements TwixtorSession {
       case 'blend': return blendWeighted(A.c, B.c, frac, this.workDim)
       case 'flow': {
         if (!this.flow) this.flow = new PairInterpolator(this.quality, this.workDim)
-        // Warping: Inverse = flujo bidireccional A→B; Forward = se estima B→A
-        // (mismo resultado ideal, distinto carácter de artefactos, como AE).
-        if (this.forwardWarp) {
+        const dual = this.dualWarpNeeded()
+        if (!dual && this.forwardWarp) {
+          // Warping: Forward puro (flujo B→A, muestreo en 1−frac)
           this.flow.setPair(B.c, A.c)
           return upToOutput(this.flow.synth(1 - frac), outMaxPx)
         }
+        // Inverse: flujo A→B muestreado en frac (base). Con Motion Weighted
+        // Blend o FG/BG se estima también el Forward y se combinan.
         this.flow.setPair(A.c, B.c)
-        return upToOutput(this.flow.synth(frac), outMaxPx)
+        const inv = this.flow.synth(frac)
+        if (!dual) return upToOutput(inv, outMaxPx)
+        this.flow.setPair(B.c, A.c)
+        const fwd = this.flow.synth(1 - frac)
+        return upToOutput(this.combineWarps(inv, fwd, i, frac), outMaxPx)
       }
       case 'rife': return this.rifeBetween(i, frac, A, B)
     }
   }
 
   private rifeKey(i: number, quant: number) { return `${i}:${quant}` }
+
+  // ---- warp dual: Motion Weighted Blend + Foreground/Background ----------
+
+  /** ¿Hace falta el warp bidireccional? (MWB ≠ puro o FG/BG activo) */
+  private dualWarpNeeded(): boolean {
+    return this.fgbgMode !== 0 || this.mwBlend > 0.01
+  }
+
+  /** Peso Forward del mix: Warping de AE elige el lado dominante cuando el
+   *  Motion Weighted Blend es extremo. Inverse+0 → Inverse puro;
+   *  Forward+0 → Forward puro; cualquier lado+50 → mezcla 50/50. */
+  private fwdWeight(): number {
+    return this.forwardWarp ? 1 - this.mwBlend : this.mwBlend
+  }
+
+  /**
+   * Combina el warp Inverse con el Forward:
+   *  - Foreground/Background (fgbgMode ≠ 0): matte por píxel — el plano FG
+   *    (matte=1) toma el warp Forward y el BG el Inverse (o al revés si
+   *    Warping=Forward). Reduce el tearing donde los planos se cruzan, el
+   *    mismo objetivo que la separación FG/BG de Twixtor Pro.
+   *  - Motion Weighted Blend (fgbgMode = 0): peso global mwBlend.
+   */
+  private combineWarps(inv: HTMLCanvasElement, fwd: HTMLCanvasElement,
+    pairIdx: number, frac: number): HTMLCanvasElement {
+    if (this.fgbgMode !== 0) {
+      const matte = this.matteBetween(pairIdx, frac)
+      if (matte) {
+        const effMatte = this.forwardWarp ? invertCanvas(matte) : matte
+        const base = this.forwardWarp ? fwd : inv
+        const over = this.forwardWarp ? inv : fwd
+        const masked = cloneCanvas(over)
+        const mx = masked.getContext('2d')!
+        mx.globalCompositeOperation = 'destination-in'
+        mx.drawImage(effMatte, 0, 0)
+        const out = cloneCanvas(base)
+        out.getContext('2d')!.drawImage(masked, 0, 0)
+        return out
+      }
+    }
+    const wFwd = this.fwdWeight()
+    if (wFwd <= 0.001) return inv
+    if (wFwd >= 0.999) return fwd
+    const out = cloneCanvas(inv)
+    const x = out.getContext('2d')!
+    x.globalAlpha = wFwd
+    x.drawImage(fwd, 0, 0)
+    x.globalAlpha = 1
+    return out
+  }
+
+  /** Matte FG/BG del frame idx (media resolución, cacheado con techo). */
+  private matteOf(idx: number): HTMLCanvasElement | null {
+    const f = this.frames[idx]
+    if (!f) return null
+    const hit = this.matteCache.get(`m${idx}`)
+    if (hit) return hit
+    const [w, h] = dims(f.c)
+    const mw = Math.max(8, w >> 1), mh = Math.max(8, h >> 1)
+    const m = document.createElement('canvas')
+    m.width = mw; m.height = mh
+    const x = m.getContext('2d', { willReadFrequently: true })!
+    x.drawImage(f.c as CanvasImageSource, 0, 0, mw, mh)
+    if (this.fgbgMode === 2) {
+      // Alpha: el propio canal alfa es el matte (footage RGB+A, como Twixtor Pro)
+    } else {
+      // Luma: umbral = Source Split % con borde suave ±6 %
+      const d = x.getImageData(0, 0, mw, mh)
+      const thr = this.sourceSplit, e = 0.06
+      for (let i = 0; i < d.data.length; i += 4) {
+        const l = (d.data[i] * 0.2126 + d.data[i + 1] * 0.7152 + d.data[i + 2] * 0.0722) / 255
+        const a = Math.min(1, Math.max(0, (l - (thr - e)) / (2 * e)))
+        d.data[i] = 255; d.data[i + 1] = 255; d.data[i + 2] = 255
+        d.data[i + 3] = Math.round(a * 255)
+      }
+      x.putImageData(d, 0, 0)
+    }
+    if (this.matteCache.size > 600) this.matteCache.clear() // techo de memoria
+    this.matteCache.set(`m${idx}`, m)
+    return m
+  }
+
+  /** Matte del in-between: cruce suave de los mattes de A y B según frac. */
+  private matteBetween(pairIdx: number, frac: number): HTMLCanvasElement | null {
+    const mA = this.matteOf(pairIdx)
+    const mB = this.matteOf(pairIdx + 1)
+    if (!mA) return mB
+    if (!mB) return mA
+    const out = document.createElement('canvas')
+    out.width = mA.width; out.height = mA.height
+    const x = out.getContext('2d')!
+    x.globalAlpha = 1 - frac
+    x.drawImage(mA, 0, 0)
+    x.globalAlpha = frac
+    x.drawImage(mB, 0, 0)
+    x.globalAlpha = 1
+    return out
+  }
 
   /** RIFE: usa el caché del bake; si falta el punto pedido, nearest de la grilla. */
   private rifeBetween(i: number, frac: number, A: WorkFrame, B: WorkFrame): HTMLCanvasElement | null {
@@ -639,35 +802,50 @@ class TwixtorSessionImpl implements TwixtorSession {
       }
     } else if (this.backend === 'flow') {
       if (!this.flow) this.flow = new PairInterpolator(this.quality, this.workDim)
-      let lastPair = -1, cut = false
-      for (let n = 0; n < jobs.length; n++) {
+      const dual = this.dualWarpNeeded()
+      // agrupa por par: el flujo se estima UNA vez por par y dirección
+      const jobsByPair = new Map<number, { slot: number; frac: number }[]>()
+      for (const j of jobs) {
+        let l = jobsByPair.get(j.pair); if (!l) { l = []; jobsByPair.set(j.pair, l) }
+        l.push({ slot: j.slot, frac: j.frac })
+      }
+      let done = 0
+      for (const [pair, list] of jobsByPair) {
         if (opts.isCancelled?.() || this.disposed) return
-        const j = jobs[n]
-        if (j.pair !== lastPair) {
-          lastPair = j.pair
-          const A = this.frames[j.pair], B = this.frames[j.pair + 1]
-          cut = !!A && !!B && isSceneCut(A.luma, B.luma)
-          if (!cut && A && B) {
-            if (this.forwardWarp) this.flow.setPair(B.c, A.c)
-            else this.flow.setPair(A.c, B.c)
+        const A = this.frames[pair], B = this.frames[pair + 1]
+        if (!A || !B) { done += list.length; continue }
+        if (isSceneCut(A.luma, B.luma)) {
+          // En el corte: frame real, o cruce suave si Smart Blend (como Twixtor)
+          for (const e of list) {
+            this.outCache.set(e.slot, this.smartBlend
+              ? blendWeighted(A.c, B.c, e.frac, this.workDim)
+              : (e.frac < 0.5 ? A.c : B.c))
           }
-        }
-        const A = this.frames[j.pair], B = this.frames[j.pair + 1]
-        if (!A || !B) continue
-        let out: HTMLCanvasElement
-        if (cut) {
-          out = this.smartBlend
-            ? blendWeighted(A.c, B.c, j.frac, this.workDim)
-            : (j.frac < 0.5 ? A.c : B.c)
+          done += list.length
         } else {
-          out = this.forwardWarp ? this.flow!.synth(1 - j.frac) : this.flow!.synth(j.frac)
+          const flip = !dual && this.forwardWarp // Warping Forward puro
+          if (flip) this.flow.setPair(B.c, A.c)
+          else this.flow.setPair(A.c, B.c)
+          const base = new Map<number, HTMLCanvasElement>()
+          for (const e of list) base.set(e.slot, this.flow.synth(flip ? 1 - e.frac : e.frac))
+          let fwdFor: Map<number, HTMLCanvasElement> | null = null
+          if (dual) {
+            // Motion Weighted Blend / FG-BG: segunda dirección del warp
+            this.flow.setPair(B.c, A.c)
+            fwdFor = new Map<number, HTMLCanvasElement>()
+            for (const e of list) fwdFor.set(e.slot, this.flow.synth(1 - e.frac))
+          }
+          for (const e of list) {
+            const inv = base.get(e.slot)! // con dual, base SIEMPRE es Inverse
+            this.outCache.set(e.slot, fwdFor
+              ? this.combineWarps(inv, fwdFor.get(e.slot)!, pair, e.frac)
+              : inv)
+          }
+          done += list.length
         }
-        this.outCache.set(j.slot, out)
-        if (n % 8 === 0) {
-          report('synth', 0.45 + 0.5 * n / Math.max(1, jobs.length),
-            `Flujo óptico ${n}/${jobs.length}`)
-          await new Promise(r => setTimeout(r, 0))
-        }
+        report('synth', 0.45 + 0.5 * Math.min(1, done / Math.max(1, jobs.length)),
+          `Flujo óptico ${done}/${jobs.length}`)
+        await new Promise(r => setTimeout(r, 0))
       }
     }
 
@@ -749,8 +927,10 @@ function twixtorFxOf(clip: VideoClip): EffectInstance | null {
  *   - Frame Interp "Motion Weighted Blend" (default) → RIFE (PC) / flujo GPU
  *   - Frame Interp "Blend" / "Nearest" → esos backends, igual que Twixtor
  *   - Motion Vectors Sloppy/Best/Ultra → calidad (si el caller no pasa quality)
- *   - Shutter Angle, Image Prep, Smart Blend, Warping, Vector Detail → leídos
- *     directamente del efecto.
+ *   - Motion Sensitivity, Vector Detail → nivel y resolución del flujo
+ *   - Motion Weighted Blend + Warping → mezcla de warp dual (Inverse/Forward)
+ *   - Foreground/Background + Source Split → matte luma/alpha y composite
+ *   - Shutter Angle, Image Prep, Smart Blend → leídos directamente del efecto.
  */
 export async function buildTwixtorProSession(
   clip: VideoClip,
@@ -763,7 +943,14 @@ export async function buildTwixtorProSession(
   void sampleFps
   const fx = twixtorFxOf(clip)
   // calidad: la que pasa el caller; si no, la de Motion Vectors (como AE)
-  const q: InterpQuality = quality ?? ((['fast', 'fast', 'balanced', 'quality'] as const)[Math.round(fx?.params.vectors ?? 2)])
+  const order: InterpQuality[] = ['fast', 'balanced', 'quality']
+  let qi = Math.max(0, order.indexOf(quality ?? (['fast', 'fast', 'balanced', 'quality'] as const)[Math.round(fx?.params.vectors ?? 2)]))
+  // Motion Sensitivity (AE: bajo = menos píxeles moviéndose → menos warp;
+  // alto = tracking agresivo): < 40 baja un nivel, ≥ 85 sube uno.
+  const sens = Math.min(100, Math.max(0, fx ? (fx.params.motionSens ?? 70) : 70))
+  if (sens < 40) qi = Math.max(0, qi - 1)
+  else if (sens >= 85) qi = Math.min(2, qi + 1)
+  const q: InterpQuality = order[qi]
   const tier = TWIXTOR_TIERS[q]
   // backend: explícito en opts > Frame Interp del efecto > auto (rife/flow)
   let backend: TwixtorBackend
@@ -772,7 +959,8 @@ export async function buildTwixtorProSession(
     const fromInterp = backendFromFrameInterp(fx)
     backend = fromInterp ?? await autoBackend()
   }
-  const workDim = detailScale(fx)
+  // resolución de trabajo = Vector Detail × Motion Sensitivity (clamped)
+  const workDim = Math.min(2, Math.max(0.35, detailScale(fx) * sensitivityScale(fx)))
   const shutterDeg = opts.shutterDeg ?? (fx ? (fx.params.shutterAngle ?? 0) : 0)
 
   installTwixtorProHook()     // auto-instala (idempotente) — no requiere init externo
