@@ -214,10 +214,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'screen_distortion', name: 'CRT Screen Distortion', category: 'distortion',
-    description: 'Barrel curve + scanlines — old-screen feel.',
+    description: 'Barrel/pincushion lens distortion with animated scanlines and phosphor glow for authentic CRT monitor emulation.',
     params: [
-      { key: 'curve', label: 'Curve', min: 0, max: 1, step: 0.01, default: 0.3, uniform: 'curve' },
-      { key: 'scanlines', label: 'Scanlines', min: 0, max: 1, step: 0.01, default: 0.35, uniform: 'scanlines' },
+      { key: 'curve', label: 'Barrel Distortion', min: -1, max: 1, step: 0.01, default: 0.15, uniform: 'curve' },
+      { key: 'scanlines', label: 'Scanline Intensity', min: 0, max: 1, step: 0.01, default: 0.25, uniform: 'scanlines' },
     ],
   },
 

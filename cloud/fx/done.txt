@@ -75,3 +75,5 @@ light_leak
 vignette
 rgb_split
 chromatic_aberration
+glitch
+wave_distortion
