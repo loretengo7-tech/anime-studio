@@ -583,8 +583,8 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'hue_shift', name: 'Hue Rotate', category: 'color',
-    description: 'Rotate all hues by degrees.',
-    params: [{ key: 'degrees', label: 'Degrees', min: -180, max: 180, step: 1, default: 0, uniform: 'hueDegrees' }],
+    description: 'Rotates the hue of all colors by the specified angle, matching After Effects Hue/Saturation Master Hue parameter.',
+    params: [{ key: 'degrees', label: 'Master Hue', min: -180, max: 180, step: 0.1, default: 0, uniform: 'hueDegrees' }],
   },
   {
     type: 'color_balance', name: 'Color Balance', category: 'color',
