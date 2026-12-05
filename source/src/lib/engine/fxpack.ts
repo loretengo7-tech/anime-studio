@@ -530,12 +530,24 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_pixel_sort', name: 'Pixel Sort Glitch', category: 'stylize',
       description: 'Streaks bright pixels down the frame like a pixel-sorting glitch.',
-      params: [P('amount', 'Amount', 0, 1, 0.01, 0.7), P('threshold', 'Threshold', 0, 1, 0.01, 0.6), P('length', 'Length', 0, 0.5, 0.005, 0.15), P('angle', 'Angle', 0, 360, 1, 90)],
+      params: [P('amount', 'Amount', 0, 1, 0.01, 0.7), P('threshold', 'Threshold', 0, 1, 0.01, 0.6), P('length', 'Length', 0, 0.5, 0.005, 0.15), P('angle', 'Angle', 0, 360, 1, 90), P('jitter', 'Jitter', 0, 1, 0.01, 0), P('mode', 'Mode', 0, 3, 1, 0)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_threshold, u_p_length, u_p_angle;
-      void main(){ vec4 c=T(u_orig,v_uv); vec2 dir=vec2(cos(radians(u_p_angle)),-sin(radians(u_p_angle)))*u_p_length; vec3 best=c.rgb; float bl=luma(c.rgb);
-      for(int i=1;i<=16;i++){ vec3 s=T(u_orig,v_uv-dir*float(i)/16.0).rgb; float l=luma(s); if(l>u_p_threshold && l>bl){ best=s; bl=l; } }
-      gl_FragColor=vec4(mix(c.rgb,best,u_p_amount),c.a); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_threshold, u_p_length, u_p_angle, u_p_jitter, u_p_mode;
+      void main(){ vec4 c=T(u_orig,v_uv); vec3 col=c.rgb; float a=c.a;
+        vec3 lin=col*col; float lum=dot(lin,vec3(0.2126,0.7152,0.0722));
+        float ang=radians(u_p_angle); vec2 dir=vec2(cos(ang),sin(ang))*u_p_length;
+        float jitterHash=hash(v_uv*123.456); vec2 jitterOffset=(vec2(jitterHash,hash(v_uv*789.123))-0.5)*u_p_jitter*u_p_length*0.1;
+        vec3 best=col; float bestLum=lum; bool dark=u_p_mode>0.5&&u_p_mode<1.5; bool avg=u_p_mode>1.5&&u_p_mode<2.5; bool rnd=u_p_mode>2.5;
+        vec3 accCol=vec3(0.0); int count=0;
+        for(int i=1;i<=32;i++){ float t=float(i)/32.0; vec2 suv=v_uv-dir*t+jitterOffset;
+          vec3 s=T(u_orig,suv).rgb; vec3 sLin=s*s; float l=dot(sLin,vec3(0.2126,0.7152,0.0722));
+          float thresh=smoothstep(u_p_threshold-0.02,u_p_threshold+0.02,l);
+          if(dark){ if(l<bestLum&&thresh>0.5){ best=s; bestLum=l; } }
+          else if(avg){ if(l>u_p_threshold){ accCol+=s; count++; } }
+          else if(rnd){ if(l>u_p_threshold&&hash(vec2(float(i),jitterHash))>0.5){ best=s; bestLum=l; } }
+          else{ if(l>bestLum&&thresh>0.5){ best=s; bestLum=l; } } }
+        if(avg&&count>0){ best=accCol/float(count); }
+        gl_FragColor=vec4(mix(col,best,u_p_amount),a); }` }],
   },
   {
     def: {

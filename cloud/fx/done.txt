@@ -14,3 +14,6 @@ sx_glitch
 sx_vhs
 sx_focus_lines
 sx_impact_frame
+sx_rgb_shake
+sx_cel_shade
+sx_manga_tone
