@@ -224,8 +224,12 @@ export const EFFECT_DEFS: EffectDef[] = [
   // ------------------------------------------------ Color
   {
     type: 'exposure', name: 'Exposure', category: 'color',
-    description: 'Photographic exposure in stops.',
-    params: [{ key: 'stops', label: 'Stops', min: -3, max: 3, step: 0.05, default: 0, uniform: 'stops' }],
+    description: 'Photographic exposure in stops with offset and gamma correction (matches After Effects Exposure effect).',
+    params: [
+      { key: 'stops', label: 'Exposure', min: -10, max: 10, step: 0.01, default: 0, uniform: 'stops' },
+      { key: 'offset', label: 'Offset', min: -10, max: 10, step: 0.01, default: 0, uniform: 'offset' },
+      { key: 'gamma', label: 'Gamma Correction', min: 0.01, max: 10, step: 0.01, default: 1, uniform: 'gamma' },
+    ],
   },
   {
     type: 'contrast', name: 'Contrast', category: 'color',
