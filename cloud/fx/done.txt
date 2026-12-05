@@ -72,3 +72,4 @@ glow
 aura
 lens_flare
 light_leak
+vignette

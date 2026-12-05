@@ -181,10 +181,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   // ------------------------------------------------ Distortion
   {
     type: 'rgb_split', name: 'RGB Split', category: 'distortion',
-    description: 'Channel separation — classic AMV glitch accent.',
+    description: 'Splits RGB channels by distance and angle for glitch/3D anaglyph looks.',
     params: [
-      { key: 'amount', label: 'Amount (px)', min: 0, max: 40, step: 0.5, default: 6, uniform: 'amount' },
-      { key: 'angle', label: 'Angle (deg)', min: 0, max: 360, step: 1, default: 0, uniform: 'angle' },
+      { key: 'amount', label: 'Distance (px)', min: 0, max: 200, step: 0.5, default: 15, uniform: 'amount' },
+      { key: 'angle', label: 'Angle (°)', min: 0, max: 360, step: 1, default: 0, uniform: 'angle' },
     ],
   },
   {
