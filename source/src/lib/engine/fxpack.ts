@@ -878,47 +878,61 @@ const EFFECTS: PackEffect[] = [
       { fs: BLUR, scale: 0.5, dir: [0, 1], radius: p => p.smooth ?? 2 },
       { input: 'orig', aux: 5, radius: p => p.edgeR ?? 10, fs: HEAD + `uniform float u_p_choke, u_p_feather, u_p_keyMode, u_p_keyAssist, u_p_despill, u_p_decontam, u_p_invert, u_p_view;
       vec2 cbcr(vec3 c) { return vec2(-0.1687*c.r - 0.3313*c.g + 0.5*c.b, 0.5*c.r - 0.4187*c.g - 0.0813*c.b); }
+      vec3 toLin(vec3 c) { return pow(c, vec3(2.2)); }
+      vec3 toSrgb(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0/2.2)); }
       void main(){
         vec4 c = T(u_orig, v_uv);
         float m = T(u_aux, v_uv).r;
         float a = smoothstep(u_p_choke - u_p_feather, u_p_choke + u_p_feather, m);
-        // local background colour: ring samples where the matte says "background"
         vec2 px = 1.0 / u_res;
         vec3 bg = vec3(0.0); float bw = 0.0;
-        for (int i = 0; i < 16; i++) {
-          float ang = float(i) * 0.3927;
-          for (int r = 1; r <= 2; r++) {
-            vec2 o = vec2(cos(ang), sin(ang)) * u_radius * float(r) * 0.5 * px;
+        const float golden = 2.39996323;
+        for (int i = 0; i < 24; i++) {
+          float ang = float(i) * golden;
+          for (int r = 1; r <= 3; r++) {
+            float jitter = fract(sin(v_uv.x * 12.9898 + v_uv.y * 78.233 + float(i)*0.1) * 43758.5453) * 0.05;
+            vec2 o = vec2(cos(ang + jitter), sin(ang + jitter)) * u_radius * float(r) * 0.333 * px;
             float mm = T(u_aux, v_uv + o).r;
             float w = 1.0 - smoothstep(0.05, 0.3, mm);
-            bg += T(u_orig, v_uv + o).rgb * w; bw += w;
+            vec3 sc = T(u_orig, v_uv + o).rgb;
+            bg += toLin(sc) * w; bw += w;
           }
         }
         bool hasBg = bw > 0.5;
-        bg = hasBg ? bg / bw : vec3(0.0);
-        // screen key colour: auto = local background, or a pure green/blue screen
+        bg = hasBg ? toSrgb(bg / bw) : vec3(0.0);
         vec3 key = u_p_keyMode < 1.5 ? bg : u_p_keyMode < 2.5 ? vec3(0.1, 0.75, 0.2) : vec3(0.1, 0.25, 0.85);
         bool keyOn = u_p_keyMode > 0.5 && (u_p_keyMode > 1.5 || hasBg);
         if (keyOn) {
-          // chroma distance in CbCr (like a colour keyer); only trust saturated keys
-          vec2 kc = cbcr(key); float ks = length(kc);
+          vec3 keyLin = toLin(key);
+          vec3 cLin = toLin(c.rgb);
+          vec2 kc = cbcr(keyLin); float ks = length(kc);
           if (ks > 0.06) {
-            float d = length(cbcr(c.rgb) - kc) / ks;
+            vec2 cc = cbcr(cLin);
+            float d = length(cc - kc) / ks;
             float km = smoothstep(0.25, 0.75, d);
             a = mix(a, a * km, u_p_keyAssist);
           }
         }
         vec3 col = c.rgb;
-        // edge colour decontamination: remove the background that bled into soft edges
+        vec3 colLin = toLin(col);
         if (hasBg && a > 0.02 && a < 0.98) {
-          vec3 un = (col - (1.0 - a) * bg) / max(a, 0.05);
-          col = mix(col, clamp(un, 0.0, 1.0), u_p_decontam);
+          vec3 bgLin = toLin(bg);
+          vec3 unLin = (colLin - (1.0 - a) * bgLin) / max(a, 0.01);
+          vec3 un = toSrgb(clamp(unLin, 0.0, 1.0));
+          col = mix(col, un, u_p_decontam);
+          colLin = toLin(col);
         }
-        // spill suppression toward the dominant screen channel
         vec3 sk = keyOn ? key : bg;
+        vec3 skLin = toLin(sk);
         if (u_p_despill > 0.0 && (keyOn || hasBg)) {
-          if (sk.g > sk.r && sk.g > sk.b) { float lim = max(col.r, col.b) * 0.5 + (col.r + col.b) * 0.25; col.g = mix(col.g, min(col.g, lim), u_p_despill); }
-          else if (sk.b > sk.r && sk.b > sk.g) { float lim = max(col.r, col.g) * 0.5 + (col.r + col.g) * 0.25; col.b = mix(col.b, min(col.b, lim), u_p_despill); }
+          if (skLin.g > skLin.r && skLin.g > skLin.b) {
+            float lim = max(colLin.r, colLin.b) * 0.5 + (colLin.r + colLin.b) * 0.25;
+            colLin.g = mix(colLin.g, min(colLin.g, lim), u_p_despill);
+          } else if (skLin.b > skLin.r && skLin.b > skLin.g) {
+            float lim = max(colLin.r, colLin.g) * 0.5 + (colLin.r + colLin.g) * 0.25;
+            colLin.b = mix(colLin.b, min(colLin.b, lim), u_p_despill);
+          }
+          col = toSrgb(colLin);
         }
         if (u_p_invert > 0.5) a = 1.0 - a;
         if (u_p_view > 1.5) { gl_FragColor = vec4(a > 0.98 ? vec3(1.0) : a < 0.02 ? vec3(0.0) : vec3(0.15, 0.55, 1.0) * (0.4 + 0.6 * a), 1.0); return; }

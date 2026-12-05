@@ -26,3 +26,9 @@ sx_enhance
 sx_ink
 sx_speed_burst
 sx_bcc_wave
+sx_lens_blur
+sx_s_blur
+sx_blur_mocurves
+sx_ai_matte
+sx_char_recolor
+sx_cutout
