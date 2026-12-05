@@ -546,11 +546,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'camera_shake', name: 'Camera Shake', category: 'time',
-    description: 'Procedural handheld/impact camera jitter.',
+    description: 'Procedural handheld/impact camera jitter — matches After Effects Wiggle expression behavior.',
     params: [
-      { key: 'intensity', label: 'Intensity (px)', min: 0, max: 40, step: 0.5, default: 8, uniform: 'shakeIntensity' },
-      { key: 'frequency', label: 'Frequency', min: 1, max: 40, step: 0.5, default: 12, uniform: 'shakeFreq' },
-      { key: 'rotation', label: 'Rotation Jitter (deg)', min: 0, max: 8, step: 0.1, default: 0.8, uniform: 'shakeRot' },
+      { key: 'intensity', label: 'Position Amount (px)', min: 0, max: 100, step: 0.5, default: 15, uniform: 'shakeIntensity' },
+      { key: 'frequency', label: 'Frequency (wiggles/sec)', min: 0.1, max: 20, step: 0.1, default: 2, uniform: 'shakeFreq' },
+      { key: 'rotation', label: 'Rotation Amount (deg)', min: 0, max: 30, step: 0.1, default: 2, uniform: 'shakeRot' },
     ],
   },
 
