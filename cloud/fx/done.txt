@@ -57,3 +57,4 @@ pro_tilt_shift
 gaussian_blur
 mirror
 tile
+twixtor

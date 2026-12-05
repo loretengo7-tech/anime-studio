@@ -44,11 +44,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'motion_tile', name: 'Motion Tile', category: 'perspective',
-    description: 'Extends the layer past its edges with mirrored/repeated copies, so shakes, zoom-outs and rotations never show black borders (like AE Motion Tile).',
+    description: 'Extends the layer past its edges with mirrored/repeated copies, so shakes, zoom-outs and rotations never show black borders (matches AE Motion Tile).',
     params: [
-      { key: 'output', label: 'Output Width/Height %', min: 100, max: 400, step: 1, default: 300, uniform: 'output' },
-      { key: 'tileW', label: 'Tile Width %', min: 10, max: 200, step: 1, default: 100, uniform: 'tileW' },
-      { key: 'mirror', label: 'Mirror Edges (0/1)', min: 0, max: 1, step: 1, default: 1, uniform: 'mirror' },
+      { key: 'output', label: 'Output Width/Height (%)', min: 100, max: 1000, step: 1, default: 300, uniform: 'output' },
+      { key: 'tileW', label: 'Tile Width/Height (%)', min: 1, max: 1000, step: 1, default: 100, uniform: 'tileW' },
+      { key: 'mirror', label: 'Mirror Edges', min: 0, max: 1, step: 1, default: 1, uniform: 'mirror', kind: 'toggle' },
     ],
   },
   {
