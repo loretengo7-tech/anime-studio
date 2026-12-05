@@ -39,3 +39,6 @@ pro_bcc_camera_shake
 pro_s_glow
 pro_bcc_glow
 pro_s_lensflare
+pro_s_rays
+pro_s_lightleak
+pro_s_filmeffect

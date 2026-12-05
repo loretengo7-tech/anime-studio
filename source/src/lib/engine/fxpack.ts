@@ -1118,10 +1118,13 @@ EFFECTS.push(
       { fs: BLUR, scale: 0.25, dir: [1, 0], radius: p => (p.width ?? 0.3) * (p.wx ?? 1) * 80 },
       { fs: BLUR, scale: 0.25, dir: [0, 1], radius: p => (p.width ?? 0.3) * (p.wy ?? 1) * 80 },
       { input: 2, aux: 4, fs: HEAD + `uniform float u_p_bright, u_p_hue, u_p_sat, u_p_fromSrc, u_p_combine, u_p_only;
-        void main(){ vec4 o=T(u_orig,v_uv); vec3 g=(T(u_tex,v_uv).rgb*0.55+T(u_aux,v_uv).rgb*0.9)*u_p_bright;
-          vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); vec3 mono=vec3(luma(g))*tint; g=mix(mono*1.2,g*mix(vec3(1.0),tint,u_p_sat),u_p_fromSrc);
-          vec3 base=u_p_only>0.5?vec3(0.0):o.rgb; vec3 r=u_p_combine>0.5?base+g:1.0-(1.0-base)*(1.0-clamp(g,0.0,1.0));
-          gl_FragColor=vec4(clamp(r,0.0,1.0), max(o.a, clamp(luma(g),0.0,1.0))); }` },
+        void main(){ vec4 o=T(u_orig,v_uv); vec3 t=T(u_tex,v_uv).rgb, a=T(u_aux,v_uv).rgb; vec3 g=(t*0.55+a*0.9)*u_p_bright;
+          g=pow(g,vec3(2.2)); vec3 base=pow(o.rgb,vec3(2.2)); vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0));
+          vec3 mono=vec3(luma(g))*tint; vec3 tinted=g*mix(vec3(1.0),tint,u_p_sat); g=mix(mono*1.2,tinted,u_p_fromSrc);
+          vec3 b=u_p_only>0.5?vec3(0.0):base; vec3 r=u_p_combine>0.5?b+g:1.0-(1.0-b)*(1.0-clamp(g,0.0,1.0));
+          r=pow(clamp(r,0.0,1.0),vec3(1.0/2.2)); float ga=clamp(luma(g),0.0,1.0); float oa=max(o.a,ga);
+          float d=(fract(sin(dot(v_uv.xy,vec2(12.9898,78.233)))*43758.5453)-0.5)/255.0; r+=d;
+          gl_FragColor=vec4(clamp(r,0.0,1.0),oa); }` },
     ] },
   { def: { type: 'pro_bcc_glow', name: 'BCC Glow', category: 'lighting', heavy: true, description: 'BCC Glow: threshold glow with radius, intensity, colour, aspect and blend mode.',
       params: [P('thr', 'Glow Threshold', 0, 1, 0.01, 0.5), P('gamma', 'Threshold Softness', 0.1, 4, 0.01, 1), P('radius', 'Glow Radius', 0, 120, 0.5, 20), P('aspect', 'Aspect Ratio', 0.1, 4, 0.01, 1),
