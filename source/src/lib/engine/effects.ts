@@ -27,7 +27,7 @@ export const EFFECT_DEFS: EffectDef[] = [
     ],
   },
   {
-    type: 'twixtor', name: 'Twixtor (Time Warp)', category: 'time',
+    type: 'twixtor', name: 'Twixtor Pro', category: 'time',
     description: 'Twixtor-style retiming: Speed % or Frame Num (keyframable), frame interpolation and motion-vector quality. Best/Ultra build optical-flow in-between frames for smooth slow motion.',
     params: [
       { key: 'inputFps', label: 'Input: Frame Rate (0 = auto)', min: 0, max: 240, step: 0.001, default: 0, uniform: 'tw' },
