@@ -119,3 +119,4 @@ camera_shake
 soft_bloom
 godrays
 rim_light
+hue_shift

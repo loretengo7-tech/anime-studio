@@ -588,11 +588,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'color_balance', name: 'Color Balance', category: 'color',
-    description: 'Per-channel offset — broadcast-style balance.',
+    description: 'Adjusts the color balance of midtones by adding red, green, or blue. Matches After Effects Color Balance Midtone Balance parameters (−100 to 100).',
     params: [
-      { key: 'red', label: 'Red', min: -0.5, max: 0.5, step: 0.01, default: 0, uniform: 'cbR' },
-      { key: 'green', label: 'Green', min: -0.5, max: 0.5, step: 0.01, default: 0, uniform: 'cbG' },
-      { key: 'blue', label: 'Blue', min: -0.5, max: 0.5, step: 0.01, default: 0, uniform: 'cbB' },
+      { key: 'red', label: 'Red Balance', min: -1.0, max: 1.0, step: 0.01, default: 0, uniform: 'cbR' },
+      { key: 'green', label: 'Green Balance', min: -1.0, max: 1.0, step: 0.01, default: 0, uniform: 'cbG' },
+      { key: 'blue', label: 'Blue Balance', min: -1.0, max: 1.0, step: 0.01, default: 0, uniform: 'cbB' },
     ],
   },
   {
