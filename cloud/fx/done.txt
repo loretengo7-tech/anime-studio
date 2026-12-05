@@ -88,3 +88,4 @@ vibrance
 speed_lines
 impact_flash
 energy_burst
+lightning

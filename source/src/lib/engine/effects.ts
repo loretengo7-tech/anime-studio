@@ -317,10 +317,10 @@ export const EFFECT_DEFS: EffectDef[] = [
     type: 'particles', name: 'Particles', category: 'anime',
     description: 'Floating ember/dust particles (procedural, GPU).',
     params: [
-      { key: 'density', label: 'Density', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'density' },
-      { key: 'size', label: 'Size', min: 0.5, max: 8, step: 0.1, default: 2, uniform: 'size' },
-      { key: 'speed', label: 'Rise Speed', min: 0, max: 4, step: 0.05, default: 0.6, uniform: 'speed' },
-      { key: 'hue', label: 'Hue (deg)', min: 0, max: 360, step: 1, default: 35, uniform: 'hue' },
+      { key: 'density', label: 'Birth Rate', min: 0, max: 100, step: 1, default: 30, uniform: 'density' },
+      { key: 'size', label: 'Particle Size', min: 0.1, max: 50, step: 0.1, default: 5, uniform: 'size' },
+      { key: 'speed', label: 'Velocity', min: 0, max: 50, step: 0.1, default: 10, uniform: 'speed' },
+      { key: 'hue', label: 'Color Hue', min: 0, max: 360, step: 1, default: 35, uniform: 'hue' },
     ],
   },
   {
