@@ -306,11 +306,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'lightning', name: 'Lightning Arcs', category: 'anime',
-    description: 'Procedural lightning bolt overlays.',
+    description: 'Procedural lightning bolts with branching, intensity, and animation speed.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 1, step: 0.01, default: 0.6, uniform: 'intensity' },
-      { key: 'boltCount', label: 'Bolt Count', min: 1, max: 8, step: 1, default: 3, uniform: 'boltCount' },
-      { key: 'speed', label: 'Flicker Speed', min: 0.5, max: 20, step: 0.5, default: 8, uniform: 'speed' },
+      { key: 'intensity', label: 'Intensity', min: 0, max: 1, step: 0.01, default: 1, uniform: 'intensity' },
+      { key: 'boltCount', label: 'Branches', min: 1, max: 20, step: 1, default: 3, uniform: 'boltCount' },
+      { key: 'speed', label: 'Speed', min: 0, max: 10, step: 0.1, default: 2, uniform: 'speed' },
     ],
   },
   {

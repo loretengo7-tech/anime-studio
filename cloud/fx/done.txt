@@ -87,3 +87,4 @@ lift_gamma_gain
 vibrance
 speed_lines
 impact_flash
+energy_burst
