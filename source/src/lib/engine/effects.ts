@@ -28,16 +28,16 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'twixtor', name: 'Twixtor (Time Warp)', category: 'time',
-    description: 'Twixtor-style retiming: Speed % or Frame Num (keyframable), frame interpolation and motion-vector quality. Best/Ultra build optical-flow in-between frames for smooth slow motion.',
+    description: 'Time Warp retiming with frame interpolation (Frame Mix, Pixel Motion) and motion vector quality. Matches AE Time Warp: Speed %, Frame Number, Source Frame Rate, Vector Detail, Warping.',
     params: [
-      { key: 'inputFps', label: 'Input: Frame Rate (0 = auto)', min: 0, max: 240, step: 0.001, default: 0, uniform: 'tw' },
-      { key: 'mode', label: 'Time Remap Mode', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', choices: ['Speed', 'Frame Num'] },
-      { key: 'speed', label: 'Speed %', min: -400, max: 1000, step: 0.1, default: 100, uniform: 'tw' },
-      { key: 'frameNum', label: 'Frame Num', min: 0, max: 100000, step: 0.01, default: 0, uniform: 'tw' },
-      { key: 'interp', label: 'Frame Interp', min: 0, max: 2, step: 1, default: 2, uniform: 'tw', choices: ['Nearest', 'Blend', 'Motion Weighted Blend'] },
-      { key: 'vectors', label: 'Motion Vectors', min: 0, max: 3, step: 1, default: 2, uniform: 'tw', choices: ['No Motion Vectors', 'Sloppy', 'Best', 'Ultra'] },
-      { key: 'imagePrep', label: 'Image Prep', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', choices: ['None', 'Contrast/Edge Enhance'] },
-      { key: 'vectorDetail', label: 'Vector Detail', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'tw' },
+      { key: 'inputFps', label: 'Source Frame Rate (0 = Auto)', min: 0, max: 999, step: 1, default: 0, uniform: 'tw' },
+      { key: 'mode', label: 'Remap Method', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', choices: ['Speed %', 'Frame Number'] },
+      { key: 'speed', label: 'Speed (%)', min: 0, max: 10000, step: 0.1, default: 100, uniform: 'tw' },
+      { key: 'frameNum', label: 'Frame Number', min: 0, max: 1000000, step: 0.01, default: 0, uniform: 'tw' },
+      { key: 'interp', label: 'Frame Interpolation', min: 0, max: 2, step: 1, default: 1, uniform: 'tw', choices: ['Frame Mix', 'Pixel Motion', 'Pixel Motion (Best)'] },
+      { key: 'vectors', label: 'Motion Vector Quality', min: 0, max: 3, step: 1, default: 2, uniform: 'tw', choices: ['Draft', 'Good', 'Best', 'Ultra'] },
+      { key: 'imagePrep', label: 'Image Preprocess', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', choices: ['None', 'Enhance Edges'] },
+      { key: 'vectorDetail', label: 'Vector Detail', min: 0, max: 100, step: 1, default: 20, uniform: 'tw' },
       { key: 'smartBlend', label: 'Smart Blend', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', kind: 'toggle' },
       { key: 'warping', label: 'Warping', min: 0, max: 1, step: 1, default: 0, uniform: 'tw', choices: ['Inverse', 'Forward'] },
     ],
@@ -86,7 +86,6 @@ export const EFFECT_DEFS: EffectDef[] = [
       { key: 'width', label: 'Focus Width', min: 0, max: 0.4, step: 0.01, default: 0.12, uniform: 'width' },
     ],
   },
-
   // ------------------------------------------------ Motion
   {
     type: 'directional_blur', name: 'Directional Blur', category: 'motion', heavy: true,
