@@ -97,3 +97,6 @@ reverb
 compressor
 bulge
 twirl
+ripple
+fisheye
+kaleido

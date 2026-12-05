@@ -409,10 +409,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'tilt_2d', name: '2D Tilt (Fake 3D)', category: 'perspective',
-    description: 'Horizontal/vertical shear — parallax tilt feel.',
+    description: 'Simulates 3D layer tilt via horizontal/vertical shear — parallax perspective without 3D renderer.',
     params: [
-      { key: 'shearX', label: 'Shear X', min: -1, max: 1, step: 0.01, default: 0.2, uniform: 'tiltX' },
-      { key: 'shearY', label: 'Shear Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'tiltY' },
+      { key: 'shearX', label: 'Tilt X', min: -1, max: 1, step: 0.01, default: 0.2, uniform: 'tiltX' },
+      { key: 'shearY', label: 'Tilt Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'tiltY' },
     ],
   },
   {
