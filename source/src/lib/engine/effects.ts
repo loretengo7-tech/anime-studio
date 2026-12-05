@@ -486,11 +486,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'starfield', name: 'Starfield', category: 'generate',
-    description: 'Drifting star specks — night sky feel.',
+    description: 'Procedural starfield with drifting and twinkling stars.',
     params: [
-      { key: 'density', label: 'Density', min: 0, max: 1, step: 0.01, default: 0.3, uniform: 'starDensity' },
-      { key: 'speed', label: 'Drift Speed', min: 0, max: 4, step: 0.05, default: 0.3, uniform: 'starSpeed' },
-      { key: 'twinkle', label: 'Twinkle', min: 0, max: 3, step: 0.05, default: 1, uniform: 'starTwinkle' },
+      { key: 'density', label: 'Density', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'starDensity' },
+      { key: 'speed', label: 'Speed', min: 0, max: 5, step: 0.1, default: 0.5, uniform: 'starSpeed' },
+      { key: 'twinkle', label: 'Twinkle', min: 0, max: 5, step: 0.1, default: 0.5, uniform: 'starTwinkle' },
     ],
   },
   {
@@ -530,7 +530,6 @@ export const EFFECT_DEFS: EffectDef[] = [
       { key: 'glow', label: 'Scan Glow', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'gridGlow' },
     ],
   },
-
   // ------------------------------------------------ Time
   {
     type: 'motion_echo', name: 'Motion Echo', category: 'time', heavy: true,
