@@ -84,3 +84,6 @@ saturation
 temperature
 tint
 lift_gamma_gain
+vibrance
+speed_lines
+impact_flash

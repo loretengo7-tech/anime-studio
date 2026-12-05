@@ -291,11 +291,17 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'energy_burst', name: 'Energy Burst', category: 'anime',
-    description: 'Radiating energy shockwave rings.',
+    description: 'Radiating energy shockwave rings with center control, ring count, width, softness, and glow.',
     params: [
-      { key: 'progress', label: 'Progress', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'progress' },
-      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 1, uniform: 'intensity' },
-      { key: 'hue', label: 'Hue (deg)', min: 0, max: 360, step: 1, default: 190, uniform: 'hue' },
+      { key: 'progress', label: 'Progress', min: 0, max: 1, step: 0.01, default: 0, uniform: 'progress' },
+      { key: 'intensity', label: 'Strength', min: 0, max: 10, step: 0.01, default: 1, uniform: 'intensity' },
+      { key: 'hue', label: 'Hue', min: 0, max: 360, step: 1, default: 200, uniform: 'hue' },
+      { key: 'centerX', label: 'Center X', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'centerX' },
+      { key: 'centerY', label: 'Center Y', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'centerY' },
+      { key: 'rings', label: 'Ring Count', min: 1, max: 20, step: 1, default: 5, uniform: 'rings' },
+      { key: 'ringWidth', label: 'Ring Width', min: 0, max: 1, step: 0.01, default: 0.1, uniform: 'ringWidth' },
+      { key: 'softness', label: 'Softness', min: 0, max: 1, step: 0.01, default: 0.3, uniform: 'softness' },
+      { key: 'glow', label: 'Glow', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'glow' },
     ],
   },
   {
