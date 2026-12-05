@@ -233,8 +233,8 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'contrast', name: 'Contrast', category: 'color',
-    description: 'Tonal contrast around mid grey.',
-    params: [{ key: 'amount', label: 'Amount', min: -1, max: 1, step: 0.01, default: 0, uniform: 'amount' }],
+    description: 'Adjusts the contrast of the layer. Positive values increase contrast; negative values decrease contrast. The contrast is adjusted around the midpoint of the tonal range.',
+    params: [{ key: 'amount', label: 'Contrast', min: -100, max: 100, step: 1, default: 0, uniform: 'amount' }],
   },
   {
     type: 'saturation', name: 'Saturation', category: 'color',
