@@ -73,3 +73,5 @@ aura
 lens_flare
 light_leak
 vignette
+rgb_split
+chromatic_aberration

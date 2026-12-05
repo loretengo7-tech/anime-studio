@@ -196,11 +196,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'glitch', name: 'Glitch', category: 'distortion',
-    description: 'Block displacement, scanline tearing and noise.',
+    description: 'Digital glitch with block displacement, scanline tears, RGB shifts and noise.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.35, uniform: 'amount' },
-      { key: 'speed', label: 'Speed', min: 0.1, max: 20, step: 0.1, default: 6, uniform: 'speed' },
-      { key: 'blockSize', label: 'Block Size (px)', min: 4, max: 120, step: 2, default: 24, uniform: 'blockSize' },
+      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.2, uniform: 'amount' },
+      { key: 'speed', label: 'Speed (Hz)', min: 0, max: 30, step: 0.1, default: 10, uniform: 'speed' },
+      { key: 'blockSize', label: 'Block Size (px)', min: 2, max: 64, step: 1, default: 16, uniform: 'blockSize' },
     ],
   },
   {
