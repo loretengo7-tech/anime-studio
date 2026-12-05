@@ -583,7 +583,7 @@ function TwixtorVectors({ clip, fx }: { clip: Clip; fx: EffectInstance }) {
   const vec = Math.round(fx.params.vectors ?? 2)
   if (vec === 0) return null
   const run = async () => {
-    const { buildInterpSession } = await import('@/lib/engine/interpolation')
+    const { buildTwixtorProSession } = await import('@/lib/engine/twixtorPro')
     const { clipSourceTime } = await import('@/lib/engine/speed')
     const quality = (['fast', 'fast', 'balanced', 'quality'] as const)[vec]
     // footage layer → its own frames; pre-comp layer → every footage layer inside it (Flowframes workflow)
@@ -603,7 +603,7 @@ function TwixtorVectors({ clip, fx }: { clip: Clip; fx: EffectInstance }) {
       for (let i = 0; i < targets.length; i++) {
         const { c, fps } = targets[i]
         const used = c === clip ? Math.max(0.1, Math.abs(clipSourceTime(c, c.duration) - clipSourceTime(c, 0)) + 0.1) : Math.max(0.1, c.duration * (c.speed || 1) + 0.1)
-        await buildInterpSession(c, used, fps, p => setMsg(`${targets.length > 1 ? `${i + 1}/${targets.length} · ` : ''}${Math.round(p.progress * 100)}% ${p.message}`), quality)
+        await buildTwixtorProSession(c, used, fps, p => setMsg(`${targets.length > 1 ? `${i + 1}/${targets.length} · ` : ''}${Math.round(p.progress * 100)}% ${p.message}`), quality)
       }
       setMsg('Vectores listos: el slow-mo ya genera cuadros intermedios')
     } catch (e) { setMsg('Error: ' + (e instanceof Error ? e.message : String(e))) }

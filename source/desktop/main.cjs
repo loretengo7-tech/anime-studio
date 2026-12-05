@@ -654,3 +654,5 @@ function serveApp(req) {
 }
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+// TWIXTOR PRO: canal RIFE neuronal para el efecto Twixtor (aditivo)
+require('./twixtor-rife-main.cjs').register({ aiTools, runTool })
