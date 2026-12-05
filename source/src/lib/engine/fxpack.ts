@@ -631,14 +631,37 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_ink', name: 'Ink Sketch', category: 'anime',
       description: 'Turns footage into inked line art over paper, or adds ink lines on top.',
-      params: [P('lines', 'Line Strength', 0, 3, 0.05, 1.2), P('paper', 'Paper Mix', 0, 1, 0.01, 0.6), P('width', 'Line Width', 0.5, 4, 0.1, 1.2)],
+      params: [P('lines', 'Line Strength', 0, 3, 0.05, 1.2), P('paper', 'Paper Mix', 0, 1, 0.01, 0.6), P('width', 'Line Width', 0.5, 4, 0.1, 1.2), P('invert', 'Invert Lines', 0, 1, 1, 0), P('blend', 'Blend with Original', 0, 1, 0.01, 0), P('softness', 'Line Softness', 0, 1, 0.01, 0.15)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_lines, u_p_paper, u_p_width;
-      void main(){ vec2 px=u_p_width/u_res; vec4 c=T(u_orig,v_uv);
-      float gx=luma(T(u_orig,v_uv+vec2(px.x,0.0)).rgb)-luma(T(u_orig,v_uv-vec2(px.x,0.0)).rgb);
-      float gy=luma(T(u_orig,v_uv+vec2(0.0,px.y)).rgb)-luma(T(u_orig,v_uv-vec2(0.0,px.y)).rgb);
-      float e=clamp(length(vec2(gx,gy))*u_p_lines*3.0,0.0,1.0); vec3 paper=mix(c.rgb,vec3(0.96,0.94,0.9),u_p_paper);
-      gl_FragColor=vec4(mix(paper,vec3(0.05),e),c.a); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_lines, u_p_paper, u_p_width, u_p_invert, u_p_blend, u_p_softness;
+      float luma3(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+      void main(){
+        vec4 c0 = T(u_orig, v_uv);
+        vec3 c_lin = c0.rgb * c0.rgb;
+        float px = u_p_width / max(u_res.x, u_res.y);
+        vec2 h = vec2(px, 0.0), v = vec2(0.0, px);
+        float c00 = luma3((T(u_orig, v_uv - h - v).rgb)*(T(u_orig, v_uv - h - v).rgb));
+        float c10 = luma3((T(u_orig, v_uv - v).rgb)*(T(u_orig, v_uv - v).rgb));
+        float c20 = luma3((T(u_orig, v_uv + h - v).rgb)*(T(u_orig, v_uv + h - v).rgb));
+        float c01 = luma3((T(u_orig, v_uv - h).rgb)*(T(u_orig, v_uv - h).rgb));
+        float c21 = luma3((T(u_orig, v_uv + h).rgb)*(T(u_orig, v_uv + h).rgb));
+        float c02 = luma3((T(u_orig, v_uv - h + v).rgb)*(T(u_orig, v_uv - h + v).rgb));
+        float c12 = luma3((T(u_orig, v_uv + v).rgb)*(T(u_orig, v_uv + v).rgb));
+        float c22 = luma3((T(u_orig, v_uv + h + v).rgb)*(T(u_orig, v_uv + h + v).rgb));
+        float gx = (c20 + 2.0*c21 + c22) - (c00 + 2.0*c01 + c02);
+        float gy = (c02 + 2.0*c12 + c22) - (c00 + 2.0*c10 + c20);
+        float e = length(vec2(gx, gy)) * u_p_lines * 4.0;
+        e = smoothstep(0.0, u_p_softness, e);
+        if (u_p_invert > 0.5) e = 1.0 - e;
+        vec3 paper = mix(c_lin, vec3(0.96,0.94,0.9), u_p_paper);
+        vec3 ink = vec3(0.05);
+        vec3 res = mix(paper, ink, e);
+        float dith = fract(sin(dot(v_uv.xy, vec2(12.9898, 78.233))) * 43758.5453) * 0.005;
+        res = sqrt(clamp(res + dith, 0.0, 1.0));
+        vec3 orig_lin = c0.rgb * c0.rgb;
+        res = mix(orig_lin, res, 1.0 - u_p_blend);
+        gl_FragColor = vec4(res, c0.a);
+      }` }],
   },
   {
     def: {

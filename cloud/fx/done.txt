@@ -22,3 +22,4 @@ sx_film
 sx_duotone
 sx_hue_cycle
 sx_sharpen
+sx_enhance
