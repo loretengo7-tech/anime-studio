@@ -121,3 +121,5 @@ godrays
 rim_light
 hue_shift
 color_balance
+s_curve
+sharpen

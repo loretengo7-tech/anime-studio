@@ -613,11 +613,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'cartoon', name: 'Cartoon / Cel Shade', category: 'stylize',
-    description: 'Posterized colors + dark ink edges — anime cel look.',
+    description: 'Posterized colors + dark ink edges — anime cel look. Matches AE Cartoon effect: Amount (overall intensity), Shading Steps (color quantization), Edge Width (ink line thickness).',
     params: [
-      { key: 'mix', label: 'Strength', min: 0, max: 1, step: 0.01, default: 0.7, uniform: 'cartoonMix' },
-      { key: 'levels', label: 'Color Levels', min: 2, max: 12, step: 1, default: 5, uniform: 'cartoonLevels' },
-      { key: 'edge', label: 'Edge Ink', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'cartoonEdge' },
+      { key: 'mix', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'cartoonMix' },
+      { key: 'levels', label: 'Shading Steps', min: 1, max: 20, step: 1, default: 5, uniform: 'cartoonLevels' },
+      { key: 'edge', label: 'Edge Width', min: 0, max: 10, step: 0.1, default: 1, uniform: 'cartoonEdge' },
     ],
   },
   {
