@@ -385,11 +385,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'ripple', name: 'Ripple', category: 'perspective', heavy: true,
-    description: 'Concentric water ripple emanating from center.',
+    description: 'Creates concentric waves radiating from a center point.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.35, uniform: 'ripAmount' },
-      { key: 'wavelength', label: 'Wavelength (px)', min: 8, max: 200, step: 1, default: 60, uniform: 'ripWave' },
-      { key: 'speed', label: 'Speed', min: 0, max: 8, step: 0.1, default: 1.5, uniform: 'ripSpeed' },
+      { key: 'amount', label: 'Wave Height', min: 0, max: 1000, step: 1, default: 50, uniform: 'ripAmount' },
+      { key: 'wavelength', label: 'Wave Width (px)', min: 1, max: 1000, step: 1, default: 100, uniform: 'ripWave' },
+      { key: 'speed', label: 'Wave Speed', min: -10, max: 10, step: 0.1, default: 0, uniform: 'ripSpeed' },
     ],
   },
   {
