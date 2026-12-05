@@ -8,7 +8,7 @@ def glm(prompt):
   for a in range(60):
     try:
       r=urllib.request.urlopen(urllib.request.Request("https://integrate.api.nvidia.com/v1/chat/completions",body,{"Content-Type":"application/json","Authorization":"Bearer "+os.environ["NVIDIA_API_KEY"]}),timeout=900)
-      return json.load(r)["choices"][0]["message"]["content"]
+      return json.load(r)["choices"][0]["message"]["content"] or ""
     except urllib.error.HTTPError as e:
       t=e.read().decode()[:200]
       if e.code in (429,500,502,503) or '1305' in t: time.sleep(30); continue
@@ -54,7 +54,15 @@ for f,i,t,name in effects():
       orig=open(f'{SRC}/{f}').read()
       L2=orig.split('\n'); L2[a:b]=d.group(1).rstrip('\n').split('\n')
       open(f'{SRC}/{f}','w').write('\n'.join(L2))
-      tc=subprocess.run('npx tsc --noEmit -p . 2>&1 | grep -v "prisma" | grep -c "error TS"',shell=True,cwd=REPO+'/source',capture_output=True,text=True).stdout.strip()
+      tsc=lambda: subprocess.run('npx tsc --noEmit -p . 2>&1 | grep -v "prisma" | grep "error TS"',shell=True,cwd=REPO+'/source',capture_output=True,text=True).stdout.strip()
+      errs=tsc()
+      if errs:
+        ans2=glm(p+"\n\nYour previous answer:\n```ts\n"+d.group(1)+"```\nIt fails TypeScript with:\n"+errs[:1500]+"\nAnswer the fixed full block only, inside one ```ts block.")
+        d2=re.search(r'```(?:ts|typescript)?\n([\s\S]*?)```',ans2)
+        if d2 and d2.group(1).strip():
+          L2=orig.split('\n'); L2[a:b]=d2.group(1).rstrip('\n').split('\n')
+          open(f'{SRC}/{f}','w').write('\n'.join(L2)); errs=tsc()
+      tc='0' if not errs else '1'
       types_ok=len(re.findall(r"type: '",'\n'.join(L2)))==len(re.findall(r"type: '",orig))
       if tc=='0' and types_ok:
         subprocess.run(['git','add','-A','source/src','cloud/fx']);subprocess.run(['git','commit','-qm',f'fx: {name} closer to AE (Nemotron draft)'],cwd=REPO); st='applied'
