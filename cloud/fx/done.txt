@@ -42,3 +42,4 @@ pro_s_lensflare
 pro_s_rays
 pro_s_lightleak
 pro_s_filmeffect
+pro_bcc_film_damage
