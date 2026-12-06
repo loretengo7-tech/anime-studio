@@ -7,6 +7,7 @@
  */
 import type { EffectDef } from './types'
 import { FX_PACK_DEFS } from './fxpack'
+import './sapphireRuntime' // Sapphire & BCC FX pack: registra defs + enseña a FxChain a ejecutarlos
 import { setEffectParamDefaults } from './keyframes'
 
 export const EFFECT_DEFS: EffectDef[] = [
