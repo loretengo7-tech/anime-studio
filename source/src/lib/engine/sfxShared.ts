@@ -70,5 +70,5 @@ export const blur2 = (scale: number, radius: (p: Record<string, number>) => numb
 ]
 
 /** Single-pass effect on the layer source. */
-export const X = (type: string, name: string, category: string, description: string, params: ReturnType<typeof P>[], fs: string, heavy = false): SxEffect =>
+export const X = (type: string, name: string, category: EffectDef['category'], description: string, params: ReturnType<typeof P>[], fs: string, heavy = false): SxEffect =>
   ({ def: { type, name, category, description, params, ...(heavy ? { heavy: true } : {}) }, passes: [{ input: 'orig', fs: SH + fs }] })

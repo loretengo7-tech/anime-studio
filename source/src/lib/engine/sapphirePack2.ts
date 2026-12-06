@@ -709,7 +709,7 @@ void main(){
   vec3 c=mix(o.rgb,bc,clamp(e,0.0,1.0))+bc*e*u_p_glow;
   gl_FragColor=vec4(c,o.a*alpha);
 }`
-const W2_MODES: [string, string, number][] = [
+const W2_MODES: [string, string, number, string][] = [
   ['zigzag', 'S_WipeZigzag', 6,
     `float x=dot(q,d)*0.9+0.5;
 float zig=abs(fract(dot(q,vec2(-d.y,d.x))*F*0.35)-0.5)*0.22;

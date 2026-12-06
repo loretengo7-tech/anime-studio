@@ -20,7 +20,8 @@
 import type { EffectInstance } from './types'
 import { FX_PACK_DEFS, FxChain, isPackEffect } from './fxpack'
 import { evalEffectParam } from './keyframes'
-import { PREMIUM_FX, type SxEffect, type SxPass, type SxSrc } from './sapphirePack'
+import { PREMIUM_FX } from './sapphirePack'
+import type { SxEffect, SxPass, SxSrc } from './sfxShared'
 
 const PREMIUM_MAP = new Map<string, SxEffect>(PREMIUM_FX.map(e => [e.def.type, e]))
 
