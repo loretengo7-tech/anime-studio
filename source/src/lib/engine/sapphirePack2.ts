@@ -426,7 +426,7 @@ else c=mix(o.rgb,g,clamp(s*u_p_intensity*2.0,0.0,1.0));
 gl_FragColor=vec4(clamp(c,0.0,1.0),o.a); }`),
 
   // ================================================================ Stylize
-  X('sx_watercolor_pro', 'S_Watercolor', 'stylize',    'S_Watercolor: acuarela — colores posterizados, bordes que se oscurecen, grano de papel y manchas.', [
+  X('sx_watercolor_pro', 'S_Watercolor', 'stylize',     'S_Watercolor: acuarela — colores posterizados, bordes que se oscurecen, grano de papel y manchas.', [
     P('levels', 'Color Levels', 2, 12, 1, 5), P('edge', 'Edge Darken', 0, 1, 0.01, 0.5),
     P('paper', 'Paper Grain', 0, 1, 0.01, 0.5), P('blotch', 'Blotches', 0, 1, 0.01, 0.5), MIXP,
   ], `uniform float u_p_levels,u_p_edge,u_p_paper,u_p_blotch,u_p_mix;
@@ -440,7 +440,7 @@ c*=1.0-clamp(ed*u_p_edge,0.0,0.6);
 float pap=fbm(v_uv*90.0);
 c+=(pap-0.5)*u_p_paper*0.15;
 float bl=smoothstep(0.4,0.7,fbm(v_uv*9.0+3.7));
-c=mix(c,c*1.12+vec3(0.03),bl*u_p_blotch); ` + OUTM + ` }`),
+c=mix(c,c*1.12+vec3(0.03),bl*u_p_blotch); ` + OUTM + ` }`, true),
   X('sx_charcoal_pro', 'BCC Charcoal Sketch', 'stylize',
     'BCC Charcoal: carboncillo — bordes oscuros, grano de papel y opción de invertir a tiza blanca.', [
     P('edge', 'Edge Strength', 0, 1, 0.01, 0.6), P('grain', 'Grain', 0, 1, 0.01, 0.5),
@@ -674,7 +674,7 @@ vec4 o=T(u_orig,uv);
 float rs=u_p_rgb*env*0.008;
 vec3 c=vec3(T(u_orig,uv+vec2(rs,0.0)).r,o.g,T(u_orig,uv-vec2(rs,0.0)).b)*(1.0+u_p_bright*env);
 gl_FragColor=vec4(clamp(c,0.0,1.0),o.a); }`),
-  X('sx_speed_pull', 'S_SpeedPull', 'time',    'S_SpeedPull: estiras de velocidad radiales hacia un centro — warp de impulso para transiciones.', [
+  X('sx_speed_pull', 'S_SpeedPull', 'time',     'S_SpeedPull: estiras de velocidad radiales hacia un centro — warp de impulso para transiciones.', [
     ...CTR, P('pull', 'Pull Strength', 0, 2, 0.01, 0.6), P('samples', 'Samples', 4, 32, 1, 16), MIXP,
   ], `uniform float u_p_cx,u_p_cy,u_p_pull,u_p_samples,u_p_mix;
 void main(){ vec2 c2=vec2(u_p_cx,u_p_cy);
@@ -684,7 +684,7 @@ float t=float(i)/max(u_p_samples,1.0);
 vec2 uv=mix(v_uv,c2,t*t*u_p_pull*0.6);
 acc+=T(u_orig,uv); w+=1.0; }
 vec4 o=T(u_orig,v_uv);
-vec3 c=acc.rgb/max(w,1.0); ` + OUTM + ` }`),
+vec3 c=acc.rgb/max(w,1.0); ` + OUTM + ` }`, true),
 ]
 
 // ================================================================ Premium wipes (mismo sistema que los S_Wipe* de fxpack, patrones nuevos)
