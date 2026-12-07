@@ -108,7 +108,7 @@ function AITemplatesInner() {
         effects: [...new Set(spec.segments.flatMap(s => s.effects.map(e => e.type.replace(/^(sx_|pro_)/, '').replace(/_/g, ' '))))],
         shakes: spec.segments.map((s, i) => (s.shake > 0.05 ? analysis.segments[i]?.start : undefined)).filter((t): t is number => t !== undefined),
       })
-      const r = await directReplace(spec, { ...analysis, frames: analysis.frames ?? [] }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt }, (phase, progress) => setBusy({ phase, progress }))
+      const r = await directReplace(spec, { ...analysis, frames: analysis.frames ?? [] }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt, reframe: false }, (phase, progress) => setBusy({ phase, progress }))
       for (const a of clipsIn) mediaManager.registerAsset(a)
       const { openProjectDoc } = await import('./HomeScreen')
       await openProjectDoc(r.doc)
@@ -117,32 +117,22 @@ function AITemplatesInner() {
       // template (colour, camera, flashes, blur, glow, aberration) and tune until they match
       setMatch(null)
       try {
-        const { matchTemplate } = await import('@/lib/ai/templateMatch')
-        const m = await matchTemplate(useEditorStore.getState().doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase, progress }))
-        let best = m
-        const avg = (x: MatchReport) => x.scenes.reduce((t, s) => t + s.after, 0) / Math.max(1, x.scenes.length)
-        // still off after number tuning → Claude fixes the structure of those scenes, rebuild, re-measure, keep the better one
-        // still off after number tuning → Claude fixes the structure of those scenes, rebuild, re-measure;
-        // up to 5 rounds, each one starts from the best version so far and sees what earlier rounds tried
-        let bestSpec = spec
-        const tried: string[] = []
-        for (let round = 1; round <= 5 && !best.report.passAll && analysis.frames?.length; round++) {
-          try {
-            const failing = best.report.scenes.filter(s => !s.pass).map(s => ({ i: s.i, start: s.start, end: s.end, score: Math.round(s.after), off: s.metrics.filter(x => !x.ok).map(x => ({ label: x.label, ref: +x.ref.toFixed(3), got: +x.after.toFixed(3), tolerance: +x.tol.toFixed(3) })) }))
-            setBusy({ phase: `Claude corrigiendo ${failing.length} escena(s) · ronda ${round}/5…`, progress: 0.9 })
-            const spec2 = await reviseTemplate(bestSpec, { ...analysis, frames: analysis.frames }, failing, tried)
-            const r2 = await directReplace(spec2, { ...analysis, frames: analysis.frames }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt }, (phase, progress) => setBusy({ phase: `Ronda ${round}/5 · ${phase}`, progress }))
-            const m2 = await matchTemplate(r2.doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase: `Ronda ${round}/5 · ${phase}`, progress }))
-            const before = avg(best.report), after = avg(m2.report)
-            tried.push(`round ${round}: score ${before.toFixed(0)} → ${after.toFixed(0)} (${after > before ? 'kept' : 'worse, discarded'})`)
-            if (after > before) { best = m2; bestSpec = spec2 } else if (round >= 3) break
-          } catch (e) { setWarns(w => [...w, 'Corrección con Claude: ' + (e instanceof Error ? e.message : String(e))]); break }
-        }
-        useEditorStore.getState().replaceDoc(best.doc, true)
+        // the template is edited live in the timeline: effects, camera, flashes, speed — shot by shot,
+        // then it watches its render next to the reference and corrects itself
+        const { claudeEdit } = await import('@/lib/ai/claudeEditor')
+        const st = useEditorStore.getState()
+        const ce = await claudeEdit(st.doc, analysis, refAsset, (phase, progress) => setBusy({ phase, progress }), {
+          rounds: 2, onDoc: d => { useEditorStore.getState().replaceDoc(d, false); playbackEngine.clearCache() },
+        })
+        useEditorStore.getState().replaceDoc(ce.doc, true)
         playbackEngine.clearCache()
-        setMatch(best.report)
-      } catch (e) { setWarns(w => [...w, 'Comparación con el template: ' + (e instanceof Error ? e.message : String(e))]) }
-      toast({ kind: 'success', title: 'Reemplazo directo listo', detail: `${r.scenes} escenas · tus clips al 100 % (el precomp / Twixtor lo hacés vos)${r.warnings.length ? ' · revisá los avisos' : ''}` })
+        const { matchTemplate } = await import('@/lib/ai/templateMatch')
+        const m = await matchTemplate(ce.doc, analysis, refAsset, { maxIter: 1 }, (phase, progress) => setBusy({ phase, progress }))
+        useEditorStore.getState().replaceDoc(m.doc, true)
+        playbackEngine.clearCache()
+        setMatch(m.report)
+      } catch (e) { setWarns(w => [...w, 'Plantilla: ' + (e instanceof Error ? e.message : String(e))]) }
+      toast({ kind: 'success', title: 'Plantilla lista', detail: `${r.scenes} escenas${r.warnings.length ? ' · revisá los avisos' : ''}` })
     } catch (e) {
       toast({ kind: 'error', title: 'Reemplazo directo falló', detail: e instanceof Error ? e.message : String(e) })
     } finally { setBusy(null) }

@@ -603,7 +603,7 @@ export async function matchTemplate(
         const e = had ?? fxOf(layer, 'glow', 'match', { intensity: 0, threshold: 0.35, radius: 20 })
         // darker footage than the template: a high threshold leaves nothing to glow
         if ((e.params.threshold as number) > 0.4) e.params.threshold = 0.4
-        s.knobs.set('glow', { label: 'Glow', get: () => e.params.intensity as number, set: v => { e.params.intensity = v }, min: 0, max: 5, maxStep: 0.8, slope0: 0.02, hist: [] })
+        s.knobs.set('glow', { label: 'Glow', get: () => e.params.intensity as number, set: v => { e.params.intensity = v }, min: 0, max: 2, maxStep: 0.8, slope0: 0.02, hist: [] })
       }
       if (step(s.knobs.get('glow')!, g.glow, r.glow)) s.actions.push(`Glow → ${s.knobs.get('glow')!.get().toFixed(2)}`)
     }
