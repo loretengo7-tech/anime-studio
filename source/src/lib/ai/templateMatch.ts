@@ -470,7 +470,6 @@ export async function matchTemplate(
         keyframes: [{ property: 'x', keyframes: kf(mm.x) }, { property: 'y', keyframes: kf(mm.y) }, { property: 'scale', keyframes: kf(mm.scale) }] } as unknown as Clip
       doc.clips.push(nul)
       layer.parentId = nul.id
-      if (!layer.effects?.some(e => e.type === 'motion_tile')) fxOf(layer, 'motion_tile', 'match', { output: 300, tileW: 100, mirror: 1 })
       s.actions.push('Cámara del template agregada (null con paneo/zoom/shake medidos)')
     }
     const base = new Map<string, { t: number[]; v: number[] }>()

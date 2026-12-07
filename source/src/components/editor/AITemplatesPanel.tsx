@@ -8,7 +8,7 @@ import { useEditorStore } from '@/lib/store/editorStore'
 import type { AssetMeta } from '@/lib/engine/types'
 import { ProGate } from './AccountPanel'
 import {
-  analyzeReference, requestTemplate, reviseTemplate, buildTemplateProject, fillTemplate, clearTemplate,
+  analyzeReference, requestTemplate, reviseTemplate, trimEndCard, buildTemplateProject, fillTemplate, clearTemplate,
   listTemplates, saveTemplate, deleteTemplate, type EditAnalysis, type TemplateSpec, type SavedTemplate,
 } from '@/lib/ai/editTemplate'
 import { importFiles } from './ae/aeActions'
@@ -95,7 +95,8 @@ function AITemplatesInner() {
   const [ccAmt, setCcAmt] = useState(0.8)
   const [warns, setWarns] = useState<string[]>([])
   const [match, setMatch] = useState<MatchReport | null>(null)
-  const direct = async (spec: TemplateSpec, analysis: Omit<EditAnalysis, 'frames'> & { frames?: EditAnalysis['frames'] }, refAsset: AssetMeta) => {
+  const direct = async (spec0: TemplateSpec, analysis0: Omit<EditAnalysis, 'frames'> & { frames?: EditAnalysis['frames'] }, refAsset: AssetMeta) => {
+    const { spec, a: analysis } = trimEndCard(spec0, analysis0)
     const clipsIn = useEditorStore.getState().doc.assets.filter(x => (x.kind === 'video' || x.kind === 'image') && !x.missingPath && x.id !== refAsset.id && !refInDoc.has(x.id))
     if (!clipsIn.length) { toast({ kind: 'error', title: 'Importá tus clips primero', detail: 'Arrastralos a la app; el template no se agrega al timeline.' }); return }
     try {

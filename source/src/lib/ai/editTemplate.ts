@@ -291,10 +291,10 @@ Rules:
 - Compare the start/mid/end frames of a shot to tell zoom in/out, pans, rotation and shake. High motion with similar framing usually means shake or fast action; a big scale change means a zoom.
 - "velocity" = speed ramp of the clip inside the shot. Use a preset only when the shot clearly speeds up/slows down (motion bursts on the beat, slow-motion feel).
 - "flashIn": true when the shot starts with a white flash (a flash time falls on its start).
-- Effects: only from the catalog below, only the ones you can actually see (glow on bright highlights, RGB split / chromatic on impacts, zoom blur on fast zooms, film grain/VHS look, color grade via saturation/contrast/tint...). Keep params inside the ranges. 0-3 effects per shot.
+- Effects: only from the catalog below, only the ones you can actually see (glow on bright highlights, RGB split / chromatic on impacts, zoom blur on fast zooms, film grain/VHS look, color grade via saturation/contrast/tint...). Keep params inside the ranges. 0-3 effects per shot. When unsure, add NO effect: a wrong effect (black & white, heavy color, distortion the reference does not show) looks far worse than a missing one. Never black & white / desaturate unless the reference frames are clearly grey.
 - "global.effects": looks applied to the WHOLE edit (overall color grade, grain, vignette).
 - "slotHint": the kind of clip that fits that shot, short (e.g. "close-up face, calm", "fast action / attack", "wide scenery", "character turning").
-- "role": one of intro, build, drop, impact, calm, outro.
+- "role": one of intro, build, drop, impact, calm, outro, endcard. "endcard" = a platform end screen (TikTok / Instagram / CapCut logo, username search bar) that is NOT part of the edit.
 - "text": only if the frames show on-screen text (copy it); otherwise null. Say where it sits ("position": top / center / bottom) and how big it is ("size": small = a signature, watermark or logo; medium = a caption; large = a title filling the width), and "glow": true when the letters have a soft halo. An editor's name or logo is usually small and centred.
 - "name": a short catchy template name; "summary": one sentence about the style; "style": 2-5 tags.
 - "measuredCamera" per shot is the REAL measured pan (travelPx), zoom (zoomChange, 0.1 = +10%) and shake (shakePx). The app rebuilds those moves exactly from the measurement; use them to understand the shot, and only set "camera"/"shake" for shots without a measurement.
@@ -353,6 +353,9 @@ function measuredNotes(a: EditAnalysis): string[] {
 
 /** Keep only valid shots / effects / presets and clamp every value. */
 function sanitize(t: TemplateSpec, a: EditAnalysis): TemplateSpec {
+  // watermarks / handles / end cards are not part of the edit
+  t.segments = t.segments.filter(sg => Number.isInteger(sg.i) && sg.i >= 0 && sg.i < a.segments.length)
+  for (const sg of t.segments) if (sg.text && (!sg.text.content?.trim() || /@|tiktok|instagram|capcut|\.com|_oficial|official/i.test(sg.text.content))) sg.text = null
   const fx = (list: { type: string; params?: Record<string, number> }[]) => list
     .filter(e => TEMPLATE_EFFECTS.includes(e.type))
     .slice(0, 4)
@@ -468,11 +471,16 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
       const xs = realPan ? (shakeOn ? mm.x : smooth(mm.x)) : mm.x.map(() => 0)
       const ys = realPan ? (shakeOn ? mm.y : smooth(mm.y)) : mm.y.map(() => 0)
       const realRot = range(mm.rot) > 0.5
-      // edges are filled by Motion Tile instead of scaling the layer up (that read as an extra zoom)
-      if (realPan || realRot || (realZoom && Math.min(...sc) < 0.999)) ops.push({ op: 'apply_effect', clipId: id, effect: 'motion_tile', params: { output: 300, tileW: 100, mirror: 1 } })
+      // edges: scale the layer just enough that a pan / zoom-out / rotation never shows the border
+      // (mirrored Motion Tile looked like a kaleidoscope); the move itself is kept as measured
+      const xs0 = realPan ? (shakeOn ? mm.x : smooth(mm.x)) : [0], ys0 = realPan ? (shakeOn ? mm.y : smooth(mm.y)) : [0]
+      const off = Math.max(...xs0.map(v => Math.abs(v) / W), ...ys0.map(v => Math.abs(v) / H)) * 2
+      const rotPad = realRot && mm.rot ? Math.sin(Math.min(0.6, Math.max(...mm.rot.map(Math.abs)) * Math.PI / 180)) * 1.2 : 0
+      const cover = Math.min(1.6, (1 + off + rotPad) / Math.min(1, ...sc))
+      if (cover > 1.001) for (let q = 0; q < sc.length; q++) sc[q] *= cover
       if (realPan) ops.push({ op: 'add_keyframes', clipId: id, property: 'x', keyframes: kf(xs) })
       if (realPan) ops.push({ op: 'add_keyframes', clipId: id, property: 'y', keyframes: kf(ys) })
-      if (realZoom) ops.push({ op: 'add_keyframes', clipId: id, property: 'scale', keyframes: kf(sc) })
+      if (realZoom || sc.some(v => Math.abs(v - 1) > 0.001)) ops.push({ op: 'add_keyframes', clipId: id, property: 'scale', keyframes: kf(sc) })
       if (realRot && mm.rot) ops.push({ op: 'add_keyframes', clipId: id, property: 'rotation', keyframes: kf(smooth(mm.rot).map(v => ROT_SIGN * v)) })
       // motion blur on every fast move (3D layer + motion blur switch in AE), not only shakes
       if (shakeOn || (mm.peakSpeed ?? 0) > 6) ops.push({ op: 'motion_blur_from_motion', clipId: id })
@@ -514,7 +522,9 @@ export function buildTemplateProject(t: TemplateSpec, a: EditAnalysis, ref: Asse
     const at = (x: { i: number }) => a.segments[x.i]
     const own = t.segments.find(x => x.text?.content && at(x) && at(x).start <= o.start + 0.05 && o.start < at(x).end)
       ?? t.segments.find(x => x.text?.content && at(x) && at(x).start < o.end && at(x).end > o.start)
-    const content = (own?.text?.content ?? 'TEXT').slice(0, 80)
+    const content = (own?.text?.content ?? '').slice(0, 80)
+    // no words read, or a watermark / handle (TikTok, @user): nothing to rebuild
+    if (!content.trim() || /@|tiktok|instagram|capcut|\.com|_oficial|official/i.test(content)) continue
     const bw = (o.box[2] - o.box[0]) * W, bh = (o.box[3] - o.box[1]) * H
     // glow: measured, or seen by the AI in the frames (a black drop shadow hides it from the measure)
     const glowOn = o.glow > 0.05 || own?.text?.glow === true
@@ -749,4 +759,13 @@ function parseLooseJSON(t: string): unknown {
     .replace(/,\s*([}\]])/g, '$1')
     .replace(/([}\]"\d]|true|false|null)\s*\n\s*(?=["{\[])/g, '$1,\n')
   return JSON.parse(fixed)
+}
+
+/** Drop the platform end screen (TikTok logo / search bar) at the end: it is not part of the edit. */
+export function trimEndCard<A extends { segments: { start: number; end: number }[]; duration: number }>(spec: TemplateSpec, a: A): { spec: TemplateSpec; a: A } {
+  let k = spec.segments.length
+  while (k > 1 && /endcard|end ?card/i.test(spec.segments[k - 1].role ?? '')) k--
+  if (k === spec.segments.length) return { spec, a }
+  const end = a.segments[k - 1]?.end ?? a.duration
+  return { spec: { ...spec, segments: spec.segments.slice(0, k) }, a: { ...a, segments: a.segments.slice(0, k), duration: end } }
 }
