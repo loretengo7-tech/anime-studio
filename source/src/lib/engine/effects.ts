@@ -7,27 +7,28 @@
  */
 import type { EffectDef } from './types'
 import { FX_PACK_DEFS } from './fxpack'
+import './sapphireRuntime' // Sapphire & BCC FX pack: registra defs + enseña a FxChain a ejecutarlos
 import { setEffectParamDefaults } from './keyframes'
 
 export const EFFECT_DEFS: EffectDef[] = [
   // ------------------------------------------------ New (CapCut-style) — mirror / tile / key / tilt-shift / beat zoom
   {
     type: 'mirror', name: 'Mirror', category: 'perspective',
-    description: 'Mirror one half onto the other. Mode 1 = horizontal, 2 = vertical, 3 = both.',
+    description: 'Mirrors one half of the layer onto the other. Horizontal reflects top↔bottom, Vertical reflects left↔right, Both creates a four-way kaleidoscope.',
     params: [
-      { key: 'mode', label: 'Mode (1 H · 2 V · 3 both)', min: 1, max: 3, step: 1, default: 1, uniform: 'mode' },
-      { key: 'position', label: 'Axis Position', min: 0.1, max: 0.9, step: 0.01, default: 0.5, uniform: 'position' },
+      { key: 'mode', label: 'Mirror Direction', min: 1, max: 3, step: 1, default: 1, uniform: 'mode', choices: ['Horizontal', 'Vertical', 'Both'] },
+      { key: 'position', label: 'Reflection Center', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'position' },
     ],
   },
   {
     type: 'tile', name: 'Split Screen / Tile', category: 'perspective',
-    description: 'Repeat the picture in an N×N grid (2 = 4-up split screen).',
+    description: 'Tiles the layer in an N×N grid, repeating the image. Like AE CC Tile with a single grid count parameter.',
     params: [
-      { key: 'count', label: 'Grid (N×N)', min: 1, max: 4, step: 1, default: 2, uniform: 'count' },
+      { key: 'count', label: 'Grid Count (N×N)', min: 1, max: 10, step: 1, default: 2, uniform: 'count' },
     ],
   },
   {
-    type: 'twixtor', name: 'Twixtor (Time Warp)', category: 'time',
+    type: 'twixtor', name: 'Twixtor Pro', category: 'time',
     description: 'Twixtor-style retiming: Speed % or Frame Num (keyframable), frame interpolation and motion-vector quality. Best/Ultra build optical-flow in-between frames for smooth slow motion.',
     params: [
       { key: 'inputFps', label: 'Input: Frame Rate (0 = auto)', min: 0, max: 240, step: 0.001, default: 0, uniform: 'tw' },
@@ -44,11 +45,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'motion_tile', name: 'Motion Tile', category: 'perspective',
-    description: 'Extends the layer past its edges with mirrored/repeated copies, so shakes, zoom-outs and rotations never show black borders (like AE Motion Tile).',
+    description: 'Extends the layer past its edges with mirrored/repeated copies, so shakes, zoom-outs and rotations never show black borders (matches AE Motion Tile).',
     params: [
-      { key: 'output', label: 'Output Width/Height %', min: 100, max: 400, step: 1, default: 300, uniform: 'output' },
-      { key: 'tileW', label: 'Tile Width %', min: 10, max: 200, step: 1, default: 100, uniform: 'tileW' },
-      { key: 'mirror', label: 'Mirror Edges (0/1)', min: 0, max: 1, step: 1, default: 1, uniform: 'mirror' },
+      { key: 'output', label: 'Output Width/Height (%)', min: 100, max: 1000, step: 1, default: 300, uniform: 'output' },
+      { key: 'tileW', label: 'Tile Width/Height (%)', min: 1, max: 1000, step: 1, default: 100, uniform: 'tileW' },
+      { key: 'mirror', label: 'Mirror Edges', min: 0, max: 1, step: 1, default: 1, uniform: 'mirror', kind: 'toggle' },
     ],
   },
   {
@@ -62,18 +63,18 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'beat_zoom', name: 'Beat Zoom', category: 'motion',
-    description: 'Punch-in zoom pulse repeating at a steady rate.',
+    description: 'Punch-in scale pulse repeating at a steady rate.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 0.5, step: 0.01, default: 0.15, uniform: 'amount' },
-      { key: 'rate', label: 'Rate (Hz)', min: 0.5, max: 8, step: 0.1, default: 2, uniform: 'rate' },
+      { key: 'amount', label: 'Zoom Amount', min: 0, max: 1, step: 0.01, default: 0.2, uniform: 'amount' },
+      { key: 'rate', label: 'Frequency (Hz)', min: 0.1, max: 10, step: 0.1, default: 2, uniform: 'rate' },
     ],
   },
   {
     type: 'chroma_key', name: 'Chroma Key', category: 'stylize',
-    description: 'Remove a key color (default green) to make it transparent.',
+    description: 'Keys out a hue range (default green screen). Adjust Screen Gain (tolerance) and Screen Softness (edge feather) for clean matte.',
     params: [
-      { key: 'tolerance', label: 'Tolerance', min: 0, max: 0.5, step: 0.005, default: 0.2, uniform: 'tolerance' },
-      { key: 'softness', label: 'Edge Softness', min: 0, max: 0.3, step: 0.005, default: 0.08, uniform: 'softness' },
+      { key: 'tolerance', label: 'Screen Gain', min: 0, max: 1, step: 0.005, default: 0.3, uniform: 'tolerance' },
+      { key: 'softness', label: 'Screen Softness', min: 0, max: 1, step: 0.005, default: 0.1, uniform: 'softness' },
       { key: 'hue', label: 'Key Hue (deg)', min: 0, max: 360, step: 1, default: 120, uniform: 'hue' },
     ],
   },
@@ -98,9 +99,9 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'zoom_blur', name: 'Zoom Blur', category: 'motion', heavy: true,
-    description: 'Radial burst blur from center — speed & impact.',
+    description: 'Radial zoom blur from center — matches AE Radial Blur (Zoom).',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.35, uniform: 'amount' },
+      { key: 'amount', label: 'Amount', min: 0, max: 100, step: 1, default: 15, uniform: 'amount' },
       { key: 'centerX', label: 'Center X', min: -1, max: 1, step: 0.01, default: 0, uniform: 'centerX' },
       { key: 'centerY', label: 'Center Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'centerY' },
     ],
@@ -114,20 +115,20 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'gaussian_blur', name: 'Gaussian Blur', category: 'motion',
-    description: 'Soft uniform blur.',
+    description: 'Soft uniform blur matching After Effects Gaussian Blur (Blurriness).',
     params: [
-      { key: 'amount', label: 'Radius (px)', min: 0, max: 40, step: 0.5, default: 6, uniform: 'amount' },
+      { key: 'amount', label: 'Blurriness', min: 0, max: 200, step: 0.5, default: 6, uniform: 'amount' },
     ],
   },
   {
     type: 'motion_trails', name: 'Motion Trails', category: 'motion', heavy: true,
-    description: 'Frame-echo trails via feedback buffer.',
+    description: 'Creates motion trails by echoing previous frames with decay, matching After Effects Echo behavior.',
     params: [
-      { key: 'decay', label: 'Trail Persistence', min: 0, max: 0.95, step: 0.01, default: 0.6, uniform: 'decay' },
-      { key: 'intensity', label: 'Echo Intensity', min: 0, max: 2, step: 0.01, default: 1, uniform: 'fbInt' },
+      { key: 'decay', label: 'Decay', min: 0, max: 0.99, step: 0.01, default: 0.5, uniform: 'decay' },
+      { key: 'intensity', label: 'Starting Intensity', min: 0, max: 2, step: 0.01, default: 1, uniform: 'fbInt' },
       { key: 'blend', label: 'Echo Operator', min: 0, max: 2, step: 1, default: 0, uniform: 'fbMode', choices: ['Maximum', 'Add', 'Screen'] },
-      { key: 'tintHue', label: 'Echo Tint Hue', min: 0, max: 360, step: 1, default: 0, uniform: 'fbHue' },
-      { key: 'tintSat', label: 'Echo Tint Amount', min: 0, max: 1, step: 0.01, default: 0, uniform: 'fbSat' },
+      { key: 'tintHue', label: 'Echo Hue', min: 0, max: 360, step: 1, default: 0, uniform: 'fbHue' },
+      { key: 'tintSat', label: 'Echo Saturation', min: 0, max: 1, step: 0.01, default: 0, uniform: 'fbSat' },
     ],
   },
 
@@ -136,9 +137,9 @@ export const EFFECT_DEFS: EffectDef[] = [
     type: 'glow', name: 'Glow', category: 'lighting', heavy: true,
     description: 'Bright-pass glow around highlights — the classic anime bloom.',
     params: [
-      { key: 'threshold', label: 'Threshold', min: 0, max: 1, step: 0.01, default: 0.55, uniform: 'threshold' },
-      { key: 'intensity', label: 'Intensity', min: 0, max: 3, step: 0.01, default: 0.8, uniform: 'intensity' },
-      { key: 'radius', label: 'Radius (px)', min: 2, max: 40, step: 1, default: 12, uniform: 'radius' },
+      { key: 'threshold', label: 'Glow Threshold', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'threshold' },
+      { key: 'intensity', label: 'Glow Intensity', min: 0, max: 3, step: 0.01, default: 1.0, uniform: 'intensity' },
+      { key: 'radius', label: 'Glow Radius (px)', min: 0, max: 200, step: 0.5, default: 20, uniform: 'radius' },
     ],
   },
   {
@@ -172,20 +173,20 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'vignette', name: 'Vignette', category: 'lighting',
-    description: 'Darkened edges for cinematic focus.',
+    description: 'Darkens or lightens the edges of the clip.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.45, uniform: 'amount' },
-      { key: 'softness', label: 'Softness', min: 0.01, max: 1, step: 0.01, default: 0.5, uniform: 'softness' },
+      { key: 'amount', label: 'Amount (stops)', min: -5, max: 5, step: 0.1, default: 0, uniform: 'amount' },
+      { key: 'softness', label: 'Feather', min: 0, max: 100, step: 1, default: 50, uniform: 'softness' },
     ],
   },
 
   // ------------------------------------------------ Distortion
   {
     type: 'rgb_split', name: 'RGB Split', category: 'distortion',
-    description: 'Channel separation — classic AMV glitch accent.',
+    description: 'Splits RGB channels by distance and angle for glitch/3D anaglyph looks.',
     params: [
-      { key: 'amount', label: 'Amount (px)', min: 0, max: 40, step: 0.5, default: 6, uniform: 'amount' },
-      { key: 'angle', label: 'Angle (deg)', min: 0, max: 360, step: 1, default: 0, uniform: 'angle' },
+      { key: 'amount', label: 'Distance (px)', min: 0, max: 200, step: 0.5, default: 15, uniform: 'amount' },
+      { key: 'angle', label: 'Angle (°)', min: 0, max: 360, step: 1, default: 0, uniform: 'angle' },
     ],
   },
   {
@@ -197,11 +198,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'glitch', name: 'Glitch', category: 'distortion',
-    description: 'Block displacement, scanline tearing and noise.',
+    description: 'Digital glitch with block displacement, scanline tears, RGB shifts and noise.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.35, uniform: 'amount' },
-      { key: 'speed', label: 'Speed', min: 0.1, max: 20, step: 0.1, default: 6, uniform: 'speed' },
-      { key: 'blockSize', label: 'Block Size (px)', min: 4, max: 120, step: 2, default: 24, uniform: 'blockSize' },
+      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.2, uniform: 'amount' },
+      { key: 'speed', label: 'Speed (Hz)', min: 0, max: 30, step: 0.1, default: 10, uniform: 'speed' },
+      { key: 'blockSize', label: 'Block Size (px)', min: 2, max: 64, step: 1, default: 16, uniform: 'blockSize' },
     ],
   },
   {
@@ -215,23 +216,27 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'screen_distortion', name: 'CRT Screen Distortion', category: 'distortion',
-    description: 'Barrel curve + scanlines — old-screen feel.',
+    description: 'Barrel/pincushion lens distortion with animated scanlines and phosphor glow for authentic CRT monitor emulation.',
     params: [
-      { key: 'curve', label: 'Curve', min: 0, max: 1, step: 0.01, default: 0.3, uniform: 'curve' },
-      { key: 'scanlines', label: 'Scanlines', min: 0, max: 1, step: 0.01, default: 0.35, uniform: 'scanlines' },
+      { key: 'curve', label: 'Barrel Distortion', min: -1, max: 1, step: 0.01, default: 0.15, uniform: 'curve' },
+      { key: 'scanlines', label: 'Scanline Intensity', min: 0, max: 1, step: 0.01, default: 0.25, uniform: 'scanlines' },
     ],
   },
 
   // ------------------------------------------------ Color
   {
     type: 'exposure', name: 'Exposure', category: 'color',
-    description: 'Photographic exposure in stops.',
-    params: [{ key: 'stops', label: 'Stops', min: -3, max: 3, step: 0.05, default: 0, uniform: 'stops' }],
+    description: 'Photographic exposure in stops with offset and gamma correction (matches After Effects Exposure effect).',
+    params: [
+      { key: 'stops', label: 'Exposure', min: -10, max: 10, step: 0.01, default: 0, uniform: 'stops' },
+      { key: 'offset', label: 'Offset', min: -10, max: 10, step: 0.01, default: 0, uniform: 'offset' },
+      { key: 'gamma', label: 'Gamma Correction', min: 0.01, max: 10, step: 0.01, default: 1, uniform: 'gamma' },
+    ],
   },
   {
     type: 'contrast', name: 'Contrast', category: 'color',
-    description: 'Tonal contrast around mid grey.',
-    params: [{ key: 'amount', label: 'Amount', min: -1, max: 1, step: 0.01, default: 0, uniform: 'amount' }],
+    description: 'Adjusts the contrast of the layer. Positive values increase contrast; negative values decrease contrast. The contrast is adjusted around the midpoint of the tonal range.',
+    params: [{ key: 'amount', label: 'Contrast', min: -100, max: 100, step: 1, default: 0, uniform: 'amount' }],
   },
   {
     type: 'saturation', name: 'Saturation', category: 'color',
@@ -245,8 +250,8 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'tint', name: 'Tint', category: 'color',
-    description: 'Green ↔ magenta balance shift.',
-    params: [{ key: 'value', label: 'Tint (magenta +)', min: -1, max: 1, step: 0.01, default: 0, uniform: 'value' }],
+    description: 'Adjusts the green–magenta balance. Negative values shift toward green, positive toward magenta.',
+    params: [{ key: 'value', label: 'Tint', min: -1, max: 1, step: 0.01, default: 0, uniform: 'value' }],
   },
   {
     type: 'lift_gamma_gain', name: 'Lift / Gamma / Gain', category: 'color',
@@ -259,8 +264,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'vibrance', name: 'Vibrance', category: 'color',
-    description: 'Smart saturation that protects skin/already-saturated tones.',
-    params: [{ key: 'amount', label: 'Amount', min: -1, max: 1, step: 0.01, default: 0, uniform: 'amount' }],
+    description: 'Adjusts saturation with vibrance (protects skin tones) and saturation controls.',
+    params: [
+      { key: 'amount', label: 'Vibrance', min: -100, max: 100, step: 1, default: 0, uniform: 'amount' },
+      { key: 'saturation', label: 'Saturation', min: -100, max: 100, step: 1, default: 0, uniform: 'saturation' },
+    ],
   },
 
   // ------------------------------------------------ Anime
@@ -285,30 +293,36 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'energy_burst', name: 'Energy Burst', category: 'anime',
-    description: 'Radiating energy shockwave rings.',
+    description: 'Radiating energy shockwave rings with center control, ring count, width, softness, and glow.',
     params: [
-      { key: 'progress', label: 'Progress', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'progress' },
-      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 1, uniform: 'intensity' },
-      { key: 'hue', label: 'Hue (deg)', min: 0, max: 360, step: 1, default: 190, uniform: 'hue' },
+      { key: 'progress', label: 'Progress', min: 0, max: 1, step: 0.01, default: 0, uniform: 'progress' },
+      { key: 'intensity', label: 'Strength', min: 0, max: 10, step: 0.01, default: 1, uniform: 'intensity' },
+      { key: 'hue', label: 'Hue', min: 0, max: 360, step: 1, default: 200, uniform: 'hue' },
+      { key: 'centerX', label: 'Center X', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'centerX' },
+      { key: 'centerY', label: 'Center Y', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'centerY' },
+      { key: 'rings', label: 'Ring Count', min: 1, max: 20, step: 1, default: 5, uniform: 'rings' },
+      { key: 'ringWidth', label: 'Ring Width', min: 0, max: 1, step: 0.01, default: 0.1, uniform: 'ringWidth' },
+      { key: 'softness', label: 'Softness', min: 0, max: 1, step: 0.01, default: 0.3, uniform: 'softness' },
+      { key: 'glow', label: 'Glow', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'glow' },
     ],
   },
   {
     type: 'lightning', name: 'Lightning Arcs', category: 'anime',
-    description: 'Procedural lightning bolt overlays.',
+    description: 'Procedural lightning bolts with branching, intensity, and animation speed.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 1, step: 0.01, default: 0.6, uniform: 'intensity' },
-      { key: 'boltCount', label: 'Bolt Count', min: 1, max: 8, step: 1, default: 3, uniform: 'boltCount' },
-      { key: 'speed', label: 'Flicker Speed', min: 0.5, max: 20, step: 0.5, default: 8, uniform: 'speed' },
+      { key: 'intensity', label: 'Intensity', min: 0, max: 1, step: 0.01, default: 1, uniform: 'intensity' },
+      { key: 'boltCount', label: 'Branches', min: 1, max: 20, step: 1, default: 3, uniform: 'boltCount' },
+      { key: 'speed', label: 'Speed', min: 0, max: 10, step: 0.1, default: 2, uniform: 'speed' },
     ],
   },
   {
     type: 'particles', name: 'Particles', category: 'anime',
     description: 'Floating ember/dust particles (procedural, GPU).',
     params: [
-      { key: 'density', label: 'Density', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'density' },
-      { key: 'size', label: 'Size', min: 0.5, max: 8, step: 0.1, default: 2, uniform: 'size' },
-      { key: 'speed', label: 'Rise Speed', min: 0, max: 4, step: 0.05, default: 0.6, uniform: 'speed' },
-      { key: 'hue', label: 'Hue (deg)', min: 0, max: 360, step: 1, default: 35, uniform: 'hue' },
+      { key: 'density', label: 'Birth Rate', min: 0, max: 100, step: 1, default: 30, uniform: 'density' },
+      { key: 'size', label: 'Particle Size', min: 0.1, max: 50, step: 0.1, default: 5, uniform: 'size' },
+      { key: 'speed', label: 'Velocity', min: 0, max: 50, step: 0.1, default: 10, uniform: 'speed' },
+      { key: 'hue', label: 'Color Hue', min: 0, max: 360, step: 1, default: 35, uniform: 'hue' },
     ],
   },
   {
@@ -329,15 +343,15 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'treble_boost', name: 'Treble Boost', category: 'audio',
-    description: 'High-shelf boost for crisp edits.',
-    params: [{ key: 'gainDB', label: 'Gain (dB)', min: 0, max: 18, step: 0.5, default: 4, uniform: 'gain' }],
+    description: 'High-shelf filter for treble boost or cut. Gain in dB, corner frequency fixed at 4 kHz.',
+    params: [{ key: 'gainDB', label: 'Gain (dB)', min: -18, max: 18, step: 0.5, default: 0, uniform: 'gain' }],
   },
   {
     type: 'reverb', name: 'Reverb', category: 'audio',
-    description: 'Algorithmic room reverb (generated impulse).',
+    description: 'Algorithmic room reverb simulating acoustic spaces.',
     params: [
-      { key: 'mix', label: 'Mix', min: 0, max: 1, step: 0.01, default: 0.25, uniform: 'mix' },
-      { key: 'decay', label: 'Decay (s)', min: 0.2, max: 6, step: 0.1, default: 1.8, uniform: 'decay' },
+      { key: 'mix', label: 'Mix', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'mix' },
+      { key: 'decay', label: 'Reverb Time (s)', min: 0.1, max: 10, step: 0.1, default: 1.0, uniform: 'decay' },
     ],
   },
   {
@@ -351,12 +365,14 @@ export const EFFECT_DEFS: EffectDef[] = [
   // ------------------------------------------------ Perspective
   {
     type: 'bulge', name: 'Bulge / Pinch', category: 'perspective', heavy: true,
-    description: 'Lens-style bulge (positive) or pinch (negative) warp.',
+    description: 'Lens-style bulge (positive) or pinch (negative) warp. Matches After Effects Bulge effect.',
     params: [
-      { key: 'amount', label: 'Amount', min: -1, max: 1, step: 0.01, default: 0.4, uniform: 'bulgeAmount' },
-      { key: 'radius', label: 'Radius', min: 0.1, max: 1.5, step: 0.01, default: 0.7, uniform: 'bulgeRadius' },
-      { key: 'centerX', label: 'Center X', min: -1, max: 1, step: 0.01, default: 0, uniform: 'bulgeCX' },
-      { key: 'centerY', label: 'Center Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'bulgeCY' },
+      { key: 'amount', label: 'Bulge Height', min: -100, max: 100, step: 0.1, default: 0, uniform: 'bulgeAmount' },
+      { key: 'radius', label: 'Radius', min: 0, max: 1, step: 0.001, default: 0.5, uniform: 'bulgeRadius' },
+      { key: 'centerX', label: 'Center X', min: 0, max: 1, step: 0.001, default: 0.5, uniform: 'bulgeCX' },
+      { key: 'centerY', label: 'Center Y', min: 0, max: 1, step: 0.001, default: 0.5, uniform: 'bulgeCY' },
+      { key: 'taper', label: 'Taper Radius', min: 0, max: 1, step: 0.001, default: 0, uniform: 'bulgeTaper' },
+      { key: 'antialias', label: 'Antialiasing', min: 0, max: 1, step: 1, default: 1, uniform: 'bulgeAA' },
     ],
   },
   {
@@ -371,11 +387,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'ripple', name: 'Ripple', category: 'perspective', heavy: true,
-    description: 'Concentric water ripple emanating from center.',
+    description: 'Creates concentric waves radiating from a center point.',
     params: [
-      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.35, uniform: 'ripAmount' },
-      { key: 'wavelength', label: 'Wavelength (px)', min: 8, max: 200, step: 1, default: 60, uniform: 'ripWave' },
-      { key: 'speed', label: 'Speed', min: 0, max: 8, step: 0.1, default: 1.5, uniform: 'ripSpeed' },
+      { key: 'amount', label: 'Wave Height', min: 0, max: 1000, step: 1, default: 50, uniform: 'ripAmount' },
+      { key: 'wavelength', label: 'Wave Width (px)', min: 1, max: 1000, step: 1, default: 100, uniform: 'ripWave' },
+      { key: 'speed', label: 'Wave Speed', min: -10, max: 10, step: 0.1, default: 0, uniform: 'ripSpeed' },
     ],
   },
   {
@@ -395,10 +411,10 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'tilt_2d', name: '2D Tilt (Fake 3D)', category: 'perspective',
-    description: 'Horizontal/vertical shear — parallax tilt feel.',
+    description: 'Simulates 3D layer tilt via horizontal/vertical shear — parallax perspective without 3D renderer.',
     params: [
-      { key: 'shearX', label: 'Shear X', min: -1, max: 1, step: 0.01, default: 0.2, uniform: 'tiltX' },
-      { key: 'shearY', label: 'Shear Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'tiltY' },
+      { key: 'shearX', label: 'Tilt X', min: -1, max: 1, step: 0.01, default: 0.2, uniform: 'tiltX' },
+      { key: 'shearY', label: 'Tilt Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'tiltY' },
     ],
   },
   {
@@ -420,9 +436,9 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'pixelate', name: 'Pixelate / Mosaic', category: 'stylize',
-    description: 'Block mosaic — retro or censorship.',
+    description: 'Pixelate layer into square blocks — retro or censorship.',
     params: [
-      { key: 'size', label: 'Block Size (px)', min: 2, max: 80, step: 1, default: 12, uniform: 'pixSize' },
+      { key: 'size', label: 'Block Size', min: 1, max: 500, step: 1, default: 20, uniform: 'pixSize' },
     ],
   },
   {
@@ -435,11 +451,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'neon_edges', name: 'Neon Edges', category: 'stylize', heavy: true,
-    description: 'Glowing outline traced on edges — cyber look.',
+    description: 'Glowing neon outlines on edges — cyberpunk look.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 3, step: 0.01, default: 1.2, uniform: 'neonIntensity' },
-      { key: 'hue', label: 'Hue (deg)', min: 0, max: 360, step: 1, default: 320, uniform: 'neonHue' },
-      { key: 'threshold', label: 'Edge Threshold', min: 0.05, max: 0.9, step: 0.01, default: 0.3, uniform: 'neonThresh' },
+      { key: 'intensity', label: 'Glow Intensity', min: 0, max: 5, step: 0.01, default: 1.0, uniform: 'neonIntensity' },
+      { key: 'hue', label: 'Glow Hue (deg)', min: 0, max: 360, step: 1, default: 200, uniform: 'neonHue' },
+      { key: 'threshold', label: 'Edge Threshold', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'neonThresh' },
     ],
   },
   {
@@ -472,51 +488,50 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'starfield', name: 'Starfield', category: 'generate',
-    description: 'Drifting star specks — night sky feel.',
+    description: 'Procedural starfield with drifting and twinkling stars.',
     params: [
-      { key: 'density', label: 'Density', min: 0, max: 1, step: 0.01, default: 0.3, uniform: 'starDensity' },
-      { key: 'speed', label: 'Drift Speed', min: 0, max: 4, step: 0.05, default: 0.3, uniform: 'starSpeed' },
-      { key: 'twinkle', label: 'Twinkle', min: 0, max: 3, step: 0.05, default: 1, uniform: 'starTwinkle' },
+      { key: 'density', label: 'Density', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'starDensity' },
+      { key: 'speed', label: 'Speed', min: 0, max: 5, step: 0.1, default: 0.5, uniform: 'starSpeed' },
+      { key: 'twinkle', label: 'Twinkle', min: 0, max: 5, step: 0.1, default: 0.5, uniform: 'starTwinkle' },
     ],
   },
   {
     type: 'rain_overlay', name: 'Rain', category: 'generate',
-    description: 'Procedural rain streaks + mist.',
+    description: 'Simulates rain falling from the sky. Matches After Effects CC Rainfall.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 1, step: 0.01, default: 0.45, uniform: 'rainIntensity' },
-      { key: 'angle', label: 'Angle (deg)', min: -45, max: 45, step: 1, default: 12, uniform: 'rainAngle' },
-      { key: 'speed', label: 'Fall Speed', min: 0.2, max: 6, step: 0.1, default: 2.5, uniform: 'rainSpeed' },
+      { key: 'intensity', label: 'Amount', min: 0, max: 100, step: 1, default: 50, uniform: 'rainIntensity' },
+      { key: 'angle', label: 'Angle', min: -180, max: 180, step: 1, default: 0, uniform: 'rainAngle' },
+      { key: 'speed', label: 'Speed', min: 0, max: 1000, step: 1, default: 500, uniform: 'rainSpeed' },
     ],
   },
   {
     type: 'sakura_petals', name: 'Sakura Petals', category: 'generate',
-    description: 'Falling cherry blossom petals.',
+    description: 'Procedural falling cherry blossom petals with wind, gravity, and rotation.',
     params: [
-      { key: 'density', label: 'Density', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'sakuraDensity' },
-      { key: 'speed', label: 'Fall Speed', min: 0.1, max: 3, step: 0.05, default: 0.5, uniform: 'sakuraSpeed' },
-      { key: 'sway', label: 'Sway', min: 0, max: 3, step: 0.05, default: 1, uniform: 'sakuraSway' },
-      { key: 'size', label: 'Size', min: 0.5, max: 4, step: 0.1, default: 1.4, uniform: 'sakuraSize' },
+      { key: 'density', label: 'Birth Rate', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'sakuraDensity' },
+      { key: 'speed', label: 'Fall Speed', min: 0, max: 10, step: 0.1, default: 1.0, uniform: 'sakuraSpeed' },
+      { key: 'sway', label: 'Wind', min: 0, max: 10, step: 0.1, default: 2.0, uniform: 'sakuraSway' },
+      { key: 'size', label: 'Particle Size', min: 0.1, max: 5, step: 0.1, default: 1.0, uniform: 'sakuraSize' },
     ],
   },
   {
     type: 'aurora_waves', name: 'Aurora', category: 'generate',
-    description: 'Flowing aurora curtains of light.',
+    description: 'Flowing aurora curtains of light with adjustable color, intensity, and animation speed.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 0.8, uniform: 'auroraIntensity' },
-      { key: 'hue', label: 'Hue (deg)', min: 0, max: 360, step: 1, default: 150, uniform: 'auroraHue' },
-      { key: 'speed', label: 'Flow Speed', min: 0.1, max: 4, step: 0.05, default: 0.8, uniform: 'auroraSpeed' },
+      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 1.0, uniform: 'auroraIntensity' },
+      { key: 'hue', label: 'Hue', min: 0, max: 360, step: 1, default: 120, uniform: 'auroraHue' },
+      { key: 'speed', label: 'Speed', min: 0.1, max: 4, step: 0.05, default: 1.0, uniform: 'auroraSpeed' },
     ],
   },
   {
     type: 'grid_overlay', name: 'Grid / HUD', category: 'generate',
-    description: 'Tech grid overlay with scanning glow.',
+    description: 'Procedural tech grid with animated scanline glow. Matches After Effects Grid effect parameters where applicable.',
     params: [
-      { key: 'spacing', label: 'Spacing (px)', min: 8, max: 120, step: 1, default: 32, uniform: 'gridSpacing' },
-      { key: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, default: 0.3, uniform: 'gridOpacity' },
-      { key: 'glow', label: 'Scan Glow', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'gridGlow' },
+      { key: 'spacing', label: 'Size', min: 1, max: 500, step: 1, default: 50, uniform: 'gridSpacing' },
+      { key: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, default: 1.0, uniform: 'gridOpacity' },
+      { key: 'glow', label: 'Scan Glow', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'gridGlow' },
     ],
   },
-
   // ------------------------------------------------ Time
   {
     type: 'motion_echo', name: 'Motion Echo', category: 'time', heavy: true,
@@ -533,61 +548,61 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'camera_shake', name: 'Camera Shake', category: 'time',
-    description: 'Procedural handheld/impact camera jitter.',
+    description: 'Procedural handheld/impact camera jitter — matches After Effects Wiggle expression behavior.',
     params: [
-      { key: 'intensity', label: 'Intensity (px)', min: 0, max: 40, step: 0.5, default: 8, uniform: 'shakeIntensity' },
-      { key: 'frequency', label: 'Frequency', min: 1, max: 40, step: 0.5, default: 12, uniform: 'shakeFreq' },
-      { key: 'rotation', label: 'Rotation Jitter (deg)', min: 0, max: 8, step: 0.1, default: 0.8, uniform: 'shakeRot' },
+      { key: 'intensity', label: 'Position Amount (px)', min: 0, max: 100, step: 0.5, default: 15, uniform: 'shakeIntensity' },
+      { key: 'frequency', label: 'Frequency (wiggles/sec)', min: 0.1, max: 20, step: 0.1, default: 2, uniform: 'shakeFreq' },
+      { key: 'rotation', label: 'Rotation Amount (deg)', min: 0, max: 30, step: 0.1, default: 2, uniform: 'shakeRot' },
     ],
   },
 
   // ------------------------------------------------ extra lighting / color
   {
     type: 'soft_bloom', name: 'Soft Bloom', category: 'lighting', heavy: true,
-    description: 'Wide, gentle bloom — dreamy highlight wash.',
+    description: 'Gentle bloom/glow — matches After Effects Glow effect (threshold & intensity).',
     params: [
-      { key: 'threshold', label: 'Threshold', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'bloomThresh' },
-      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 0.6, uniform: 'bloomIntensity' },
+      { key: 'threshold', label: 'Glow Threshold', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'bloomThresh' },
+      { key: 'intensity', label: 'Glow Intensity', min: 0, max: 10, step: 0.01, default: 1.0, uniform: 'bloomIntensity' },
     ],
   },
   {
     type: 'godrays', name: 'God Rays', category: 'lighting', heavy: true,
-    description: 'Radial light shafts from a point.',
+    description: 'Generates radial light rays from a center point, similar to After Effects CC Light Rays.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 0.7, uniform: 'godIntensity' },
-      { key: 'x', label: 'Source X', min: -1, max: 1, step: 0.01, default: -0.3, uniform: 'godX' },
-      { key: 'y', label: 'Source Y', min: -1, max: 1, step: 0.01, default: 0.4, uniform: 'godY' },
+      { key: 'x', label: 'Center X', min: -1, max: 1, step: 0.01, default: 0, uniform: 'godX' },
+      { key: 'y', label: 'Center Y', min: -1, max: 1, step: 0.01, default: 0, uniform: 'godY' },
+      { key: 'intensity', label: 'Intensity', min: 0, max: 2, step: 0.01, default: 0.5, uniform: 'godIntensity' },
       { key: 'rays', label: 'Ray Count', min: 4, max: 24, step: 1, default: 10, uniform: 'godRays' },
     ],
   },
   {
     type: 'rim_light', name: 'Rim Light', category: 'lighting', heavy: true,
-    description: 'Edge-based highlight — separates subject from bg.',
+    description: 'Adds a colored rim highlight along edges to separate subject from background — similar to After Effects CC Light Rays rim lighting.',
     params: [
-      { key: 'intensity', label: 'Intensity', min: 0, max: 3, step: 0.01, default: 1, uniform: 'rimIntensity' },
-      { key: 'hue', label: 'Tint Hue (deg)', min: 0, max: 360, step: 1, default: 40, uniform: 'rimHue' },
+      { key: 'intensity', label: 'Rim Intensity', min: 0, max: 10, step: 0.01, default: 1.0, uniform: 'rimIntensity' },
+      { key: 'hue', label: 'Rim Color Hue (deg)', min: 0, max: 360, step: 1, default: 40, uniform: 'rimHue' },
     ],
   },
   {
     type: 'hue_shift', name: 'Hue Rotate', category: 'color',
-    description: 'Rotate all hues by degrees.',
-    params: [{ key: 'degrees', label: 'Degrees', min: -180, max: 180, step: 1, default: 0, uniform: 'hueDegrees' }],
+    description: 'Rotates the hue of all colors by the specified angle, matching After Effects Hue/Saturation Master Hue parameter.',
+    params: [{ key: 'degrees', label: 'Master Hue', min: -180, max: 180, step: 0.1, default: 0, uniform: 'hueDegrees' }],
   },
   {
     type: 'color_balance', name: 'Color Balance', category: 'color',
-    description: 'Per-channel offset — broadcast-style balance.',
+    description: 'Adjusts the color balance of midtones by adding red, green, or blue. Matches After Effects Color Balance Midtone Balance parameters (−100 to 100).',
     params: [
-      { key: 'red', label: 'Red', min: -0.5, max: 0.5, step: 0.01, default: 0, uniform: 'cbR' },
-      { key: 'green', label: 'Green', min: -0.5, max: 0.5, step: 0.01, default: 0, uniform: 'cbG' },
-      { key: 'blue', label: 'Blue', min: -0.5, max: 0.5, step: 0.01, default: 0, uniform: 'cbB' },
+      { key: 'red', label: 'Red Balance', min: -1.0, max: 1.0, step: 0.01, default: 0, uniform: 'cbR' },
+      { key: 'green', label: 'Green Balance', min: -1.0, max: 1.0, step: 0.01, default: 0, uniform: 'cbG' },
+      { key: 'blue', label: 'Blue Balance', min: -1.0, max: 1.0, step: 0.01, default: 0, uniform: 'cbB' },
     ],
   },
   {
     type: 's_curve', name: 'S-Curve Contrast', category: 'color',
-    description: 'Filmic S-curve with pivot control.',
+    description: 'Filmic S-curve with pivot control. Matches typical filmic curve plugins (amount 0–1, pivot 0–1).',
     params: [
-      { key: 'amount', label: 'Strength', min: 0, max: 1, step: 0.01, default: 0.4, uniform: 'scAmount' },
-      { key: 'pivot', label: 'Pivot', min: 0.2, max: 0.8, step: 0.01, default: 0.5, uniform: 'scPivot' },
+      { key: 'amount', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'scAmount' },
+      { key: 'pivot', label: 'Pivot', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'scPivot' },
     ],
   },
   {
@@ -600,11 +615,11 @@ export const EFFECT_DEFS: EffectDef[] = [
   },
   {
     type: 'cartoon', name: 'Cartoon / Cel Shade', category: 'stylize',
-    description: 'Posterized colors + dark ink edges — anime cel look.',
+    description: 'Posterized colors + dark ink edges — anime cel look. Matches AE Cartoon effect: Amount (overall intensity), Shading Steps (color quantization), Edge Width (ink line thickness).',
     params: [
-      { key: 'mix', label: 'Strength', min: 0, max: 1, step: 0.01, default: 0.7, uniform: 'cartoonMix' },
-      { key: 'levels', label: 'Color Levels', min: 2, max: 12, step: 1, default: 5, uniform: 'cartoonLevels' },
-      { key: 'edge', label: 'Edge Ink', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'cartoonEdge' },
+      { key: 'mix', label: 'Amount', min: 0, max: 1, step: 0.01, default: 0.5, uniform: 'cartoonMix' },
+      { key: 'levels', label: 'Shading Steps', min: 1, max: 20, step: 1, default: 5, uniform: 'cartoonLevels' },
+      { key: 'edge', label: 'Edge Width', min: 0, max: 10, step: 0.1, default: 1, uniform: 'cartoonEdge' },
     ],
   },
   {

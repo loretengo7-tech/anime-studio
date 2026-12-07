@@ -130,7 +130,7 @@ const RSMB_FX: PackEffect = {
   def: {
     type: 'pro_rsmb', name: 'RSMB Pixel Motion Blur', category: 'stylize', heavy: true,
     description: 'ReelSmart Motion Blur style: measures how every pixel moves from the previous frame (optical flow) and blurs along it — real motion blur on footage, anime and whole comps (use it on an adjustment layer). Needs consecutive frames: shows while playing and in the export.',
-    params: [P('amount', 'Blur Amount', 0, 2, 0.01, 0.5), P('samples', 'Quality (samples)', 4, 64, 1, 16), P('sensitivity', 'Motion Sensitivity', 0, 100, 1, 50), P('maxblur', 'Max Blur (px)', 0, 400, 1, 200)],
+    params: [P('amount', 'Blur Amount', 0, 1000, 1, 50), P('samples', 'Shutter Angle', 0, 360, 1, 180), P('sensitivity', 'Motion Sensitivity', 0, 100, 1, 50), P('maxblur', 'Max Blur (px)', 0, 1000, 1, 100)],
   },
   passes: [
     { input: 'orig', aux: 'hist', scale: 1 / 16, fs: RSMB_PACK },
@@ -149,40 +149,75 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_deep_glow', name: 'Super Glow', category: 'lighting', heavy: true,
       description: 'Physically-inspired multi-radius glow. Bright parts bloom far beyond the layer — the classic anime highlight.',
-      params: [P('threshold', 'Threshold', 0, 1, 0.01, 0.55), P('radius', 'Radius', 1, 80, 1, 30), P('intensity', 'Exposure', 0, 6, 0.05, 1.6),
-        P('hue', 'Tint Hue', 0, 360, 1, 275), P('tint', 'Tint Amount', 0, 1, 0.01, 0.35), P('chroma', 'Aberration', 0, 1, 0.01, 0.2)],
+      params: [P('threshold', 'Threshold', 0, 1, 0.01, 0.55), P('radius', 'Radius', 1, 80, 1, 30), P('intensity', 'Intensity', 0, 6, 0.05, 1.6),
+        P('hue', 'Tint Hue', 0, 360, 1, 275), P('tint', 'Tint Amount', 0, 1, 0.01, 0.35), P('chroma', 'Aberration', 0, 1, 0.01, 0.2),
+        P('softness', 'Threshold Softness', 0, 0.5, 0.01, 0.08), P('color_a', 'Glow Color A', 0, 1, 0.01, 1.0), P('color_b', 'Glow Color B', 0, 1, 0.01, 0.0),
+        P('blend_mode', 'Blend Mode', 0, 2, 1, 0), P('composite', 'Composite Original', 0, 1, 1, 1)],
     },
     passes: [
-      { input: 'orig', scale: 0.5, fs: HEAD + `uniform float u_p_threshold; void main(){ vec4 c=T(u_orig,v_uv); float l=luma(c.rgb); float b=smoothstep(u_p_threshold, u_p_threshold+0.25, l); gl_FragColor=vec4(c.rgb*b*c.a, b*c.a); }` },
-      ...blurPair(0.5, p => p.radius * 0.5),
-      ...blurPair(0.25, p => p.radius),
-      { input: 2, aux: 4, fs: HEAD + `uniform float u_p_intensity, u_p_hue, u_p_tint, u_p_chroma;
-        void main(){ vec4 o=T(u_orig,v_uv); vec2 d=(v_uv-0.5)*0.01*u_p_chroma;
-        vec3 a=vec3(T(u_tex,v_uv+d).r, T(u_tex,v_uv).g, T(u_tex,v_uv-d).b);
-        vec3 b=vec3(T(u_aux,v_uv+d*2.0).r, T(u_aux,v_uv).g, T(u_aux,v_uv-d*2.0).b);
-        vec3 g=(a*0.6+b*1.4)*u_p_intensity; vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,1.0,1.0));
-        g=mix(g, g*tint*1.6, u_p_tint);
-        vec3 col=o.rgb + g*(1.0-o.rgb*0.35);
-        gl_FragColor=vec4(col, max(o.a, clamp(luma(g),0.0,1.0))); }` },
+      { input: 'orig', scale: 0.5, fs: HEAD + `uniform float u_p_threshold, u_p_softness; void main(){ vec4 c=T(u_orig,v_uv); float l=luma(c.rgb); float b=smoothstep(u_p_threshold, u_p_threshold+max(u_p_softness,0.001), l); gl_FragColor=vec4(c.rgb*b, b*c.a); }` },
+      ...blurPair(0.5, p => p.radius * 0.33),
+      ...blurPair(0.5, p => p.radius * 0.67),
+      ...blurPair(0.5, p => p.radius),
+      { input: 2, aux: 4, fs: HEAD + `uniform float u_p_intensity, u_p_hue, u_p_tint, u_p_chroma, u_p_color_a, u_p_color_b, u_p_blend_mode, u_p_composite;
+        void main(){
+          vec4 o=T(u_orig,v_uv);
+          vec2 px=1.0/u_res;
+          vec2 d=vec2(u_p_chroma*0.005,0.0)*px;
+          
+          vec3 a=vec3(T(u_tex,v_uv+d).r, T(u_tex,v_uv).g, T(u_tex,v_uv-d).b);
+          vec3 b=vec3(T(u_aux,v_uv+d*2.0).r, T(u_aux,v_uv).g, T(u_aux,v_uv-d*2.0).b);
+          vec3 c=vec3(T(u_tex,v_uv+d*3.0).r, T(u_tex,v_uv).g, T(u_tex,v_uv-d*3.0).b);
+          
+          vec3 g=(a*0.333 + b*0.5 + c*1.0)*u_p_intensity;
+          
+          vec3 colA=hsv2rgb(vec3(u_p_hue/360.0, u_p_color_a, 1.0));
+          vec3 colB=hsv2rgb(vec3(u_p_hue/360.0, u_p_color_b, 1.0));
+          float lg=luma(g);
+          vec3 tint=mix(colB, colA, smoothstep(0.1, 0.9, lg));
+          g=mix(g, g*tint, u_p_tint);
+          
+          g=pow(g, vec3(1.0/2.2));
+          vec3 base=pow(o.rgb, vec3(1.0/2.2));
+          vec3 result;
+          if(u_p_blend_mode < 0.5){
+            result=base + g*(1.0-base);
+          }else if(u_p_blend_mode < 1.5){
+            result=base + g;
+          }else{
+            result=base < 0.5 ? 2.0*base*g : 1.0-2.0*(1.0-base)*(1.0-g);
+          }
+          result=pow(result, vec3(2.2));
+          
+          float ga=clamp(luma(g),0.0,1.0);
+          float oa=o.a;
+          vec3 final_rgb=mix(result, o.rgb, 1.0-u_p_composite);
+          gl_FragColor=vec4(final_rgb, max(oa, ga*u_p_composite));
+        }` },
     ],
   },
   {
     def: {
       type: 'sx_edge_glow', name: 'Neon Edge Glow', category: 'lighting', heavy: true,
       description: 'Finds edges and lights them like neon tubes (great on line art and text).',
-      params: [P('width', 'Edge Width', 0.5, 6, 0.1, 1.5), P('radius', 'Glow Radius', 1, 60, 1, 18), P('intensity', 'Intensity', 0, 5, 0.05, 1.8), P('hue', 'Hue', 0, 360, 1, 285), P('cycle', 'Hue Cycle (°/s)', 0, 360, 1, 0), P('keep', 'Keep Source', 0, 1, 0.01, 1)],
+      params: [P('width', 'Edge Width', 0.5, 8, 0.1, 2.0), P('radius', 'Glow Radius', 1, 80, 1, 20), P('intensity', 'Intensity', 0, 10, 0.05, 2.5), P('hue', 'Hue', 0, 360, 1, 285), P('saturation', 'Saturation', 0, 1, 0.01, 0.9), P('brightness', 'Brightness', 0, 2, 0.01, 1.0), P('cycle', 'Hue Cycle (°/s)', 0, 360, 1, 0), P('threshold', 'Edge Threshold', 0, 1, 0.001, 0.05), P('keep', 'Keep Source', 0, 1, 0.01, 1)],
     },
     passes: [
-      { input: 'orig', fs: HEAD + `uniform float u_p_width, u_p_hue, u_p_cycle;
-        void main(){ vec2 px=u_p_width/u_res; float a=0.0;
-        float c=luma(T(u_orig,v_uv).rgb)+T(u_orig,v_uv).a;
-        for(int i=0;i<8;i++){ float ang=float(i)*0.785398; vec2 o=vec2(cos(ang),sin(ang))*px; vec4 s=T(u_orig,v_uv+o); a=max(a, abs(luma(s.rgb)+s.a-c)); }
-        float e=smoothstep(0.08,0.45,a); vec3 col=hsv2rgb(vec3(fract((u_p_hue+u_time*u_p_cycle)/360.0),0.85,1.0));
+      { input: 'orig', fs: HEAD + `uniform float u_p_width, u_p_hue, u_p_saturation, u_p_brightness, u_p_cycle, u_p_threshold;
+        void main(){ vec2 px=u_p_width/u_res; float edge=0.0; float c=T(u_orig,v_uv).a;
+        for(int i=0;i<16;i++){ float ang=float(i)*0.392699; vec2 o=vec2(cos(ang),sin(ang))*px; float s=T(u_orig,v_uv+o).a; edge=max(edge, abs(s-c)); }
+        float e=smoothstep(u_p_threshold, u_p_threshold+0.15, edge);
+        float hue=fract((u_p_hue+u_time*u_p_cycle)/360.0);
+        vec3 col=hsv2rgb(vec3(hue, u_p_saturation, u_p_brightness));
         gl_FragColor=vec4(col*e, e); }` },
       ...blurPair(0.5, p => p.radius),
       { input: 2, aux: 0, fs: HEAD + `uniform float u_p_intensity, u_p_keep;
         void main(){ vec4 o=T(u_orig,v_uv); vec4 g=T(u_tex,v_uv)*u_p_intensity; vec4 e=T(u_aux,v_uv);
-        vec3 col=o.rgb*u_p_keep + g.rgb + e.rgb; gl_FragColor=vec4(col, clamp(max(o.a*u_p_keep, max(g.a,e.a)),0.0,1.0)); }` },
+        vec3 glow=g.rgb + e.rgb;
+        vec3 col=o.rgb*u_p_keep + glow;
+        float ga=max(g.a, e.a);
+        float oa=o.a*u_p_keep;
+        gl_FragColor=vec4(col, clamp(max(oa, ga),0.0,1.0)); }` },
     ],
   },
   {
@@ -224,18 +259,67 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_lens_flare', name: 'Lens Flare', category: 'lighting',
       description: 'Procedural anamorphic flare with ghosts and streak. Animate the position for camera moves.',
-      params: [P('x', 'Position X', -0.2, 1.2, 0.005, 0.75), P('y', 'Position Y', -0.2, 1.2, 0.005, 0.25), P('intensity', 'Brightness', 0, 3, 0.05, 1), P('hue', 'Hue', 0, 360, 1, 205), P('streak', 'Anamorphic Streak', 0, 2, 0.05, 1), P('ghosts', 'Ghosts', 0, 2, 0.05, 1)],
+      params: [P('x', 'Position X', -0.2, 1.2, 0.005, 0.5), P('y', 'Position Y', -0.2, 1.2, 0.005, 0.5), P('intensity', 'Brightness', 0, 5, 0.05, 1), P('hue', 'Hue', 0, 360, 1, 45), P('streak', 'Anamorphic Streak', 0, 3, 0.05, 1), P('ghosts', 'Ghosts', 0, 3, 0.05, 1), P('scale', 'Scale', 0.1, 3, 0.05, 1), P('rotation', 'Rotation', -180, 180, 1, 0), P('blend', 'Blend With Original', 0, 1, 0.01, 1)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_x, u_p_y, u_p_intensity, u_p_hue, u_p_streak, u_p_ghosts;
-      void main(){ vec4 o=T(u_orig,v_uv); float ar=u_res.x/u_res.y; vec2 p=vec2(u_p_x,u_p_y); vec2 d=(v_uv-p)*vec2(ar,1.0);
-      float r=length(d); vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,0.6,1.0));
-      vec3 f=vec3(1.0,0.95,0.85)*exp(-r*18.0)*1.6 + tint*exp(-r*5.0)*0.35;
-      f+=tint*exp(-abs(d.y)*90.0)*exp(-abs(d.x)*1.6)*u_p_streak*0.9;
-      vec2 axis=vec2(0.5)-p;
-      for(int i=1;i<=5;i++){ float k=float(i)*0.38; vec2 g=(v_uv-(p+axis*k*1.4))*vec2(ar,1.0); float gr=length(g); float sz=0.02+0.03*fract(k*3.7);
-        f+=hsv2rgb(vec3(fract(u_p_hue/360.0+k*0.15),0.7,1.0))*smoothstep(sz,sz*0.6,gr)*0.25*u_p_ghosts; }
-      f+=tint*smoothstep(0.012,0.0,abs(r-0.28))*0.25*u_p_ghosts;
-      f*=u_p_intensity; gl_FragColor=vec4(o.rgb+f*(1.0-o.rgb*0.4), max(o.a,clamp(luma(f),0.0,1.0))); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_x, u_p_y, u_p_intensity, u_p_hue, u_p_streak, u_p_ghosts, u_p_scale, u_p_rotation, u_p_blend;
+      // Dither for banding-free gradients
+      float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+      float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y); }
+      vec3 srgb_to_linear(vec3 c){ return pow(c,vec3(2.2)); }
+      vec3 linear_to_srgb(vec3 c){ return pow(c,vec3(1.0/2.2)); }
+      void main(){
+        vec4 o=T(u_orig,v_uv);
+        vec3 base = srgb_to_linear(o.rgb);
+        float ar=u_res.x/u_res.y;
+        vec2 center=vec2(u_p_x,u_p_y);
+        float scale = u_p_scale;
+        float rot = radians(u_p_rotation);
+        float cr=cos(rot), sr=sin(rot);
+        vec2 d=(v_uv-center)*vec2(ar,1.0)/scale;
+        d=vec2(d.x*cr-d.y*sr, d.x*sr+d.y*cr);
+        float r=length(d);
+        vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,0.55,1.0));
+        // Main flare core - gaussian falloff for smoothness
+        float core = exp(-r*r*25.0);
+        // Halo - wider gaussian
+        float halo = exp(-r*r*6.0);
+        // Anamorphic streak - horizontal ellipse
+        float streak = exp(-d.y*d.y*120.0) * exp(-d.x*d.x*2.5) * u_p_streak;
+        // Chromatic aberration on streak
+        vec3 streakCol = tint * streak * 0.85;
+        streakCol.r *= 1.05; streakCol.b *= 0.95;
+        // Ghosts - 6 positions
+        vec3 ghosts = vec3(0.0);
+        float ghostIntensity = u_p_ghosts * 0.35;
+        vec2 axis = (vec2(0.5)-center)/scale;
+        axis = vec2(axis.x*cr-axis.y*sr, axis.x*sr+axis.y*cr);
+        for(int i=1;i<=6;i++){
+          float k=float(i)*0.28;
+          vec2 gpos = center + axis * k * 1.6 * scale;
+          vec2 gd = (v_uv-gpos)*vec2(ar,1.0)/scale;
+          gd = vec2(gd.x*cr-gd.y*sr, gd.x*sr+gd.y*cr);
+          float gr = length(gd);
+          float gsize = 0.015 + 0.025*fract(k*3.7);
+          float gfall = smoothstep(gsize, gsize*2.5, gr);
+          vec3 ghue = hsv2rgb(vec3(fract(u_p_hue/360.0 + k*0.12), 0.65, 1.0));
+          ghosts += ghue * (1.0-gfall) * ghostIntensity * (0.7+0.3*sin(k*10.0));
+        }
+        // Ring artifact
+        float ring = smoothstep(0.26, 0.28, r) * (1.0-smoothstep(0.28, 0.30, r));
+        vec3 ringCol = tint * ring * 0.22 * u_p_ghosts;
+        // Combine all flare components in linear space
+        vec3 flare = tint * (core*1.8 + halo*0.45) + streakCol + ghosts + ringCol;
+        flare *= u_p_intensity;
+        // Subtle dither to prevent banding
+        flare += (noise(v_uv*128.0+u_time*10.0)-0.5)*0.003;
+        // Composite: screen blend for flare, then blend with original
+        vec3 result = 1.0 - (1.0-base)*(1.0-flare);
+        result = mix(base, result, u_p_blend);
+        // Alpha: max of original and flare luminance
+        float flareAlpha = clamp(luma(flare),0.0,1.0);
+        float outAlpha = max(o.a, flareAlpha);
+        gl_FragColor=vec4(linear_to_srgb(result), outAlpha);
+      }` }],
   },
   {
     def: {
@@ -281,20 +365,44 @@ const EFFECTS: PackEffect[] = [
       params: [P('amount', 'Curvature', -1, 1, 0.01, 0.35), P('zoom', 'Zoom', 0.5, 2, 0.01, 1), P('fringe', 'Edge Fringe', 0, 1, 0.01, 0.3)],
     },
     passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_zoom, u_p_fringe;
-      vec2 dist(vec2 uv, float k){ vec2 d=uv-0.5; float r2=dot(d,d); return 0.5+d*(1.0+k*r2)/u_p_zoom; }
-      void main(){ vec2 a=dist(v_uv,u_p_amount); vec2 b=dist(v_uv,u_p_amount*(1.0+0.08*u_p_fringe)); vec2 c=dist(v_uv,u_p_amount*(1.0-0.08*u_p_fringe));
-      vec4 g=T(u_orig,a); float out_=step(0.0,a.x)*step(a.x,1.0)*step(0.0,a.y)*step(a.y,1.0);
-      gl_FragColor=vec4(T(u_orig,b).r,g.g,T(u_orig,c).b,g.a)*out_; }` }],
+      vec2 dist(vec2 uv, float k){
+        vec2 d=uv-0.5;
+        float r2=dot(d,d);
+        float r=sqrt(r2);
+        if(r<0.0001) return uv;
+        float newR=r*(1.0+k*r2)/u_p_zoom;
+        return 0.5+d*(newR/r);
+      }
+      void main(){
+        vec2 a=dist(v_uv,u_p_amount);
+        vec2 b=dist(v_uv,u_p_amount*(1.0+0.2*u_p_fringe));
+        vec2 c=dist(v_uv,u_p_amount*(1.0-0.2*u_p_fringe));
+        vec4 g=T(u_orig,a);
+        float m=smoothstep(0.0,0.015,a.x)*smoothstep(1.0,0.985,a.x)*smoothstep(0.0,0.015,a.y)*smoothstep(1.0,0.985,a.y);
+        gl_FragColor=vec4(T(u_orig,b).r,g.g,T(u_orig,c).b,g.a)*m;
+      }` }],
   },
   {
     def: {
       type: 'sx_kaleido', name: 'Kaleidoscope', category: 'distortion',
       description: 'Mirrored radial segments — psychedelic openings and transitions.',
-      params: [P('segments', 'Segments', 2, 16, 1, 6), P('rotation', 'Rotation (°)', -360, 360, 1, 0), P('zoom', 'Zoom', 0.3, 3, 0.01, 1)],
+      params: [P('segments', 'Segments', 1, 100, 1, 6), P('rotation', 'Rotation (°)', -360, 360, 1, 0), P('zoom', 'Zoom', 0.01, 10, 0.01, 1), P('centerX', 'Center X', -1, 1, 0.01, 0), P('centerY', 'Center Y', -1, 1, 0.01, 0)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_segments, u_p_rotation, u_p_zoom;
-      void main(){ float ar=u_res.x/u_res.y; vec2 d=(v_uv-0.5)*vec2(ar,1.0)/u_p_zoom; float r=length(d); float a=atan(d.y,d.x)+radians(u_p_rotation);
-      float seg=6.28318/u_p_segments; a=mod(a,seg); a=abs(a-seg*0.5); vec2 p=vec2(cos(a),sin(a))*r; gl_FragColor=T(u_orig,0.5+p/vec2(ar,1.0)); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_segments, u_p_rotation, u_p_zoom, u_p_centerX, u_p_centerY;
+      void main(){
+        vec2 center = vec2(0.5 + u_p_centerX * 0.5, 0.5 - u_p_centerY * 0.5);
+        float ar = u_res.x / u_res.y;
+        vec2 d = (v_uv - center) * vec2(ar, 1.0) / u_p_zoom;
+        float r = length(d);
+        float a = atan(d.y, d.x) + radians(u_p_rotation);
+        float seg = 6.28318530718 / u_p_segments;
+        a = mod(a + seg * 0.5, seg) - seg * 0.5;
+        a = abs(a);
+        vec2 p = vec2(cos(a), sin(a)) * r;
+        vec2 uv = center + p / vec2(ar, 1.0);
+        vec4 c = T(u_orig, uv);
+        gl_FragColor = c;
+      }` }],
   },
   // ------------------------------------------------------------- stylize
   {
@@ -312,14 +420,31 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_glitch', name: 'Digital Damage', category: 'stylize',
       description: 'Datamosh-style block glitches, RGB tears and scan displacement.',
-      params: [P('amount', 'Amount', 0, 1, 0.01, 0.4), P('blocks', 'Block Count', 2, 60, 1, 18), P('speed', 'Speed', 0, 30, 0.5, 12), P('shift', 'RGB Shift', 0, 0.1, 0.001, 0.02)],
+      params: [P('amount', 'Amount', 0, 1, 0.01, 0.4), P('blocks', 'Block Count', 2, 60, 1, 18), P('speed', 'Speed', 0, 30, 0.5, 12), P('shift', 'RGB Shift', 0, 0.1, 0.001, 0.02), P('direction', 'Direction', 0, 1, 1, 0), P('seed', 'Seed', 0, 1000, 1, 0), P('smooth', 'Smooth Blocks', 0, 1, 1, 1)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_blocks, u_p_speed, u_p_shift;
-      void main(){ float t=floor(u_time*u_p_speed); vec2 b=floor(v_uv*vec2(u_p_blocks,u_p_blocks*0.6)); float n=hash(b+t);
-      vec2 uv=v_uv; if(n<u_p_amount*0.5){ uv.x+=(hash(b*1.7+t)-0.5)*0.15*u_p_amount; }
-      float line=hash(vec2(floor(v_uv.y*120.0),t)); if(line<u_p_amount*0.12) uv.x+=(line-0.05)*0.4;
-      float s=u_p_shift*(n<u_p_amount?1.0:0.25);
-      vec4 g=T(u_orig,uv); gl_FragColor=vec4(T(u_orig,uv+vec2(s,0.0)).r,g.g,T(u_orig,uv-vec2(s,0.0)).b,g.a); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_blocks, u_p_speed, u_p_shift, u_p_direction, u_p_seed, u_p_smooth;
+      float hash(vec2 p){ p=fract(p*0.1031); p+=dot(p,p+33.33); return fract(p.x*p.y*73.33); }
+      void main(){
+        float t=floor(u_time*u_p_speed)+u_p_seed;
+        vec2 blockCount=vec2(u_p_blocks,u_p_blocks*0.6);
+        vec2 blockId=floor(v_uv*blockCount);
+        float n=hash(blockId+vec2(t,0.0));
+        vec2 uv=v_uv;
+        float blockGlitch=smoothstep(0.0,u_p_amount*0.5,n);
+        float blockOffset=(hash(blockId*1.7+vec2(t,0.0))-0.5)*0.15*u_p_amount;
+        if(u_p_direction<0.5) uv.x+=blockOffset*blockGlitch; else uv.y+=blockOffset*blockGlitch;
+        float lineId=floor(v_uv.y*120.0);
+        float lineHash=hash(vec2(lineId,t));
+        float lineGlitch=smoothstep(0.0,u_p_amount*0.12,lineHash);
+        float lineOffset=(lineHash-0.05)*0.4;
+        if(u_p_direction<0.5) uv.x+=lineOffset*lineGlitch; else uv.y+=lineOffset*lineGlitch;
+        float shiftAmount=u_p_shift*mix(0.25,1.0,blockGlitch);
+        vec2 shiftVec=u_p_direction<0.5?vec2(shiftAmount,0.0):vec2(0.0,shiftAmount);
+        vec4 center=T(u_orig,uv);
+        vec4 r=T(u_orig,uv+shiftVec);
+        vec4 b=T(u_orig,uv-shiftVec);
+        gl_FragColor=vec4(r.r,center.g,b.b,center.a);
+      }` }],
   },
   {
     def: {
@@ -362,12 +487,20 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_rgb_shake', name: 'RGB Shake', category: 'stylize',
       description: 'Animated RGB channel split that jitters — punchy on beats and shakes.',
-      params: [P('amount', 'Offset (px)', 0, 60, 0.5, 12), P('speed', 'Speed', 0, 40, 0.5, 14), P('angle', 'Angle', 0, 360, 1, 0)],
+      params: [P('amount', 'Offset (px)', 0, 100, 0.5, 10), P('speed', 'Speed (Hz)', 0, 30, 0.1, 2), P('angle', 'Angle', 0, 360, 1, 0), P('jitterAmount', 'Jitter Amount', 0, 1, 0.01, 0.3), P('jitterSpeed', 'Jitter Speed (Hz)', 0, 60, 0.5, 15), P('mode', 'Mode', 0, 1, 1, 0), P('rbBias', 'R/B Balance', 0, 1, 0.01, 0.5)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_speed, u_p_angle;
-      void main(){ float t=floor(u_time*u_p_speed); float j=(hash(vec2(t,1.7))-0.5)*2.0; float a=radians(u_p_angle)+j;
-      vec2 o=vec2(cos(a),sin(a))*u_p_amount*(0.5+abs(j))/u_res; vec4 c=T(u_orig,v_uv);
-      gl_FragColor=vec4(T(u_orig,v_uv+o).r,c.g,T(u_orig,v_uv-o).b,c.a); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_speed, u_p_angle, u_p_jitterAmount, u_p_jitterSpeed, u_p_mode, u_p_rbBias;
+      void main(){ vec2 uv=v_uv; vec4 center=T(u_orig,uv); vec2 offset_uv=vec2(u_p_amount)/u_res;
+      float base_phase=u_time*u_p_speed*6.28318530718; float base_wave=sin(base_phase);
+      float jitter_t=u_time*u_p_jitterSpeed; float jitter_frame=floor(jitter_t); float jitter_frac=fract(jitter_t);
+      float jitter1=hash(vec2(jitter_frame,123.456))-0.5; float jitter2=hash(vec2(jitter_frame+1.0,123.456))-0.5;
+      float jitter_frac_smooth=jitter_frac*jitter_frac*(3.0-2.0*jitter_frac); float jitter=mix(jitter1,jitter2,jitter_frac_smooth)*2.0;
+      float angle=radians(u_p_angle)+jitter*u_p_jitterAmount*0.5; vec2 dir=vec2(cos(angle),sin(angle));
+      float wave_factor=0.5+0.5*base_wave; vec2 base_offset=dir*offset_uv*wave_factor;
+      if(u_p_mode<0.5){ float bias=u_p_rbBias; vec2 r_off=base_offset*(0.5+bias); vec2 b_off=-base_offset*(1.5-bias);
+        float r=T(u_orig,uv+r_off).r; float g=center.g; float b=T(u_orig,uv+b_off).b; gl_FragColor=vec4(r,g,b,center.a); }
+      else{ vec2 r_off=base_offset; vec2 g_off=vec2(0.0); vec2 b_off=-base_offset;
+        float r=T(u_orig,uv+r_off).r; float g=T(u_orig,uv+g_off).g; float b=T(u_orig,uv+b_off).b; gl_FragColor=vec4(r,g,b,center.a); } }` }],
   },
   {
     def: {
@@ -397,12 +530,24 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_pixel_sort', name: 'Pixel Sort Glitch', category: 'stylize',
       description: 'Streaks bright pixels down the frame like a pixel-sorting glitch.',
-      params: [P('amount', 'Amount', 0, 1, 0.01, 0.7), P('threshold', 'Threshold', 0, 1, 0.01, 0.6), P('length', 'Length', 0, 0.5, 0.005, 0.15), P('angle', 'Angle', 0, 360, 1, 90)],
+      params: [P('amount', 'Amount', 0, 1, 0.01, 0.7), P('threshold', 'Threshold', 0, 1, 0.01, 0.6), P('length', 'Length', 0, 0.5, 0.005, 0.15), P('angle', 'Angle', 0, 360, 1, 90), P('jitter', 'Jitter', 0, 1, 0.01, 0), P('mode', 'Mode', 0, 3, 1, 0)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_threshold, u_p_length, u_p_angle;
-      void main(){ vec4 c=T(u_orig,v_uv); vec2 dir=vec2(cos(radians(u_p_angle)),-sin(radians(u_p_angle)))*u_p_length; vec3 best=c.rgb; float bl=luma(c.rgb);
-      for(int i=1;i<=16;i++){ vec3 s=T(u_orig,v_uv-dir*float(i)/16.0).rgb; float l=luma(s); if(l>u_p_threshold && l>bl){ best=s; bl=l; } }
-      gl_FragColor=vec4(mix(c.rgb,best,u_p_amount),c.a); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_threshold, u_p_length, u_p_angle, u_p_jitter, u_p_mode;
+      void main(){ vec4 c=T(u_orig,v_uv); vec3 col=c.rgb; float a=c.a;
+        vec3 lin=col*col; float lum=dot(lin,vec3(0.2126,0.7152,0.0722));
+        float ang=radians(u_p_angle); vec2 dir=vec2(cos(ang),sin(ang))*u_p_length;
+        float jitterHash=hash(v_uv*123.456); vec2 jitterOffset=(vec2(jitterHash,hash(v_uv*789.123))-0.5)*u_p_jitter*u_p_length*0.1;
+        vec3 best=col; float bestLum=lum; bool dark=u_p_mode>0.5&&u_p_mode<1.5; bool avg=u_p_mode>1.5&&u_p_mode<2.5; bool rnd=u_p_mode>2.5;
+        vec3 accCol=vec3(0.0); int count=0;
+        for(int i=1;i<=32;i++){ float t=float(i)/32.0; vec2 suv=v_uv-dir*t+jitterOffset;
+          vec3 s=T(u_orig,suv).rgb; vec3 sLin=s*s; float l=dot(sLin,vec3(0.2126,0.7152,0.0722));
+          float thresh=smoothstep(u_p_threshold-0.02,u_p_threshold+0.02,l);
+          if(dark){ if(l<bestLum&&thresh>0.5){ best=s; bestLum=l; } }
+          else if(avg){ if(l>u_p_threshold){ accCol+=s; count++; } }
+          else if(rnd){ if(l>u_p_threshold&&hash(vec2(float(i),jitterHash))>0.5){ best=s; bestLum=l; } }
+          else{ if(l>bestLum&&thresh>0.5){ best=s; bestLum=l; } } }
+        if(avg&&count>0){ best=accCol/float(count); }
+        gl_FragColor=vec4(mix(col,best,u_p_amount),a); }` }],
   },
   {
     def: {
@@ -486,14 +631,37 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_ink', name: 'Ink Sketch', category: 'anime',
       description: 'Turns footage into inked line art over paper, or adds ink lines on top.',
-      params: [P('lines', 'Line Strength', 0, 3, 0.05, 1.2), P('paper', 'Paper Mix', 0, 1, 0.01, 0.6), P('width', 'Line Width', 0.5, 4, 0.1, 1.2)],
+      params: [P('lines', 'Line Strength', 0, 3, 0.05, 1.2), P('paper', 'Paper Mix', 0, 1, 0.01, 0.6), P('width', 'Line Width', 0.5, 4, 0.1, 1.2), P('invert', 'Invert Lines', 0, 1, 1, 0), P('blend', 'Blend with Original', 0, 1, 0.01, 0), P('softness', 'Line Softness', 0, 1, 0.01, 0.15)],
     },
-    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_lines, u_p_paper, u_p_width;
-      void main(){ vec2 px=u_p_width/u_res; vec4 c=T(u_orig,v_uv);
-      float gx=luma(T(u_orig,v_uv+vec2(px.x,0.0)).rgb)-luma(T(u_orig,v_uv-vec2(px.x,0.0)).rgb);
-      float gy=luma(T(u_orig,v_uv+vec2(0.0,px.y)).rgb)-luma(T(u_orig,v_uv-vec2(0.0,px.y)).rgb);
-      float e=clamp(length(vec2(gx,gy))*u_p_lines*3.0,0.0,1.0); vec3 paper=mix(c.rgb,vec3(0.96,0.94,0.9),u_p_paper);
-      gl_FragColor=vec4(mix(paper,vec3(0.05),e),c.a); }` }],
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_lines, u_p_paper, u_p_width, u_p_invert, u_p_blend, u_p_softness;
+      float luma3(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+      void main(){
+        vec4 c0 = T(u_orig, v_uv);
+        vec3 c_lin = c0.rgb * c0.rgb;
+        float px = u_p_width / max(u_res.x, u_res.y);
+        vec2 h = vec2(px, 0.0), v = vec2(0.0, px);
+        float c00 = luma3((T(u_orig, v_uv - h - v).rgb)*(T(u_orig, v_uv - h - v).rgb));
+        float c10 = luma3((T(u_orig, v_uv - v).rgb)*(T(u_orig, v_uv - v).rgb));
+        float c20 = luma3((T(u_orig, v_uv + h - v).rgb)*(T(u_orig, v_uv + h - v).rgb));
+        float c01 = luma3((T(u_orig, v_uv - h).rgb)*(T(u_orig, v_uv - h).rgb));
+        float c21 = luma3((T(u_orig, v_uv + h).rgb)*(T(u_orig, v_uv + h).rgb));
+        float c02 = luma3((T(u_orig, v_uv - h + v).rgb)*(T(u_orig, v_uv - h + v).rgb));
+        float c12 = luma3((T(u_orig, v_uv + v).rgb)*(T(u_orig, v_uv + v).rgb));
+        float c22 = luma3((T(u_orig, v_uv + h + v).rgb)*(T(u_orig, v_uv + h + v).rgb));
+        float gx = (c20 + 2.0*c21 + c22) - (c00 + 2.0*c01 + c02);
+        float gy = (c02 + 2.0*c12 + c22) - (c00 + 2.0*c10 + c20);
+        float e = length(vec2(gx, gy)) * u_p_lines * 4.0;
+        e = smoothstep(0.0, u_p_softness, e);
+        if (u_p_invert > 0.5) e = 1.0 - e;
+        vec3 paper = mix(c_lin, vec3(0.96,0.94,0.9), u_p_paper);
+        vec3 ink = vec3(0.05);
+        vec3 res = mix(paper, ink, e);
+        float dith = fract(sin(dot(v_uv.xy, vec2(12.9898, 78.233))) * 43758.5453) * 0.005;
+        res = sqrt(clamp(res + dith, 0.0, 1.0));
+        vec3 orig_lin = c0.rgb * c0.rgb;
+        res = mix(orig_lin, res, 1.0 - u_p_blend);
+        gl_FragColor = vec4(res, c0.a);
+      }` }],
   },
   {
     def: {
@@ -533,7 +701,6 @@ const EFFECTS: PackEffect[] = [
         float ph = 6.2831853 * (s / max(u_p_width, 1.0)) - u_time * u_p_speed * 6.2831853 + u_p_phase * 0.0174533;
         float ch = u_p_chaos * (vn(px / (60.0 / u_p_chaosScale) + u_time * u_p_chaosSpeed) * 2.0 - 1.0) * 3.14159;
         float w = sin(ph + ch), dw = cos(ph + ch);
-        // pinning: fade the displacement to 0 at pinned edges
         float pin = 1.0;
         if (u_p_pinL > 0.5) pin *= smoothstep(0.0, 0.15, v_uv.x);
         if (u_p_pinR > 0.5) pin *= smoothstep(0.0, 0.15, 1.0 - v_uv.x);
@@ -554,21 +721,59 @@ const EFFECTS: PackEffect[] = [
     def: {
       type: 'sx_lens_blur', name: 'BCC Lens Blur', category: 'stylize', heavy: true,
       description: 'Optical lens blur (bokeh): bright highlights bloom into iris-shaped discs instead of a gaussian smear.',
-      params: [P('radius', 'Blur Radius', 0, 80, 0.5, 14), P('blades', 'Iris Blades (0 = round)', 0, 9, 1, 0), P('rotation', 'Iris Rotation', 0, 360, 1, 0),
-        P('thr', 'Highlight Threshold', 0, 1, 0.01, 0.75), P('gain', 'Highlight Gain', 0, 6, 0.05, 2), P('mix', 'Mix with Original', 0, 1, 0.01, 1)],
+      params: [P('radius', 'Blur Radius', 0, 200, 0.5, 14), P('blades', 'Iris Blades (0 = round)', 0, 12, 1, 0), P('rotation', 'Iris Rotation', 0, 360, 1, 0),
+        P('thr', 'Highlight Threshold', 0, 1, 0.01, 0.85), P('gain', 'Highlight Gain', 0, 10, 0.1, 2.5), P('bloom', 'Highlight Bloom', 0, 1, 0.01, 0.0), P('mix', 'Mix with Original', 0, 1, 0.01, 1)],
     },
     passes: [
-      { input: 'orig', scale: 0.5, fs: HEAD + `uniform float u_p_thr, u_p_gain;
-      void main(){ vec4 c=T(u_orig,v_uv); float l=dot(c.rgb,vec3(0.299,0.587,0.114)); float h=smoothstep(u_p_thr,1.0,l);
-        gl_FragColor=vec4(c.rgb*(1.0+u_p_gain*h)/(1.0+u_p_gain*0.35), c.a); }` },
+      { input: 'orig', scale: 0.5, fs: HEAD + `uniform float u_p_thr, u_p_gain, u_p_bloom;
+      void main(){
+        vec4 c = T(u_orig, v_uv);
+        vec3 lin = pow(c.rgb, vec3(2.2));
+        float l = dot(lin, vec3(0.2126, 0.7152, 0.0722));
+        float h = smoothstep(u_p_thr, 1.0, l);
+        vec3 boosted = lin * (1.0 + u_p_gain * h);
+        if (u_p_bloom > 0.0) {
+          float b = smoothstep(u_p_thr, 1.0, l * 0.5);
+          boosted += lin * u_p_bloom * b * 2.0;
+        }
+        gl_FragColor = vec4(boosted * c.a, c.a);
+      }` },
       { scale: 0.5, radius: p => (p.radius ?? 14) * 0.5, fs: HEAD + `uniform float u_p_blades, u_p_rotation, u_p_gain;
-      void main(){ vec2 px=1.0/u_res; vec4 acc=vec4(0.0); float ws=0.0; float N=max(3.0,u_p_blades); float rot=u_p_rotation*0.0174533;
-        for(int i=0;i<96;i++){ float fi=float(i); float r=sqrt((fi+0.5)/96.0); float th=fi*2.39996323;
-          if(u_p_blades>2.5){ float seg=6.2831853/N; float a=mod(th-rot,seg)-seg*0.5; r*=cos(seg*0.5)/cos(a); }
-          vec4 t=T(u_tex, v_uv+vec2(cos(th),sin(th))*r*u_radius*px); float w=1.0+dot(t.rgb,vec3(0.33))*u_p_gain*0.5; acc+=t*w; ws+=w; }
-        gl_FragColor=acc/ws; }` },
-      { input: 'orig', aux: 1, fs: HEAD + `uniform float u_p_mix, u_p_gain;
-      void main(){ vec4 o=T(u_orig,v_uv); vec4 b=T(u_aux,v_uv); b.rgb*=(1.0+u_p_gain*0.35)/(1.0+u_p_gain*0.12); gl_FragColor=vec4(mix(o.rgb,clamp(b.rgb,0.0,1.0),u_p_mix), mix(o.a,b.a,u_p_mix)); }` },
+      void main(){
+        vec2 px = 1.0 / u_res;
+        vec4 acc = vec4(0.0);
+        float ws = 0.0;
+        float blades = u_p_blades;
+        float rot = u_p_rotation * 0.0174533;
+        for(int i = 0; i < 96; i++){
+          float fi = float(i);
+          float r = sqrt((fi + 0.5) / 96.0);
+          float th = fi * 2.39996323;
+          if(blades >= 3.0){
+            float seg = 6.2831853 / blades;
+            float a = mod(th - rot, seg) - seg * 0.5;
+            float corner = 0.12;
+            float ca = cos(seg * 0.5);
+            float cb = cos(a);
+            r *= ca / max(cb, ca * corner);
+          }
+          vec2 tap = v_uv + vec2(cos(th), sin(th)) * r * u_radius * px;
+          vec4 t = T(u_tex, tap);
+          float w = t.a * (1.0 + dot(t.rgb, vec3(0.333)) * u_p_gain * 0.25);
+          acc += t * w;
+          ws += w;
+        }
+        gl_FragColor = acc / max(ws, 1e-5);
+      }` },
+      { input: 'orig', aux: 1, fs: HEAD + `uniform float u_p_mix;
+      void main(){
+        vec4 o = T(u_orig, v_uv);
+        vec4 b = T(u_aux, v_uv);
+        vec3 b_srgb = pow(clamp(b.rgb / max(b.a, 1e-5), 0.0, 1.0), vec3(1.0/2.2));
+        vec3 o_srgb = pow(o.rgb, vec3(1.0/2.2));
+        vec3 out_srgb = mix(o_srgb, b_srgb, u_p_mix);
+        gl_FragColor = vec4(pow(out_srgb, vec3(2.2)), mix(o.a, b.a, u_p_mix));
+      }` },
     ],
   },
   {
@@ -673,47 +878,61 @@ const EFFECTS: PackEffect[] = [
       { fs: BLUR, scale: 0.5, dir: [0, 1], radius: p => p.smooth ?? 2 },
       { input: 'orig', aux: 5, radius: p => p.edgeR ?? 10, fs: HEAD + `uniform float u_p_choke, u_p_feather, u_p_keyMode, u_p_keyAssist, u_p_despill, u_p_decontam, u_p_invert, u_p_view;
       vec2 cbcr(vec3 c) { return vec2(-0.1687*c.r - 0.3313*c.g + 0.5*c.b, 0.5*c.r - 0.4187*c.g - 0.0813*c.b); }
+      vec3 toLin(vec3 c) { return pow(c, vec3(2.2)); }
+      vec3 toSrgb(vec3 c) { return pow(max(c, vec3(0.0)), vec3(1.0/2.2)); }
       void main(){
         vec4 c = T(u_orig, v_uv);
         float m = T(u_aux, v_uv).r;
         float a = smoothstep(u_p_choke - u_p_feather, u_p_choke + u_p_feather, m);
-        // local background colour: ring samples where the matte says "background"
         vec2 px = 1.0 / u_res;
         vec3 bg = vec3(0.0); float bw = 0.0;
-        for (int i = 0; i < 16; i++) {
-          float ang = float(i) * 0.3927;
-          for (int r = 1; r <= 2; r++) {
-            vec2 o = vec2(cos(ang), sin(ang)) * u_radius * float(r) * 0.5 * px;
+        const float golden = 2.39996323;
+        for (int i = 0; i < 24; i++) {
+          float ang = float(i) * golden;
+          for (int r = 1; r <= 3; r++) {
+            float jitter = fract(sin(v_uv.x * 12.9898 + v_uv.y * 78.233 + float(i)*0.1) * 43758.5453) * 0.05;
+            vec2 o = vec2(cos(ang + jitter), sin(ang + jitter)) * u_radius * float(r) * 0.333 * px;
             float mm = T(u_aux, v_uv + o).r;
             float w = 1.0 - smoothstep(0.05, 0.3, mm);
-            bg += T(u_orig, v_uv + o).rgb * w; bw += w;
+            vec3 sc = T(u_orig, v_uv + o).rgb;
+            bg += toLin(sc) * w; bw += w;
           }
         }
         bool hasBg = bw > 0.5;
-        bg = hasBg ? bg / bw : vec3(0.0);
-        // screen key colour: auto = local background, or a pure green/blue screen
+        bg = hasBg ? toSrgb(bg / bw) : vec3(0.0);
         vec3 key = u_p_keyMode < 1.5 ? bg : u_p_keyMode < 2.5 ? vec3(0.1, 0.75, 0.2) : vec3(0.1, 0.25, 0.85);
         bool keyOn = u_p_keyMode > 0.5 && (u_p_keyMode > 1.5 || hasBg);
         if (keyOn) {
-          // chroma distance in CbCr (like a colour keyer); only trust saturated keys
-          vec2 kc = cbcr(key); float ks = length(kc);
+          vec3 keyLin = toLin(key);
+          vec3 cLin = toLin(c.rgb);
+          vec2 kc = cbcr(keyLin); float ks = length(kc);
           if (ks > 0.06) {
-            float d = length(cbcr(c.rgb) - kc) / ks;
+            vec2 cc = cbcr(cLin);
+            float d = length(cc - kc) / ks;
             float km = smoothstep(0.25, 0.75, d);
             a = mix(a, a * km, u_p_keyAssist);
           }
         }
         vec3 col = c.rgb;
-        // edge colour decontamination: remove the background that bled into soft edges
+        vec3 colLin = toLin(col);
         if (hasBg && a > 0.02 && a < 0.98) {
-          vec3 un = (col - (1.0 - a) * bg) / max(a, 0.05);
-          col = mix(col, clamp(un, 0.0, 1.0), u_p_decontam);
+          vec3 bgLin = toLin(bg);
+          vec3 unLin = (colLin - (1.0 - a) * bgLin) / max(a, 0.01);
+          vec3 un = toSrgb(clamp(unLin, 0.0, 1.0));
+          col = mix(col, un, u_p_decontam);
+          colLin = toLin(col);
         }
-        // spill suppression toward the dominant screen channel
         vec3 sk = keyOn ? key : bg;
+        vec3 skLin = toLin(sk);
         if (u_p_despill > 0.0 && (keyOn || hasBg)) {
-          if (sk.g > sk.r && sk.g > sk.b) { float lim = max(col.r, col.b) * 0.5 + (col.r + col.b) * 0.25; col.g = mix(col.g, min(col.g, lim), u_p_despill); }
-          else if (sk.b > sk.r && sk.b > sk.g) { float lim = max(col.r, col.g) * 0.5 + (col.r + col.g) * 0.25; col.b = mix(col.b, min(col.b, lim), u_p_despill); }
+          if (skLin.g > skLin.r && skLin.g > skLin.b) {
+            float lim = max(colLin.r, colLin.b) * 0.5 + (colLin.r + colLin.b) * 0.25;
+            colLin.g = mix(colLin.g, min(colLin.g, lim), u_p_despill);
+          } else if (skLin.b > skLin.r && skLin.b > skLin.g) {
+            float lim = max(colLin.r, colLin.g) * 0.5 + (colLin.r + colLin.g) * 0.25;
+            colLin.b = mix(colLin.b, min(colLin.b, lim), u_p_despill);
+          }
+          col = toSrgb(colLin);
         }
         if (u_p_invert > 0.5) a = 1.0 - a;
         if (u_p_view > 1.5) { gl_FragColor = vec4(a > 0.98 ? vec3(1.0) : a < 0.02 ? vec3(0.0) : vec3(0.15, 0.55, 1.0) * (0.4 + 0.6 * a), 1.0); return; }
@@ -896,13 +1115,17 @@ EFFECTS.push(
       { input: 'orig', scale: 0.5, fs: GLOWPASS() },
       { fs: BLUR, scale: 0.5, dir: [1, 0], radius: p => (p.width ?? 0.3) * (p.wx ?? 1) * 40 },
       { fs: BLUR, scale: 0.5, dir: [0, 1], radius: p => (p.width ?? 0.3) * (p.wy ?? 1) * 40 },
-      { fs: BLUR, scale: 0.25, dir: [1, 0], radius: p => (p.width ?? 0.3) * (p.wx ?? 1) * 80 },
-      { fs: BLUR, scale: 0.25, dir: [0, 1], radius: p => (p.width ?? 0.3) * (p.wy ?? 1) * 80 },
+      { fs: BLUR, scale: 0.5, dir: [1, 0], radius: p => (p.width ?? 0.3) * (p.wx ?? 1) * 160 },
+      { fs: BLUR, scale: 0.5, dir: [0, 1], radius: p => (p.width ?? 0.3) * (p.wy ?? 1) * 160 },
       { input: 2, aux: 4, fs: HEAD + `uniform float u_p_bright, u_p_hue, u_p_sat, u_p_fromSrc, u_p_combine, u_p_only;
-        void main(){ vec4 o=T(u_orig,v_uv); vec3 g=(T(u_tex,v_uv).rgb*0.55+T(u_aux,v_uv).rgb*0.9)*u_p_bright;
-          vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); vec3 mono=vec3(luma(g))*tint; g=mix(mono*1.2,g*mix(vec3(1.0),tint,u_p_sat),u_p_fromSrc);
-          vec3 base=u_p_only>0.5?vec3(0.0):o.rgb; vec3 r=u_p_combine>0.5?base+g:1.0-(1.0-base)*(1.0-clamp(g,0.0,1.0));
-          gl_FragColor=vec4(clamp(r,0.0,1.0), max(o.a, clamp(luma(g),0.0,1.0))); }` },
+        void main(){ vec4 o=T(u_orig,v_uv); vec3 t=T(u_tex,v_uv).rgb, a=T(u_aux,v_uv).rgb;
+          vec3 g_lin=pow((t*0.55+a*0.9)*u_p_bright,vec3(2.2)); vec3 base_lin=pow(o.rgb,vec3(2.2));
+          vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); float l=dot(g_lin,vec3(0.2126,0.7152,0.0722));
+          vec3 mono=vec3(l)*tint; vec3 tinted=g_lin*mix(vec3(1.0),tint,u_p_sat); vec3 g_col=mix(mono*1.2,tinted,u_p_fromSrc);
+          vec3 b=u_p_only>0.5?vec3(0.0):base_lin; vec3 r_lin=u_p_combine>0.5?b+g_col:1.0-(1.0-b)*(1.0-clamp(g_col,0.0,1.0));
+          float d=(fract(sin(dot(v_uv.xy,vec2(12.9898,78.233)))*43758.5453)-0.5)/255.0; r_lin+=d;
+          vec3 r_srgb=pow(clamp(r_lin,0.0,1.0),vec3(1.0/2.2)); float ga=clamp(dot(g_col,vec3(0.2126,0.7152,0.0722)),0.0,1.0);
+          float oa=max(o.a,ga); gl_FragColor=vec4(r_srgb,oa); }` },
     ] },
   { def: { type: 'pro_bcc_glow', name: 'BCC Glow', category: 'lighting', heavy: true, description: 'BCC Glow: threshold glow with radius, intensity, colour, aspect and blend mode.',
       params: [P('thr', 'Glow Threshold', 0, 1, 0.01, 0.5), P('gamma', 'Threshold Softness', 0.1, 4, 0.01, 1), P('radius', 'Glow Radius', 0, 120, 0.5, 20), P('aspect', 'Aspect Ratio', 0.1, 4, 0.01, 1),
@@ -926,13 +1149,14 @@ EFFECTS.push(
       void main(){ vec4 o=T(u_orig,v_uv); float asp=u_res.x/u_res.y; vec2 L=vec2(u_p_x,u_p_y); vec2 d=v_uv-L; d.x*=asp; float r=length(d)/u_p_scale; float th=atan(d.y,d.x)+u_p_rotate*0.0174533;
         vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); vec3 col=vec3(0.0);
         col+=tint*u_p_glow*exp(-r*9.0)*1.2 + vec3(1.0)*u_p_glow*exp(-r*40.0);
-        col+=tint*u_p_rays*pow(abs(cos(th*u_p_nrays*0.5)),20.0)*exp(-r*5.0);
+        col+=tint*u_p_rays*pow(abs(cos(th*u_p_nrays*0.5)),8.0)*exp(-r*5.0);
         float sa=u_p_streakAng*0.0174533; vec2 sd=vec2(cos(sa),sin(sa)); float along=abs(dot(d,sd)), across=abs(dot(d,vec2(-sd.y,sd.x)));
-        col+=mix(tint,vec3(0.6,0.8,1.0),0.5)*u_p_streak*exp(-across*120.0/u_p_scale)*exp(-along*2.5/u_p_scale);
-        col+=tint*u_p_ring*smoothstep(0.03,0.0,abs(r-0.35))*0.6;
+        col+=mix(tint,vec3(0.6,0.8,1.0),0.5)*u_p_streak*exp(-across*80.0/u_p_scale)*exp(-along*2.0/u_p_scale);
+        col+=tint*u_p_ring*(1.0-smoothstep(0.0,0.03,abs(r-0.35)))*0.6;
         vec2 axis=vec2(0.5)-L; for(int i=1;i<=5;i++){ float fi=float(i); vec2 gp=L+axis*(fi*0.45); vec2 gd=v_uv-gp; gd.x*=asp; float gr=length(gd)/u_p_scale;
-          float sz=0.02+0.03*fract(fi*0.37); col+=hsv2rgb(vec3(fract(u_p_hue/360.0+fi*0.13),0.6,1.0))*u_p_ghosts*0.35*smoothstep(sz,sz*0.6,gr); }
-        gl_FragColor=vec4(clamp(o.rgb+col*u_p_bright,0.0,1.0),o.a); }` }] },
+          float sz=0.02+0.03*fract(fi*0.37); col+=hsv2rgb(vec3(fract(u_p_hue/360.0+fi*0.13),0.6,1.0))*u_p_ghosts*0.35*(1.0-smoothstep(0.0,sz,gr)); }
+        vec3 outCol=o.rgb+col*u_p_bright;
+        gl_FragColor=vec4(clamp(outCol,0.0,1.0),o.a); }` }] },
   { def: { type: 'pro_s_rays', name: 'S_Rays', category: 'lighting', heavy: true, description: 'Sapphire S_Rays: volumetric light rays streaming from bright areas away from a center point.',
       params: [P('cx', 'Center X', -0.5, 1.5, 0.001, 0.5), P('cy', 'Center Y', -0.5, 1.5, 0.001, 0.4), P('length', 'Ray Length', 0, 1, 0.005, 0.4), P('bright', 'Brightness', 0, 6, 0.01, 1),
         P('thr', 'Threshold', 0, 1, 0.01, 0.5), P('gamma', 'Threshold Gamma', 0.1, 4, 0.01, 1), P('fromSrc', 'Color From Source', 0, 1, 0.01, 1), P('hue', 'Color Hue', 0, 360, 1, 45), P('sat', 'Color Saturation', 0, 1, 0.01, 0.3),
@@ -940,10 +1164,9 @@ EFFECTS.push(
     passes: [
       { input: 'orig', scale: 0.5, fs: GLOWPASS() },
       { scale: 0.5, fs: HEAD + `uniform float u_p_cx, u_p_cy, u_p_length;
-        void main(){ vec2 c=vec2(u_p_cx,u_p_cy); vec4 acc=vec4(0.0); float w=0.0; for(int i=0;i<48;i++){ float t=float(i)/47.0; float k=1.0-u_p_length*t; float wi=1.0-t*0.85; acc+=T(u_tex,c+(v_uv-c)*k)*wi; w+=wi; } gl_FragColor=acc/w; }` },
+        void main(){ vec2 c=vec2(u_p_cx,u_p_cy); vec4 acc=vec4(0.0); float w=0.0; for(int i=0;i<32;i++){ float t=float(i)/31.0; float k=1.0-u_p_length*t; float wt=exp(-6.0*(t-0.5)*(t-0.5)); vec4 s=T(u_tex,c+(v_uv-c)*k); s.rgb=vec3(pow(s.r,2.2),pow(s.g,2.2),pow(s.b,2.2)); acc+=s*wt; w+=wt; } vec3 res=acc.rgb/w; res=vec3(pow(res.r,1.0/2.2),pow(res.g,1.0/2.2),pow(res.b,1.0/2.2)); gl_FragColor=vec4(clamp(res,0.0,1.0),acc.a/w); }` },
       { input: 'orig', aux: 1, fs: HEAD + `uniform float u_p_bright, u_p_fromSrc, u_p_hue, u_p_sat, u_p_only;
-        void main(){ vec4 o=T(u_orig,v_uv); vec3 g=T(u_aux,v_uv).rgb*u_p_bright*2.0; vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); g=mix(vec3(luma(g))*tint,g,u_p_fromSrc);
-          vec3 base=u_p_only>0.5?vec3(0.0):o.rgb; gl_FragColor=vec4(clamp(1.0-(1.0-base)*(1.0-clamp(g,0.0,1.0)),0.0,1.0),max(o.a,clamp(luma(g),0.0,1.0))); }` },
+        void main(){ vec4 o=T(u_orig,v_uv); vec4 g4=T(u_aux,v_uv); vec3 g=g4.rgb*u_p_bright*2.0; vec3 tint=hsv2rgb(vec3(u_p_hue/360.0,u_p_sat,1.0)); float gLuma=luma(g); g=mix(vec3(gLuma)*tint,g,u_p_fromSrc); vec3 base=u_p_only>0.5?vec3(0.0):o.rgb; vec3 baseLin=vec3(pow(base.r,2.2),pow(base.g,2.2),pow(base.b,2.2)); vec3 gClamped=clamp(g,0.0,1.0); vec3 gLin=vec3(pow(gClamped.r,2.2),pow(gClamped.g,2.2),pow(gClamped.b,2.2)); vec3 resultLin=1.0-(1.0-baseLin)*(1.0-gLin); vec3 result=vec3(pow(resultLin.r,1.0/2.2),pow(resultLin.g,1.0/2.2),pow(resultLin.b,1.0/2.2)); float dither=(fract(sin(dot(v_uv,vec2(12.9898,78.233)))*43758.5453)-0.5)*0.0039; result+=dither; float alpha=max(o.a,clamp(gLuma,0.0,1.0)); gl_FragColor=vec4(clamp(result,0.0,1.0),alpha); }` },
     ] },
   { def: { type: 'pro_s_lightleak', name: 'S_LightLeak', category: 'lighting', description: 'Sapphire S_LightLeak: organic film light leaks drifting over the frame.',
       params: [P('bright', 'Brightness', 0, 4, 0.01, 1), P('hue', 'Leak Color Hue', 0, 360, 1, 25), P('sat', 'Leak Saturation', 0, 1, 0.01, 0.85), P('hue2', 'Second Color Hue', 0, 360, 1, 340),
@@ -984,9 +1207,9 @@ EFFECTS.push(
         float hit=step(1.0-u_p_amount*0.6,h21(cell+fr));
         uv+=hit*(vec2(h21(cell+fr+1.0),h21(cell+fr+2.0))-0.5)*bs*4.0;
         float line=floor(v_uv.y*u_res.y/3.0); uv.x+=step(1.0-u_p_lineShift*0.3,h21(vec2(line,fr)))*(h21(vec2(line,fr+5.0))-0.5)*0.1*u_p_amount;
-        vec3 c=vec3(T(u_orig,uv+vec2(u_p_bleed*0.01*hit,0.0)).r, T(u_orig,uv).g, T(u_orig,uv-vec2(u_p_bleed*0.01*hit,0.0)).b);
-        if(hit>0.5 && u_p_quant>0.0){ float q=mix(32.0,4.0,u_p_quant); c=floor(c*q)/q; }
-        gl_FragColor=vec4(c,T(u_orig,v_uv).a); }` }] },
+        vec2 offset = vec2(u_p_bleed * 0.01 * hit, 0.0); vec3 c = vec3(T(u_orig, uv + offset).r, T(u_orig, uv).g, T(u_orig, uv - offset).b);
+        if (hit > 0.5 && u_p_quant > 0.0) { float q = mix(32.0, 4.0, u_p_quant); float noise = fract(sin(dot(v_uv, vec2(12.9898, 78.233))) * 43758.5453); c = floor(c * q + noise) / q; }
+        gl_FragColor = vec4(c, T(u_orig, v_uv).a); }` }] },
   { def: { type: 'pro_bcc_cross_glitch', name: 'BCC Cross Glitch', category: 'stylize', description: 'BCC Cross Glitch: horizontal and vertical block displacement, RGB separation, scan lines and noise.',
       params: [P('amount', 'Glitch Amount', 0, 1, 0.01, 0.5), P('blockH', 'Block Height (px)', 2, 200, 0.5, 30), P('blockW', 'Block Width (px)', 2, 400, 0.5, 120), P('dispH', 'Horizontal Displace', 0, 1, 0.01, 0.4),
         P('dispV', 'Vertical Displace', 0, 1, 0.01, 0.15), P('split', 'Color Split (px)', 0, 60, 0.5, 10), P('scan', 'Scan Lines', 0, 1, 0.01, 0.2), P('noise', 'Noise', 0, 1, 0.01, 0.15),

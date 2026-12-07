@@ -84,6 +84,7 @@ class PlaybackEngine {
     // smooth slow-mo saved in the project: (re)build the sessions in the background — after a
     // reload or when the project is opened again they come back by themselves
     if (doc && hasSmoothInterp(doc)) ensureInterpSessions(doc)
+    if (doc && hasSmoothInterp(doc)) void import('./twixtorPro').then(m => m.restoreTwixtorProSessions(doc)) // TWIXTOR PRO
   }
 
   constructor() {

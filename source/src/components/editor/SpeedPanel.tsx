@@ -10,6 +10,7 @@ import { VELOCITY_PRESETS, clipAverageSpeed, clipSourceTime, clipInstantSpeed, g
 import { runVideoLab, neuralTools } from '@/lib/engine/videolab'
 import { importFiles } from './ae/aeActions'
 import { buildInterpSession, getInterpSession, disposeInterpSession } from '@/lib/engine/interpolation'
+import { buildTwixtorProSession } from '@/lib/engine/twixtorPro' // TWIXTOR PRO
 import type { InterpQuality } from '@/lib/engine/interpolation'
 import { SectionTitle, SliderRow, Row, formatNum } from './ui-bits'
 import { Sparkles, Loader2, Trash2, Gauge, Film } from 'lucide-react'
@@ -162,7 +163,7 @@ export function SpeedPanel() {
     setInterpProgress(0)
     const usedSource = vc.duration * (vc.timeRemap ? vc.timeRemap.sourceDuration / vc.duration : vc.speed)
     try {
-      await buildInterpSession(vc, usedSource, sampleFps, p => {
+      await buildTwixtorProSession(vc, usedSource, sampleFps, p => {
         setInterpProgress(p.progress)
         setInterpMsg(p.message)
         upsertJob({ id: `interp-${vc.id}`, kind: 'interp', label: `Interpolate ${vc.name}`, status: 'running', progress: p.progress, message: p.message })
