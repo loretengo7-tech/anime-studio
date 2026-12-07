@@ -18,9 +18,10 @@ import { buildTemplateProject } from './editTemplate'
 import { askClaude } from './aiClient'
 import { planVelocity, applyVelocity } from './v2/velocityTransfer'
 import { pickWindow, refEnergyNorm } from './v2/windowPick'
+import { sceneColorsAll } from './v2/sceneColor'
 
 
-export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean }
+export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean; track?: boolean }
 export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; scenes: number }
 type Progress = (phase: string, p: number) => void
 /** live step for the "AI building" animation: what was just done, and where (comp time) */
@@ -343,6 +344,8 @@ export async function directReplace(
     prof.push(await profileClip(used[i], p => onProgress(`Analizando ${used[i].name} (${i + 1}/${used.length})…`, 0.08 + 0.7 * ((i + p) / used.length))))
   }
   const refColor = opts.copyCC ? (onProgress('Midiendo el color del template…', 0.8), await referenceColor(ref)) : null
+  // the look of each reference shot (grade, contrast, blacks) comes from its own frames
+  const sceneCols = await sceneColorsAll(a).catch(() => [] as (ColorStats | null)[])
 
   // ---- doc
   onProgress('Armando el timeline…', 0.9)
@@ -390,6 +393,8 @@ export async function directReplace(
       : { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
     reframeJobs.push({ layer, asset, g, src0, srcLen, len }) // any resolution: decided below from the REAL frame size
     for (const n of applyVelocity(layer, plan, asset.fps || a.fps || 30)) aiStep('speed', `${plan.note} · ${n}`, seg.start, a.duration)
+    const sc = sceneCols[k]
+    if (sc && !refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), sc, opts.ccAmount ?? 0.9)]
     if (refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), refColor, opts.ccAmount ?? 1)]
     // the template's music is the only audio: the clips' own sound muddies it
     layer.muted = true
@@ -417,6 +422,7 @@ export async function directReplace(
       aiStep('camera', `Encuadrando al personaje en ${tcS(j.layer.start)}`, j.layer.start, a.duration)
       const key = `${j.asset.id}:${j.src0}:${j.srcLen.toFixed(2)}`
       let pts = found.get(key)
+      if (!pts && opts.track === false) { pts = [{ t: j.src0, x: 0.5, y: 0.5 }]; found.set(key, pts) }
       if (!pts) { pts = await (j.asset.kind === 'image' ? locateInImage(j.asset) : locateCharacter(j.asset, j.src0, j.src0 + j.srcLen)).catch(() => [{ t: j.src0, x: 0.5, y: 0.5 }]); found.set(key, pts) }
       reframeLayer(j.layer, sw, sh, W, H, pts, j.src0, j.srcLen, j.len)
     }

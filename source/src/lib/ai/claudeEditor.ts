@@ -12,6 +12,7 @@ import type { AssetMeta, Clip, ProjectDoc } from '@/lib/engine/types'
 import { validateOperations, executeOperations } from '@/lib/engine/aiTools'
 import { buildSystemPrompt, parseAIResponse } from './prompt'
 import { askClaude } from './aiClient'
+import { EFFECT_MAP } from '@/lib/engine/effects'
 import type { EditAnalysis } from './editTemplate'
 
 type Progress = (phase: string, progress: number) => void
@@ -88,7 +89,8 @@ const RULES = `
 YOU ARE REPLICATING A REFERENCE EDIT (template mode). The user's clips are already cut and placed on the beat, one per shot, with the reference's speed/Twixtor. Your job: everything else, so each shot LOOKS AND MOVES like the reference.
 - Each reference shot comes as a contact sheet (frames left→right, top→bottom, evenly spread over the shot, about ${FPS} per second). Read them like an editor: camera moves (zoom, pan, rotation, shake: amount and timing), flashes/white frames, glow/bloom, RGB split / chromatic aberration, halftone, blur, glitch, film grain, vignette, light leaks, overlays, speed feel, transitions between shots, brightness/contrast changes over time.
 - Use the FULL effect catalog (halftone, rgb_split, glow, shake, etc.). Animate with add_keyframes (times relative to clip start) when the reference changes over the shot. Match strength honestly: subtle stays subtle.
-- Do NOT recolour (tint/hue/saturation grading): colour is a separate tool. Brightness/contrast only if the reference clearly pulses or flashes.
+- Each clip already carries a colour match of its reference shot (colour-category effects): keep them, do not add more grading.
+- Halftone: a dot screen over a still-coloured image = pro_halftone (S_Halftone) with low mix/opacity; 'Manga Halftone' (halftone) ONLY when the shot becomes a black & white manga page. Same care for every look: pick the effect whose description matches what you SEE, and its strength.
 - Do not move/trim/split/delete the placed clips and do not touch speed/time remap unless a shot clearly needs it.
 - Never add text that is a watermark, handle or app logo (TikTok, @names, CapCut…).
 - Only use the clipIds given. Up to 200 operations.`
@@ -113,8 +115,33 @@ async function applyLive(doc: ProjectDoc, ops: ReturnType<typeof validateOperati
 async function ask(content: (Img | { type: 'text'; text: string })[], signal?: AbortSignal) {
   const raw = await askClaude({ kind: 'template', system: buildSystemPrompt() + RULES, messages: [{ role: 'user', content: content as never }], maxTokens: 24000, signal })
   const { reply, operations } = parseAIResponse(raw)
-  const { valid, errors } = validateOperations(operations)
+  const v0 = validateOperations(operations)
+  // never copy watermarks / handles / app logos
+  const bad = /tiktok|capcut|instagram|@|\.com|_oficial|official/i
+  const valid = v0.valid.filter(o => !(o.op === 'add_text' && bad.test(JSON.stringify(o))))
+  const errors = v0.errors
   return { reply, valid, errors }
+}
+
+/** Gemini watches the WHOLE reference video (motion, timing, transitions) and writes a per-shot breakdown. */
+async function watchVideo(ref: AssetMeta, segs: EditAnalysis['segments'], signal?: AbortSignal): Promise<string> {
+  try {
+    const { mediaManager } = await import('@/lib/media/mediaManager')
+    const url = mediaManager.urlOf(ref.id) || ref.proxyUrl || ref.url
+    if (!url) return ''
+    const blob = await (await fetch(url)).blob()
+    if (blob.size > 14e6) return ''
+    const b64 = await new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] ?? ''); r.onerror = rej; r.readAsDataURL(blob) })
+    const shots = segs.map((s, k) => `shot ${k}: ${s.start.toFixed(2)}-${s.end.toFixed(2)}s`).join('\n')
+    return await askClaude({
+      kind: 'template', provider: 'gemini', maxTokens: 6000, signal,
+      system: 'You are a senior anime-edit (AMV) analyst. Describe precisely, no fluff.',
+      messages: [{ role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: (blob.type || 'video/mp4') as never, data: b64 } },
+        { type: 'text', text: `Watch this edit with its motion and audio. For EACH shot below, list in one line: camera (zoom in/out %, pan, rotation, shake strength and exact moments), flashes/white frames, transition into the next shot, speed feel (slow-mo, ramp), and every visual effect with its strength (glow, RGB split, halftone dots, blur, grain, glitch, overlays, light leaks…). Ignore watermarks/logos.\n${shots}` },
+      ] as never }],
+    })
+  } catch { return '' }
 }
 
 /** Claude edits `doc` (clips already placed) to replicate the reference. */
@@ -129,14 +156,18 @@ export async function claudeEdit(
   const notes: string[] = []
   let doc = doc0
   // a clean base: Claude decides every effect
-  for (const c of doc.clips) if (c.kind === 'video' || c.kind === 'precomp' || c.kind === 'image') c.effects = []
+  for (const c of doc.clips) if (c.kind === 'video' || c.kind === 'precomp' || c.kind === 'image') c.effects = (c.effects ?? []).filter(e => EFFECT_MAP[e.type]?.category === 'color')
+  // the edit ends with its last real shot (end cards are trimmed)
+  if (segs.length && doc.composition) doc.composition.duration = +segs[segs.length - 1].end.toFixed(3)
 
   onProgress('Analizando el edit cuadro por cuadro…', 0.05)
   const refs = await refSheets(ref, shots, aspect, cancelled)
 
+  onProgress('Mirando el edit completo…', 0.15)
+  const watched = await watchVideo(ref, segs, opts.signal)
   // ---- pass 1: build
   onProgress('Armando el edit…', 0.2)
-  const c1: (Img | { type: 'text'; text: string })[] = [{ type: 'text', text: `Reference edit: ${a.duration.toFixed(2)}s, ${segs.length} shots, beats at ${(a.beats ?? []).slice(0, 80).map(b => b.toFixed(2)).join(',')}.\nShots and the user's clip placed on each:\n${sceneList(doc, segs)}\nContact sheets of each REFERENCE shot follow, in order.` }]
+  const c1: (Img | { type: 'text'; text: string })[] = [{ type: 'text', text: `Reference edit: ${a.duration.toFixed(2)}s, ${segs.length} shots, beats at ${(a.beats ?? []).slice(0, 80).map(b => b.toFixed(2)).join(',')}.\nShots and the user's clip placed on each:\n${sceneList(doc, segs)}\nContact sheets of each REFERENCE shot follow, in order.${watched ? `\nA video analyst WATCHED the whole edit in motion; trust it for motion, timing and transitions:\n${watched.slice(0, 8000)}` : ''}` }]
   refs.forEach((r, k) => { c1.push({ type: 'text', text: `shot ${k}` }); c1.push(img(r)) })
   c1.push({ type: 'text', text: 'Emit the operations that replicate every shot.' })
   let r1 = await ask(c1, opts.signal)

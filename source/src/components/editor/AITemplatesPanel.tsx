@@ -108,7 +108,7 @@ function AITemplatesInner() {
         effects: [...new Set(spec.segments.flatMap(s => s.effects.map(e => e.type.replace(/^(sx_|pro_)/, '').replace(/_/g, ' '))))],
         shakes: spec.segments.map((s, i) => (s.shake > 0.05 ? analysis.segments[i]?.start : undefined)).filter((t): t is number => t !== undefined),
       })
-      const r = await directReplace(spec, { ...analysis, frames: analysis.frames ?? [] }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt, reframe: false }, (phase, progress) => setBusy({ phase, progress }))
+      const r = await directReplace(spec, { ...analysis, frames: analysis.frames ?? [] }, refAsset, clipsIn, { copyCC: staff && cc, ccAmount: ccAmt, track: false }, (phase, progress) => setBusy({ phase, progress }))
       for (const a of clipsIn) mediaManager.registerAsset(a)
       const { openProjectDoc } = await import('./HomeScreen')
       await openProjectDoc(r.doc)
@@ -127,7 +127,7 @@ function AITemplatesInner() {
         useEditorStore.getState().replaceDoc(ce.doc, true)
         playbackEngine.clearCache()
         const { matchTemplate } = await import('@/lib/ai/templateMatch')
-        const m = await matchTemplate(ce.doc, analysis, refAsset, { maxIter: 1 }, (phase, progress) => setBusy({ phase, progress }))
+        const m = await matchTemplate(ce.doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase, progress }))
         useEditorStore.getState().replaceDoc(m.doc, true)
         playbackEngine.clearCache()
         setMatch(m.report)

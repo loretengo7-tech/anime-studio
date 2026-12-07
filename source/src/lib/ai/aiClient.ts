@@ -24,8 +24,9 @@ export async function askClaude(opts: {
   messages: Anthropic.MessageParam[]
   maxTokens?: number
   signal?: AbortSignal
+  provider?: 'gemini'
 }): Promise<string> {
-  const run = callAI<{ text: string; stop_reason: string }>({ action: 'run', kind: opts.kind, system: opts.system, messages: opts.messages, max_tokens: opts.maxTokens })
+  const run = callAI<{ text: string; stop_reason: string }>({ action: 'run', ...(opts.provider ? { provider: opts.provider } : {}), kind: opts.kind, system: opts.system, messages: opts.messages, max_tokens: opts.maxTokens })
   const r = opts.signal
     ? await Promise.race([run, new Promise<never>((_, rej) => opts.signal!.addEventListener('abort', () => rej(new Error('Cancelled')), { once: true }))])
     : await run

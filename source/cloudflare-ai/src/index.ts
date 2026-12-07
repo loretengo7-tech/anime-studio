@@ -60,7 +60,7 @@ async function handle(req: Request): Promise<Response> {
   const user = userData?.user
   if (userErr || !user) return json(401, { error: 'not_signed_in', message: 'Sign in to use the AI.' })
 
-  let body: { action?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number }
+  let body: { action?: string; provider?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number }
   try { body = await req.json() } catch { return json(400, { error: 'bad_json' }) }
 
   let acc: Awaited<ReturnType<typeof account>>
@@ -107,7 +107,8 @@ async function handle(req: Request): Promise<Response> {
   // another Anthropic-compatible server with ANTHROPIC_BASE_URL_N (+ optional ANTHROPIC_MODEL_N,
   // ANTHROPIC_AUTH_N = "bearer" | "x-api-key"); GEMINI_API_KEY adds Google Gemini. Each one is tried
   // in order until one answers.
-  const providers = keyChain()
+  // provider: 'gemini' → only Gemini (it watches whole videos; the others take images only)
+  const providers = body.provider === 'gemini' ? keyChain().filter(p => p.type === 'gemini') : keyChain()
   if (!providers.length) return json(503, { error: 'ai_not_configured', message: 'The AI is not configured on the server yet.' })
 
   const maxTokens = Math.min(MAX_TOKENS[kind], Number(body.max_tokens) || MAX_TOKENS[kind])

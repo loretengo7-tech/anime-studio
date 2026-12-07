@@ -186,10 +186,10 @@ function checks(r: SceneMetrics, g: SceneMetrics, own: Set<string> = new Set()):
   const add = (key: string, label: string, ref: number, got: number, tol: number, weight = 1, err = Math.abs(got - ref) / tol) =>
     out.push({ key, label, ref, got, tol, err, pass: err <= 1, weight })
   // colour is Copy CC's job: the template only matches it when asked to
-  if (MATCH_COLOR) {
   add('luma', 'Luminancia', r.luma, g.luma, 0.04)
   add('std', 'Contraste', r.std, g.std, 0.035)
   add('sat', 'Saturación', r.sat, g.sat, 0.05)
+  if (MATCH_COLOR) {
   const castErr = Math.max(...[0, 1, 2].map(i => Math.abs(g.cast[i] - r.cast[i])))
   add('cast', 'Tinte (cast)', 0, castErr, 0.05)
   }
@@ -603,7 +603,7 @@ export async function matchTemplate(
         const e = had ?? fxOf(layer, 'glow', 'match', { intensity: 0, threshold: 0.35, radius: 20 })
         // darker footage than the template: a high threshold leaves nothing to glow
         if ((e.params.threshold as number) > 0.4) e.params.threshold = 0.4
-        s.knobs.set('glow', { label: 'Glow', get: () => e.params.intensity as number, set: v => { e.params.intensity = v }, min: 0, max: 2, maxStep: 0.8, slope0: 0.02, hist: [] })
+        s.knobs.set('glow', { label: 'Glow', get: () => e.params.intensity as number, set: v => { e.params.intensity = v }, min: 0, max: 5, maxStep: 0.8, slope0: 0.02, hist: [] })
       }
       if (step(s.knobs.get('glow')!, g.glow, r.glow)) s.actions.push(`Glow → ${s.knobs.get('glow')!.get().toFixed(2)}`)
     }
