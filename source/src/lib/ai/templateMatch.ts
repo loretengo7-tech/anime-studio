@@ -185,16 +185,19 @@ function checks(r: SceneMetrics, g: SceneMetrics, own: Set<string> = new Set()):
   const out: Check[] = []
   const add = (key: string, label: string, ref: number, got: number, tol: number, weight = 1, err = Math.abs(got - ref) / tol) =>
     out.push({ key, label, ref, got, tol, err, pass: err <= 1, weight })
+  // colour is Copy CC's job: the template only matches it when asked to
+  if (MATCH_COLOR) {
   add('luma', 'Luminancia', r.luma, g.luma, 0.04)
   add('std', 'Contraste', r.std, g.std, 0.035)
   add('sat', 'Saturación', r.sat, g.sat, 0.05)
   const castErr = Math.max(...[0, 1, 2].map(i => Math.abs(g.cast[i] - r.cast[i])))
   add('cast', 'Tinte (cast)', 0, castErr, 0.05)
+  }
   let inter = 0
   for (let i = 0; i < 48; i++) inter += Math.min(r.hist[i], g.hist[i])
   inter /= 3
   // the histogram depends on the footage too: scored, never a failure on its own
-  out.push({ key: 'hist', label: 'Histograma', ref: 1, got: inter, tol: 0.35, err: (1 - inter) / 0.35, pass: true, weight: 1 })
+  if (MATCH_COLOR) out.push({ key: 'hist', label: 'Histograma', ref: 1, got: inter, tol: 0.35, err: (1 - inter) / 0.35, pass: true, weight: 1 })
   add('shake', 'Shake (px RMS)', r.shake, g.shake, Math.max(1.5, 0.25 * r.shake))
   add('travel', 'Paneo (px)', r.travel, g.travel, Math.max(12, 0.3 * r.travel))
   add('zoom', 'Zoom', r.zoom, g.zoom, Math.max(0.03, 0.25 * Math.abs(r.zoom)))
@@ -365,10 +368,12 @@ function layerFor(doc: ProjectDoc, start: number, end: number): Clip | null {
   return cands[0] ?? null
 }
 
+let MATCH_COLOR = false
 export async function matchTemplate(
   doc0: ProjectDoc, a: Omit<EditAnalysis, 'frames'>, ref: AssetMeta, opts: MatchOptions, onProgress: Progress,
 ): Promise<{ doc: ProjectDoc; report: MatchReport }> {
   const t0 = performance.now()
+  MATCH_COLOR = !!(opts as { matchColor?: boolean }).matchColor
   const isCancelled = opts.isCancelled ?? (() => false)
   const maxIter = Math.max(1, opts.maxIter ?? 4)
   const doc: ProjectDoc = JSON.parse(JSON.stringify(doc0))

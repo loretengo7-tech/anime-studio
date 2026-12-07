@@ -334,9 +334,9 @@ export async function requestTemplate(a: EditAnalysis, userNotes: string, signal
 /** Plain-language notes about what was measured (shakes, zooms, flashes, tempo). */
 function measuredNotes(a: EditAnalysis): string[] {
   const out: string[] = []
-  const sh = (a.motion ?? []).map((m, i) => (m && m.shake > 1.5 ? `${a.segments[i].start.toFixed(1)}s (${m.shake > 6 ? 'fuerte' : 'suave'})` : '')).filter(Boolean)
+  const sh = (a.motion ?? []).map((m, i) => (m && a.segments[i] && m.shake > 1.5 ? `${a.segments[i].start.toFixed(1)}s (${m.shake > 6 ? 'fuerte' : 'suave'})` : '')).filter(Boolean)
   if (sh.length) out.push(`Shakes medidos en: ${sh.slice(0, 10).join(', ')}${sh.length > 10 ? '…' : ''} — ya están como keyframes con motion blur.`)
-  const zo = (a.motion ?? []).map((m, i) => (m && Math.abs(m.zoom) > 0.02 ? `${a.segments[i].start.toFixed(1)}s (${m.zoom > 0 ? '+' : ''}${Math.round(m.zoom * 100)}%)` : '')).filter(Boolean)
+  const zo = (a.motion ?? []).map((m, i) => (m && a.segments[i] && Math.abs(m.zoom) > 0.02 ? `${a.segments[i].start.toFixed(1)}s (${m.zoom > 0 ? '+' : ''}${Math.round(m.zoom * 100)}%)` : '')).filter(Boolean)
   if (zo.length) out.push(`Zooms en: ${zo.slice(0, 10).join(', ')}.`)
   if (a.flashes.length) out.push(`${a.flashes.length} flashes blancos (en la pista Flashes).`)
   if (a.transitions?.length) {
@@ -357,7 +357,7 @@ function sanitize(t: TemplateSpec, a: EditAnalysis): TemplateSpec {
   t.segments = t.segments.filter(sg => Number.isInteger(sg.i) && sg.i >= 0 && sg.i < a.segments.length)
   for (const sg of t.segments) if (sg.text && (!sg.text.content?.trim() || /@|tiktok|instagram|capcut|\.com|_oficial|official/i.test(sg.text.content))) sg.text = null
   const fx = (list: { type: string; params?: Record<string, number> }[]) => list
-    .filter(e => TEMPLATE_EFFECTS.includes(e.type))
+    .filter(e => TEMPLATE_EFFECTS.includes(e.type) && EFFECT_MAP[e.type]?.category !== 'color') // colour = Copy CC
     .slice(0, 4)
     .map(e => {
       const def = EFFECT_MAP[e.type]

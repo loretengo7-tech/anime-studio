@@ -75,7 +75,7 @@ export function applyVelocity(layer: Clip, plan: VelocityPlan, fps: number): str
       ? v.timeRemap.sourceDuration
       : v.duration * (v.speed ?? 1)
     if (used > 2 / Math.max(1, fps)) {
-      v.smoothInterp = { from: v.inPoint, to: v.inPoint + used, fps: Math.max(12, Math.round(fps) || 30), quality: 'balanced' }
+      v.smoothInterp = { from: v.inPoint, to: v.inPoint + used, fps: Math.max(30, Math.round(fps) || 30), quality: 'quality' }
       notes.push('Twixtor suave activado')
     }
   }
