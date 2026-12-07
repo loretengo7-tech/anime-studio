@@ -22,6 +22,7 @@ import { flattenForMedia, rootView } from './precomp'
 import { projectDuration, activeAt } from './types'
 import { Compositor } from './compositor'
 import { ensureLut } from './lutLibrary'
+import { ensureClipLuts } from './colorasx'
 import { mediaManager } from '../media/mediaManager'
 import { audioEngine } from './audio'
 import { playbackEngine } from './playback'
@@ -319,6 +320,7 @@ async function exportPrecise(
   // force canvas size to export resolution (resize() recreates buffers at canvas size)
   compositor.resize()
   if (doc.composition.lut && !(await ensureLut(doc.composition.lut.id))) notes.push('LUT "' + doc.composition.lut.name + '" was not found on this device and was skipped')
+  await ensureClipLuts(doc)
 
   // Prewarm: getElement creates video elements LAZILY. Without this wait the
   // first frames seek elements that are still loading → 350 ms seek timeouts
@@ -691,6 +693,7 @@ async function exportRealtime(
   compositor.attach(canvas, true)
   compositor.resize()
   if (doc.composition.lut) await ensureLut(doc.composition.lut.id)
+  await ensureClipLuts(doc)
 
   const stream = canvas.captureStream(fps)
   // audio: attach the live WebAudio mix when there is something audible;

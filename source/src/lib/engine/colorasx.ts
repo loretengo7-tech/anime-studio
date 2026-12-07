@@ -11,6 +11,7 @@
  */
 import type { EffectDef } from './types'
 import { P, MIXP, SH, type SxEffect } from './sfxShared'
+import { getLutSync, ensureLut } from './lutLibrary'
 
 export const CASX_PACK = 'ColorASX'
 export const CASX_WHEELS = ['lift', 'gamma', 'gain', 'offset'] as const
@@ -173,3 +174,117 @@ export function rgbToWheel(r: number, g: number, b: number): { x: number; y: num
   const y = (Math.sqrt(3) / 2) * (g - b)
   return { x: x / 1.5, y: y / 1.5 }
 }
+
+// ---------------------------------------------------------------- Per-clip LUT (phase 3)
+/**
+ * Effect params are numbers, so the LUT library id ('lut_<hash36>_<len36>') is
+ * stored as two exact integers (lutH, lutL) and rebuilt here.
+ */
+export function lutIdToParams(id: string): { lutH: number; lutL: number } | null {
+  const m = /^lut_([0-9a-z]+)_([0-9a-z]+)$/.exec(id)
+  return m ? { lutH: parseInt(m[1], 36), lutL: parseInt(m[2], 36) } : null
+}
+export function paramsToLutId(p: Record<string, number>): string | null {
+  const h = Math.round(p.lutH ?? 0), l = Math.round(p.lutL ?? 0)
+  return l > 0 ? `lut_${h.toString(36)}_${l.toString(36)}` : null
+}
+
+/** Parse a 3D .cube into the tiled atlas the shader reads (width n*n, height n). */
+export function cubeToAtlas(text: string): { size: number; pixels: Uint8Array } | null {
+  let size = 0
+  const data: number[] = []
+  let dmin = [0, 0, 0], dmax = [1, 1, 1]
+  for (const raw of text.split('\n')) {
+    const l = raw.trim()
+    if (!l || l.startsWith('#')) continue
+    const sz = /^LUT_3D_SIZE\s+(\d+)/.exec(l); if (sz) { size = +sz[1]; continue }
+    const dn = /^DOMAIN_MIN\s+(\S+)\s+(\S+)\s+(\S+)/.exec(l); if (dn) { dmin = [+dn[1], +dn[2], +dn[3]]; continue }
+    const dx = /^DOMAIN_MAX\s+(\S+)\s+(\S+)\s+(\S+)/.exec(l); if (dx) { dmax = [+dx[1], +dx[2], +dx[3]]; continue }
+    if (/^[A-Za-z_]/.test(l)) continue
+    const v = l.split(/\s+/).map(Number)
+    if (v.length >= 3 && v.every(Number.isFinite)) data.push(v[0], v[1], v[2])
+  }
+  if (size < 2 || size > 128 || data.length < size * size * size * 3) return null
+  const w = size * size, px = new Uint8Array(w * size * 4)
+  const n = (x: number, k: number) => Math.round(Math.max(0, Math.min(1, (x - dmin[k]) / ((dmax[k] - dmin[k]) || 1))) * 255)
+  for (let b = 0; b < size; b++) for (let g = 0; g < size; g++) for (let r = 0; r < size; r++) {
+    const si = (b * size * size + g * size + r) * 3
+    const di = (g * w + b * size + r) * 4
+    px[di] = n(data[si], 0); px[di + 1] = n(data[si + 1], 1); px[di + 2] = n(data[si + 2], 2); px[di + 3] = 255
+  }
+  return { size, pixels: px }
+}
+
+const lutTextures = new WeakMap<WebGLRenderingContext, Map<string, { tex: WebGLTexture; size: number }>>()
+function lutTexture(gl: WebGLRenderingContext, id: string): { tex: WebGLTexture; size: number } | null {
+  let cache = lutTextures.get(gl)
+  if (!cache) { cache = new Map(); lutTextures.set(gl, cache) }
+  const hit = cache.get(id)
+  if (hit) return hit
+  const cube = getLutSync(id) // async load on a miss; the preview re-renders when it arrives
+  if (!cube) return null
+  const atlas = cubeToAtlas(cube)
+  if (!atlas) return null
+  const tex = gl.createTexture()!
+  gl.activeTexture(gl.TEXTURE5)
+  gl.bindTexture(gl.TEXTURE_2D, tex)
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, atlas.size * atlas.size, atlas.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, atlas.pixels)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+  const e = { tex, size: atlas.size }
+  cache.set(id, e)
+  if (cache.size > 16) { const [k0, old] = cache.entries().next().value!; gl.deleteTexture(old.tex); cache.delete(k0) }
+  return e
+}
+
+/** Exporter: make sure every per-clip LUT is in memory before the first frame. */
+export async function ensureClipLuts(doc: unknown): Promise<void> {
+  const ids = new Set<string>()
+  const walk = (x: unknown) => {
+    if (Array.isArray(x)) { x.forEach(walk); return }
+    if (!x || typeof x !== 'object') return
+    const o = x as Record<string, unknown>
+    if (o.type === 'casx_lut' && o.params && typeof o.params === 'object') { const id = paramsToLutId(o.params as Record<string, number>); if (id) ids.add(id) }
+    Object.values(o).forEach(walk)
+  }
+  walk(doc)
+  await Promise.all([...ids].map(id => ensureLut(id)))
+}
+
+const LUT_FS = SH + `
+uniform float u_p_mix, u_lutSize;
+uniform sampler2D u_lutTex;
+vec3 lut(vec3 c){
+  float n = u_lutSize;
+  float b = clamp(c.b, 0.0, 1.0) * (n - 1.0);
+  float t0 = floor(b), f = b - t0, t1 = min(t0 + 1.0, n - 1.0);
+  float x = clamp(c.r, 0.0, 1.0) * (n - 1.0) + 0.5, y = (clamp(c.g, 0.0, 1.0) * (n - 1.0) + 0.5) / n;
+  vec3 s0 = texture2D(u_lutTex, vec2((t0 * n + x) / (n * n), y)).rgb;
+  vec3 s1 = texture2D(u_lutTex, vec2((t1 * n + x) / (n * n), y)).rgb;
+  return mix(s0, s1, f);
+}
+void main(){
+  vec4 o = T(u_orig, v_uv);
+  if (u_lutSize < 1.5) { gl_FragColor = o; return; }
+  vec3 base = o.a > 0.0 ? o.rgb / o.a : o.rgb;
+  gl_FragColor = vec4(mix(base, lut(base), u_p_mix) * o.a, o.a);
+}`
+
+COLORASX_FX.push({
+  def: def('casx_lut', 'ColorASX LUT',
+    'Aplica un LUT 3D (.cube) solo a este clip, con intensidad ajustable. Úsalo después de las primarias / curvas como en un nodo de DaVinci.', [
+      P('lutH', 'LUT id A (interno)', 0, 4294967295, 1, 0), P('lutL', 'LUT id B (interno)', 0, 1e9, 1, 0),
+      P('mix', 'Intensity', 0, 1, 0.01, 1),
+    ]),
+  passes: [{ input: 'orig', fs: LUT_FS }],
+  bind: (gl, loc, params) => {
+    const id = paramsToLutId(params)
+    const t = id ? lutTexture(gl, id) : null
+    gl.activeTexture(gl.TEXTURE5)
+    gl.bindTexture(gl.TEXTURE_2D, t ? t.tex : null)
+    gl.uniform1i(loc('u_lutTex'), 5)
+    gl.uniform1f(loc('u_lutSize'), t ? t.size : 0)
+  },
+})

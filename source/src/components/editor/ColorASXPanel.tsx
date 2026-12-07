@@ -8,10 +8,17 @@ import { useRef, useState } from 'react'
 import { useEditorStore } from '@/lib/store/editorStore'
 import { uid } from '@/lib/engine/types'
 import { defaultParams } from '@/lib/engine/effects'
-import { CASX_WHEELS, CASX_CURVE_CH, CASX_CURVE_X, CASX_HUES, CASX_HUE_MODES, wheelToRgb, rgbToWheel } from '@/lib/engine/colorasx'
+import { CASX_WHEELS, CASX_CURVE_CH, CASX_CURVE_X, CASX_HUES, CASX_HUE_MODES, wheelToRgb, rgbToWheel, lutIdToParams, paramsToLutId, cubeToAtlas } from '@/lib/engine/colorasx'
+import { putLut, onLutLoaded } from '@/lib/engine/lutLibrary'
+import { playbackEngine } from '@/lib/engine/playback'
+
+// a clip LUT that finishes loading from IndexedDB must not stay hidden behind cached frames
+if (typeof window !== 'undefined') onLutLoaded(() => playbackEngine.clearCache())
+const LUT_NAMES_KEY = 'casx-lut-names'
+const lutNames = (): Record<string, string> => { try { return JSON.parse(localStorage.getItem(LUT_NAMES_KEY) ?? '{}') } catch { return {} } }
 import { SectionTitle } from './ui-bits'
 
-type FxType = 'casx_primaries' | 'casx_curves' | 'casx_huecurves'
+type FxType = 'casx_primaries' | 'casx_curves' | 'casx_huecurves' | 'casx_lut'
 
 function useCasx() {
   const doc = useEditorStore(s => s.doc)
@@ -149,7 +156,9 @@ function CurveEditor({ values, color, periodic, range, onChange, labels }: {
 // ---------------------------------------------------------------- Panel
 export function ColorASXPanel() {
   const c = useCasx()
-  const [page, setPage] = useState<'primaries' | 'curves' | 'hue'>('primaries')
+  const [page, setPage] = useState<'primaries' | 'curves' | 'hue' | 'lut'>('primaries')
+  const lutRef = useRef<HTMLInputElement>(null)
+  const toast = useEditorStore(s => s.toast)
   const [ch, setCh] = useState<(typeof CASX_CURVE_CH)[number]>('m')
   const [hm, setHm] = useState<(typeof CASX_HUE_MODES)[number]['key']>('hs')
   if (!c.clip) return <div className="p-3 text-xs text-zinc-500">Selecciona un clip para usar ColorASX.</div>
@@ -166,12 +175,28 @@ export function ColorASXPanel() {
       </div>
     )
   }
+  const loadLut = async (file: File) => {
+    try {
+      const text = await file.text()
+      if (!cubeToAtlas(text)) { toast({ kind: 'error', title: 'LUT .cube inválido', detail: 'Solo LUTs 3D .cube (tamaño 2–128)' }); return }
+      const id = await putLut(text)
+      const p = lutIdToParams(id)
+      if (!p) return
+      const names = lutNames(); names[id] = file.name.replace(/\.cube$/i, ''); localStorage.setItem(LUT_NAMES_KEY, JSON.stringify(names))
+      c.set('casx_lut', p, 'casx-lut')
+      toast({ kind: 'success', title: `LUT aplicado al clip (${file.name})`, detail: 'Se guarda con el proyecto y sale en la exportación' })
+    } catch (e) {
+      toast({ kind: 'error', title: 'No se pudo cargar el LUT', detail: e instanceof Error ? e.message : String(e) })
+    }
+  }
+  const lutFx = c.fx('casx_lut')
+  const lutId = lutFx ? paramsToLutId(lutFx.params) : null
   const chColor = { m: '#e5e5e5', r: '#f87171', g: '#4ade80', b: '#60a5fa' }
 
   return (
     <div className="p-3 pb-10">
       <div className="flex gap-1 mb-3">
-        {([['primaries', 'Primaries'], ['curves', 'Curves'], ['hue', 'Hue Curves']] as const).map(([k, l]) => (
+        {([['primaries', 'Primaries'], ['curves', 'Curves'], ['hue', 'Hue Curves'], ['lut', 'LUT']] as const).map(([k, l]) => (
           <button key={k} onClick={() => setPage(k)} className={`flex-1 py-1.5 rounded-lg text-[11px] ${page === k ? 'bg-violet-500/30 text-white' : 'gbtn text-zinc-400'}`}>{l}</button>
         ))}
       </div>
@@ -233,6 +258,22 @@ export function ColorASXPanel() {
           <button className="flex-1 py-1.5 rounded-lg gbtn text-[11px] text-zinc-400" onClick={() => c.reset('casx_huecurves', CASX_HUES.map((_, i) => `${hm}${i}`))}>Reset curva</button>
         </div>
         <Slider c={c} t="casx_huecurves" label="Key Mix" k="mix" min={0} max={1} />
+      </>)}
+
+      {page === 'lut' && (<>
+        {head('casx_lut', 'LUT del clip')}
+        <input ref={lutRef} type="file" accept=".cube,text/plain" className="hidden" onChange={e => { const f = e.target.files?.[0]; if (f) void loadLut(f); e.target.value = '' }} />
+        {lutId ? (<>
+          <div className="text-[11px] text-zinc-300 mb-1.5">Activo: <b>{lutNames()[lutId] ?? 'LUT'}</b></div>
+          <Slider c={c} t="casx_lut" label="Intensity" k="mix" min={0} max={1} />
+          <div className="flex gap-2 mt-2">
+            <button className="flex-1 py-2 rounded-xl gbtn text-zinc-300 text-xs" onClick={() => lutRef.current?.click()}>Reemplazar…</button>
+            <button className="flex-1 py-2 rounded-xl gbtn text-red-400 text-xs" onClick={() => c.reset('casx_lut')}>Quitar</button>
+          </div>
+        </>) : (
+          <button className="w-full py-2.5 rounded-xl gbtn text-zinc-300 text-sm" onClick={() => lutRef.current?.click()}>Importar LUT .cube</button>
+        )}
+        <div className="text-[10px] text-zinc-600 mt-2">Afecta solo al clip seleccionado (el LUT de &quot;Looks &amp; LUT&quot; afecta a toda la composición). Se aplica en el orden de la pila de efectos, como un nodo.</div>
       </>)}
     </div>
   )

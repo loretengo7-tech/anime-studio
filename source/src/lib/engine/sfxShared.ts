@@ -17,7 +17,11 @@ export interface SxPass {
   dir?: [number, number]
   radius?: (p: Record<string, number>) => number
 }
-export interface SxEffect { def: EffectDef; passes: SxPass[]; history?: boolean }
+export interface SxEffect {
+  def: EffectDef; passes: SxPass[]; history?: boolean
+  /** Optional: bind extra textures/uniforms for a pass (units 3-5 are free). */
+  bind?: (gl: WebGLRenderingContext, loc: (name: string) => WebGLUniformLocation | null, params: Record<string, number>) => void
+}
 
 export const P = (key: string, label: string, min: number, max: number, step: number, def: number, choices?: string[]) =>
   ({ key, label, min, max, step, default: def, uniform: key, ...(choices ? { choices } : {}) })

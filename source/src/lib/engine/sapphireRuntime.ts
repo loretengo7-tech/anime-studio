@@ -168,6 +168,7 @@ class SxRunner {
         gl.uniform2f(L('u_dir'), pass.dir?.[0] ?? 0, pass.dir?.[1] ?? 0)
         gl.uniform1f(L('u_radius'), (pass.radius?.(params) ?? 0) * s * k)
         for (const [key, v] of Object.entries(params)) gl.uniform1f(L(`u_p_${key}`), v)
+        fx.bind?.(gl, L, params)
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
         outs.push(t.tex)
         prev = t.tex
