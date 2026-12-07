@@ -26,6 +26,8 @@
       "main.cjs",
       "preload.cjs",
       "ofx.cjs",
+      "twixtor-rife-main.cjs",
+      "twixtor-rife-preload.cjs",
       "icon.png",
       "app/**/*"
     ],
