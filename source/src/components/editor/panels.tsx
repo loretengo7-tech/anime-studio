@@ -17,6 +17,7 @@ import { putLut } from '@/lib/engine/lutLibrary'
 import { TEXT_ANIMATIONS } from '@/lib/engine/textRenderer'
 import { listInstalledPlugins, installPluginFromJSON, uninstallPlugin, getPluginEffectDefs, SAMPLE_PLUGINS } from '@/lib/engine/plugins'
 import { SectionTitle, Row, StatusChip, formatNum } from './ui-bits'
+import { ColorASXPanel } from './ColorASXPanel'
 import { Upload, Film, Music, ImageIcon, Trash2, Cloud, Plus, Search, Puzzle, PackageOpen, Zap } from 'lucide-react'
 
 // ============================================================ Assets
@@ -521,6 +522,19 @@ function TextForm({ editing }: { editing: TextClip | null }) {
 // ============================================================ Color
 
 export function ColorPanel() {
+  const [tab, setTab] = useState<'looks' | 'asx'>('looks')
+  return (
+    <>
+      <div className="flex gap-1 px-3 pt-3">
+        <button onClick={() => setTab('looks')} className={`flex-1 py-1.5 rounded-lg text-[11px] ${tab === 'looks' ? 'bg-white/15 text-white' : 'gbtn text-zinc-400'}`}>Looks & LUT</button>
+        <button onClick={() => setTab('asx')} className={`flex-1 py-1.5 rounded-lg text-[11px] ${tab === 'asx' ? 'bg-violet-500/30 text-white' : 'gbtn text-zinc-400'}`}>ColorASX</button>
+      </div>
+      {tab === 'looks' ? <LooksPanel /> : <ColorASXPanel />}
+    </>
+  )
+}
+
+function LooksPanel() {
   const doc = useEditorStore(s => s.doc)
   const selectedClipId = useEditorStore(s => s.selectedClipId)
   const mutate = useEditorStore(s => s.mutate)

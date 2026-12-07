@@ -22,13 +22,15 @@ import { FX_PACK_DEFS, FxChain, isPackEffect } from './fxpack'
 import { evalEffectParam } from './keyframes'
 import { PREMIUM_FX } from './sapphirePack'
 import type { SxEffect, SxPass, SxSrc } from './sfxShared'
+import { COLORASX_FX } from './colorasx'
 
-const PREMIUM_MAP = new Map<string, SxEffect>(PREMIUM_FX.map(e => [e.def.type, e]))
+const PREMIUM_MAP = new Map<string, SxEffect>([...PREMIUM_FX, ...COLORASX_FX].map(e => [e.def.type, e]))
 
 // ---------------------------------------------------------------- 1. registry
 if (!FX_PACK_DEFS.some(d => d.type === 'sx_glow_beautiful')) {
   FX_PACK_DEFS.push(...PREMIUM_FX.map(e => ({ ...e.def, pack: 'Sapphire & BCC' })))
 }
+if (!FX_PACK_DEFS.some(d => d.type === 'casx_primaries')) FX_PACK_DEFS.push(...COLORASX_FX.map(e => e.def))
 
 // ---------------------------------------------------------------- 2. runner
 interface Target { fbo: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }
