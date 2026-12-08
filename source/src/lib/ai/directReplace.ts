@@ -484,19 +484,37 @@ export async function directReplace(
 
 /** Copy CC on its own: match the selected layers of a doc to a reference video's colour. */
 export async function copyColorToLayers(doc: ProjectDoc, ref: AssetMeta, clipIds: string[], amount: number, onProgress: Progress): Promise<ProjectDoc> {
+  return (await copyColorToLayersReport(doc, ref, clipIds, amount, onProgress)).doc
+}
+
+/** Same as copyColorToLayers, also says how many layers really got the grade (and which were skipped). */
+export async function copyColorToLayersReport(doc: ProjectDoc, ref: AssetMeta, clipIds: string[], amount: number, onProgress: Progress): Promise<{ doc: ProjectDoc; applied: number; skipped: string[] }> {
   onProgress('Midiendo el color del template…', 0.05)
   const refColor = await referenceColor(ref)
   const d: ProjectDoc = JSON.parse(JSON.stringify(doc))
-  const targets = d.clips.filter(c => clipIds.includes(c.id))
+  // layers of the main comp AND of pre-comps (the timeline may be showing a pre-comp)
+  const targets = [...d.clips, ...(d.precomps ?? []).flatMap(p => p.clips)].filter(c => clipIds.includes(c.id))
+  // footage of a layer: its own asset, or the first footage inside a pre-comp (nested pre-comps too)
+  const footageOf = (c: Clip, depth = 0): string | undefined => {
+    if (c.kind === 'video' || c.kind === 'image') return (c as { assetId: string }).assetId
+    if (c.kind !== 'precomp' || depth > 4) return undefined
+    const pc = d.precomps?.find(p => p.id === (c as { precompId: string }).precompId)
+    for (const x of pc?.clips ?? []) { const a = footageOf(x, depth + 1); if (a && a !== ref.id) return a }
+    return undefined
+  }
+  let applied = 0
+  const skipped: string[] = []
   for (let i = 0; i < targets.length; i++) {
     const c = targets[i]
-    const assetId = c.kind === 'video' || c.kind === 'image' ? (c as { assetId: string }).assetId
-      : c.kind === 'precomp' ? (d.precomps?.find(p => p.id === (c as { precompId: string }).precompId)?.clips.find(x => x.kind === 'video') as { assetId?: string } | undefined)?.assetId : undefined
-    const asset = d.assets.find(x => x.id === assetId)
-    if (!asset) continue
+    const asset = d.assets.find(x => x.id === footageOf(c))
+    if (!asset) { skipped.push(c.name); continue }
     onProgress(`Igualando ${c.name}…`, 0.1 + 0.85 * (i / targets.length))
-    const p = await profileClip(asset, () => {})
-    c.effects = [...c.effects.filter(e => !(e as Effect & { cc?: boolean }).cc), ...matchColorEffects(p.color, refColor, amount).map(e => ({ ...e, cc: true }))]
+    let fx: Effect[]
+    try { fx = matchColorEffects((await profileClip(asset, () => {})).color, refColor, amount) } catch { skipped.push(c.name); continue }
+    // colour already matches: still leave a (neutral) CC effect so the grade is visible / adjustable
+    if (!fx.length) fx = [{ id: uid('fx'), type: 'exposure', enabled: true, params: { ...defaultParams('exposure'), stops: 0 }, paramKeyframes: {} }]
+    c.effects = [...(c.effects ?? []).filter(e => !(e as Effect & { cc?: boolean }).cc), ...fx.map(e => ({ ...e, cc: true }))]
+    applied++
   }
-  return d
+  return { doc: d, applied, skipped }
 }

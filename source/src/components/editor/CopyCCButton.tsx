@@ -10,7 +10,7 @@ import { useAccount } from '@/lib/account/account'
 import { useEditorStore } from '@/lib/store/editorStore'
 import { playbackEngine } from '@/lib/engine/playback'
 import type { AssetMeta } from '@/lib/engine/types'
-import { copyColorToLayers } from '@/lib/ai/directReplace'
+import { copyColorToLayersReport } from '@/lib/ai/directReplace'
 import { importFiles } from './ae/aeActions'
 
 function detectReference(): AssetMeta | null {
@@ -44,15 +44,17 @@ export function CopyCCButton() {
     }
     const gradable = (c: (typeof s.doc.clips)[number]) => (c.kind === 'video' || c.kind === 'image' || c.kind === 'precomp') && !usesRef(c as never)
     const sel = s.selectedClipIds.length ? s.selectedClipIds : s.selectedClipId ? [s.selectedClipId] : []
-    let ids = sel.filter(id => { const c = s.doc.clips.find(x => x.id === id); return !!c && gradable(c) })
+    const allLayers = [...s.doc.clips, ...(s.doc.precomps ?? []).flatMap(p => p.clips)]
+    let ids = sel.filter(id => { const c = allLayers.find(x => x.id === id); return !!c && gradable(c) })
     // nothing selected, or only the edit itself selected → every clip of the timeline
     if (!ids.length) ids = s.doc.clips.filter(gradable).map(c => c.id)
     if (!ids.length) { s.toast({ kind: 'error', title: 'Copy CC', detail: 'No hay clips para igualar.' }); return }
     try {
       setBusy('Midiendo…')
-      const d = await copyColorToLayers(s.doc, ref, ids, 0.85, phase => setBusy(phase))
-      s.replaceDoc(d, true); playbackEngine.clearCache(); playbackEngine.seek(playbackEngine.currentTime)
-      s.toast({ kind: 'success', title: `Copy CC aplicado a ${ids.length} capa(s)`, detail: `Color copiado de “${ref.name}”. Ajustalo en Effect Controls.` })
+      const r = await copyColorToLayersReport(s.doc, ref, ids, 0.85, phase => setBusy(phase))
+      if (!r.applied) { s.toast({ kind: 'error', title: 'Copy CC no aplicó nada', detail: `No encontré video en: ${r.skipped.slice(0, 4).join(', ') || 'las capas'}` }); return }
+      s.replaceDoc(r.doc, true); playbackEngine.clearCache(); playbackEngine.seek(playbackEngine.currentTime)
+      s.toast({ kind: 'success', title: `Copy CC aplicado a ${r.applied} capa(s)`, detail: `Color copiado de “${ref.name}”. Ajustalo en Effect Controls.${r.skipped.length ? ` Sin video: ${r.skipped.slice(0, 3).join(', ')}` : ''}` })
     } catch (e) {
       s.toast({ kind: 'error', title: 'Copy CC falló', detail: e instanceof Error ? e.message : String(e) })
     } finally { setBusy(null) }
