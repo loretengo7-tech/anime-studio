@@ -31,11 +31,22 @@ export function CopyCCButton() {
 
   const apply = async (ref: AssetMeta) => {
     const s = useEditorStore.getState()
-    let ids = s.selectedClipIds.length ? s.selectedClipIds : s.selectedClipId ? [s.selectedClipId] : []
-    if (!ids.length) {
-      const refIds = new Set([ref.id])
-      ids = s.doc.clips.filter(c => (c.kind === 'video' || c.kind === 'image' || c.kind === 'precomp') && !refIds.has((c as { assetId?: string }).assetId ?? '')).map(c => c.id)
+    // the reference edit is the SOURCE of the colour: never grade its own layers (nor a pre-comp
+    // that only holds it) — the grade goes to the clips of the timeline
+    const usesRef = (c: { kind: string; assetId?: string; precompId?: string }, depth = 0): boolean => {
+      if (c.assetId === ref.id) return true
+      if (c.kind === 'precomp' && depth < 4) {
+        const pc = s.doc.precomps?.find(p => p.id === c.precompId)
+        const vis = (pc?.clips ?? []).filter(x => x.kind === 'video' || x.kind === 'image' || x.kind === 'precomp')
+        return vis.length > 0 && vis.every(x => usesRef(x as never, depth + 1))
+      }
+      return false
     }
+    const gradable = (c: (typeof s.doc.clips)[number]) => (c.kind === 'video' || c.kind === 'image' || c.kind === 'precomp') && !usesRef(c as never)
+    const sel = s.selectedClipIds.length ? s.selectedClipIds : s.selectedClipId ? [s.selectedClipId] : []
+    let ids = sel.filter(id => { const c = s.doc.clips.find(x => x.id === id); return !!c && gradable(c) })
+    // nothing selected, or only the edit itself selected → every clip of the timeline
+    if (!ids.length) ids = s.doc.clips.filter(gradable).map(c => c.id)
     if (!ids.length) { s.toast({ kind: 'error', title: 'Copy CC', detail: 'No hay clips para igualar.' }); return }
     try {
       setBusy('Midiendo…')
