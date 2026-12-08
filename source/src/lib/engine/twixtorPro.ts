@@ -1015,3 +1015,34 @@ export function restoreTwixtorProSessions(doc: ProjectDoc, outFps?: number): voi
 export function hasTwixtorEffect(clip: Clip): boolean {
   return !!(clip.effects as EffectInstance[] | undefined)?.some(e => e.type === 'twixtor' && e.enabled)
 }
+
+// ---------------------------------------------------------------------------
+// Limpieza: sesiones creadas desde el efecto Twixtor ("Analizar Motion Vectors")
+// pertenecen a la capa que tiene el efecto. Si esa capa ya no existe o el efecto
+// se borró / apagó, se liberan sus cuadros y el clip vuelve a mostrar el video
+// original (antes quedaban servidos desde memoria aunque se borrara el efecto).
+// ---------------------------------------------------------------------------
+const owners = new Map<string, string>() // clip analizado → capa dueña del efecto
+
+export function markTwixtorOwner(clipId: string, ownerLayerId: string) { owners.set(clipId, ownerLayerId) }
+
+/** Libera las sesiones huérfanas; devuelve true si liberó alguna (para limpiar la caché). */
+export function pruneTwixtorSessions(doc: ProjectDoc): boolean {
+  if (!owners.size && !sessions.size) return false
+  const layers = new Map<string, Clip>()
+  for (const c of doc.clips) layers.set(c.id, c)
+  for (const p of doc.precomps ?? []) for (const c of p.clips) layers.set(c.id, c)
+  let freed = false
+  // clip borrado del proyecto → sus cuadros ya no sirven (y no deben pisar al clip nuevo)
+  for (const s of [...sessions.values()]) {
+    if (!layers.has(s.clipId)) { disposeTwixtorSession(s.clipId); owners.delete(s.clipId); freed = true }
+  }
+  for (const [clipId, ownerId] of [...owners]) {
+    const owner = layers.get(ownerId)
+    const alive = !!owner && (owner.effects ?? []).some(e => e.type === 'twixtor' && e.enabled)
+    if (alive) continue
+    owners.delete(clipId)
+    if (sessions.has(sessionKey(clipId))) { disposeTwixtorSession(clipId); freed = true }
+  }
+  return freed
+}

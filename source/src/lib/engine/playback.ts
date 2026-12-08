@@ -15,7 +15,7 @@ import { clipSourceTime, clipAverageSpeed, clipInstantSpeed } from './speed'
 import { audioEngine } from './audio'
 import { mediaManager } from '../media/mediaManager'
 import { flattenForMedia } from './precomp'
-import { ensureInterpSessions, hasSmoothInterp, disposeAllInterpSessions, setInterpOutputMax } from './interpolation'
+import { ensureInterpSessions, hasSmoothInterp, disposeAllInterpSessions, setInterpOutputMax, listSessions as listInterpSessions, disposeInterpSession } from './interpolation'
 
 export interface PlaybackState {
   playing: boolean
@@ -85,6 +85,15 @@ class PlaybackEngine {
     // reload or when the project is opened again they come back by themselves
     if (doc && hasSmoothInterp(doc)) ensureInterpSessions(doc)
     if (doc && hasSmoothInterp(doc)) void import('./twixtorPro').then(m => m.restoreTwixtorProSessions(doc)) // TWIXTOR PRO
+    // effect Twixtor deleted / turned off → drop its synthesized frames so the original video comes back
+    if (doc && old && doc !== old && doc.clips !== old.clips) {
+      // slow-mo frames of a clip that was deleted must not survive (they made re-added clips flicker)
+      const ids = new Set(doc.clips.map(c => c.id)); for (const p of doc.precomps ?? []) for (const c of p.clips) ids.add(c.id)
+      let gone = false
+      for (const s of listInterpSessions()) if (!ids.has(s.clipId)) { disposeInterpSession(s.clipId); gone = true }
+      if (gone) this.clearCache()
+    }
+    if (doc && old && doc !== old) void import('./twixtorPro').then(m => { if (this.doc === doc && m.pruneTwixtorSessions(doc)) this.clearCache() })
   }
 
   constructor() {

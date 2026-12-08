@@ -583,7 +583,7 @@ function TwixtorVectors({ clip, fx }: { clip: Clip; fx: EffectInstance }) {
   const vec = Math.round(fx.params.vectors ?? 2)
   if (vec === 0) return null
   const run = async () => {
-    const { buildTwixtorProSession } = await import('@/lib/engine/twixtorPro')
+    const { buildTwixtorProSession, markTwixtorOwner, disposeTwixtorSession } = await import('@/lib/engine/twixtorPro')
     const { clipSourceTime } = await import('@/lib/engine/speed')
     const quality = (['fast', 'fast', 'balanced', 'quality'] as const)[vec]
     // footage layer → its own frames; pre-comp layer → every footage layer inside it (Flowframes workflow)
@@ -603,14 +603,34 @@ function TwixtorVectors({ clip, fx }: { clip: Clip; fx: EffectInstance }) {
       for (let i = 0; i < targets.length; i++) {
         const { c, fps } = targets[i]
         const used = c === clip ? Math.max(0.1, Math.abs(clipSourceTime(c, c.duration) - clipSourceTime(c, 0)) + 0.1) : Math.max(0.1, c.duration * (c.speed || 1) + 0.1)
+        markTwixtorOwner(c.id, clip.id)
         await buildTwixtorProSession(c, used, fps, p => setMsg(`${targets.length > 1 ? `${i + 1}/${targets.length} · ` : ''}${Math.round(p.progress * 100)}% ${p.message}`), quality)
       }
       setMsg('Vectores listos: el slow-mo ya genera cuadros intermedios')
-    } catch (e) { setMsg('Error: ' + (e instanceof Error ? e.message : String(e))) }
+    } catch (e) {
+      // a failed analysis must never leave half-built frames on screen
+      for (const t of targets) disposeTwixtorSession(t.c.id)
+      const { playbackEngine } = await import('@/lib/engine/playback'); playbackEngine.clearCache()
+      setMsg('Error: ' + (e instanceof Error ? e.message : String(e)))
+    }
+  }
+  const clearVectors = async () => {
+    const { disposeTwixtorSession } = await import('@/lib/engine/twixtorPro')
+    const doc = useEditorStore.getState().doc
+    const ids = new Set<string>([clip.id])
+    const collect = (pcId: string, depth: number) => {
+      const pc = doc.precomps?.find(p => p.id === pcId); if (!pc || depth > 4) return
+      for (const c of pc.clips) { ids.add(c.id); if (c.kind === 'precomp') collect((c as PrecompClip).precompId, depth + 1) }
+    }
+    if (clip.kind === 'precomp') collect((clip as PrecompClip).precompId, 0)
+    ids.forEach(id => disposeTwixtorSession(id))
+    const { playbackEngine } = await import('@/lib/engine/playback'); playbackEngine.clearCache()
+    setMsg('Vectores borrados: se ve el video original')
   }
   return (
     <div className="mt-1">
       <button className="w-full text-[11px] py-1 rounded" style={{ background: 'var(--ae-accent)', color: '#fff' }} onClick={() => void run()}>Analizar Motion Vectors</button>
+      <button className="w-full text-[11px] py-1 rounded mt-1 gbtn text-zinc-300" onClick={() => void clearVectors()}>Borrar vectores (volver al original)</button>
       {msg && <div className="text-[10px] text-zinc-500 mt-1">{msg}</div>}
     </div>
   )
