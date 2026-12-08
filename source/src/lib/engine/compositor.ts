@@ -1871,7 +1871,10 @@ export class Compositor {
 
   private markUploaded(key: string, el: HTMLVideoElement) {
     this.armFrameCallback(el)
-    this.uploadedAt.set(key, { serial: this.frameSerial.get(el) ?? 0, t: el.currentTime, el })
+    // uploaded mid-seek (or before the frame was decoded): that picture is the OLD one, so force a
+    // re-upload next time — otherwise scrubbing could stay stuck on a stale frame (repeated frames)
+    const stale = el.seeking || el.readyState < 2
+    this.uploadedAt.set(key, { serial: stale ? -1 : this.frameSerial.get(el) ?? 0, t: stale ? NaN : el.currentTime, el })
   }
 
   disposeTexture(key: string) {
@@ -2124,6 +2127,9 @@ export class Compositor {
         if (pc) {
           src = this.renderPrecomp(doc, pc, precompInnerTime(clip, localTime, pc.composition.fps), provider, !!opts.bypassEffects, rw / Math.max(1, comp.width))
           if (src) { srcW = pc.composition.width; srcH = pc.composition.height }
+          // a footage layer inside the pre-comp still seeking was drawn empty: report it so the
+          // viewer keeps the last complete frame instead of flashing / caching a broken one
+          skipped += this.subs.get('lvl')?.lastRenderStats.skipped ?? 0
         }
       }
 

@@ -285,7 +285,7 @@ class PlaybackEngine {
       }
       if (newFrame && this.state.playing) this.statsFrames++
       // passive caching: a frame played once replays from RAM (AE green bar)
-      if (this.cacheEnabled && this.seekInFlight.size === 0 && !ofxPending() && this.mediaSettled(doc, this.state.time) && (this.state.playing || nowT - this.rChanged > 300)) {
+      if (this.cacheEnabled && skipped === 0 && this.seekInFlight.size === 0 && !ofxPending() && this.mediaSettled(doc, this.state.time) && (this.state.playing || nowT - this.rChanged > 300)) {
         this.captureFrame(compFrame, canvas)
       }
     }
