@@ -416,7 +416,7 @@ class PlaybackEngine {
   }
   private drawCached(bmp: HTMLCanvasElement) {
     const ov = this.overlay
-    if (!ov) return
+    if (!ov || bmp.width < 64 || bmp.height < 36) return
     if (ov.width !== bmp.width || ov.height !== bmp.height) { ov.width = bmp.width; ov.height = bmp.height }
     const ctx = ov.getContext('2d')
     ctx?.drawImage(bmp, 0, 0)
@@ -459,6 +459,9 @@ class PlaybackEngine {
 
   private captureFrame(frame: number, canvas: HTMLCanvasElement) {
     if (this.cache.has(frame) || this.pending.has(frame)) return
+    // viewer hidden / collapsed (e.g. under the AI template overlay): a 2×2 frame stretched back to
+    // full size shows up as a smooth colour gradient instead of the edit — never cache those
+    if (canvas.width < 64 || canvas.height < 36) return
     const k = Math.min(1, this.cacheMaxDim / Math.max(canvas.width, canvas.height))
     const w = Math.max(2, Math.round(canvas.width * k)), h = Math.max(2, Math.round(canvas.height * k))
     const bytes = w * h * 4

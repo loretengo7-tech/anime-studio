@@ -23,6 +23,20 @@ import { projectDuration, activeAt } from './types'
 import { Compositor } from './compositor'
 import { ensureLut } from './lutLibrary'
 import { ensureClipLuts } from './colorasx'
+
+/**
+ * Export compositors whose render was cancelled or failed never reached their destroy():
+ * release them before the next render so WebGL contexts never pile up (the browser kills the
+ * oldest one — the viewer's — past ~16, leaving a broken preview).
+ */
+const openCompositors = new Set<Compositor>()
+function trackedCompositor(): Compositor {
+  for (const c of openCompositors) { try { c.destroy() } catch { /* already gone */ } }
+  openCompositors.clear()
+  const c = new Compositor()
+  openCompositors.add(c)
+  return c
+}
 import { mediaManager } from '../media/mediaManager'
 import { audioEngine } from './audio'
 import { playbackEngine } from './playback'
@@ -313,7 +327,7 @@ async function exportPrecise(
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  const compositor = new Compositor()
+  const compositor = trackedCompositor()
   // captureSafe → preserveDrawingBuffer=true: Safari reads back a stale/cleared
   // buffer from a plain WebGL canvas (single-frame flicker in exports).
   compositor.attach(canvas, true)
@@ -392,7 +406,9 @@ async function exportPrecise(
   const buffer = muxer.target.buffer
   const blob = new Blob([buffer], { type: container === 'mp4' ? 'video/mp4' : 'video/webm' })
   onProgress({ phase: 'done', progress: 1, message: 'Export complete' })
-  compositor.disposeAllTextures()
+  // free the WebGL context too: each render (AI template "watch the edit", exports) used to leak
+  // one, and past ~16 the browser killed the viewer's context (broken / frozen preview)
+  compositor.destroy()
   // AUDIO GUARANTEE: if the container could not carry audio, deliver the offline
   // mix as a WAV sidecar so the audio always comes out (worst case separate file).
   let audioWav: Blob | undefined
@@ -688,7 +704,7 @@ async function exportRealtime(
   const canvas = document.createElement('canvas')
   canvas.width = width
   canvas.height = height
-  const compositor = new Compositor()
+  const compositor = trackedCompositor()
   // captureStream also reads the canvas back — capture-safe context here too.
   compositor.attach(canvas, true)
   compositor.resize()
@@ -760,7 +776,7 @@ async function exportRealtime(
   recorder.stop()
   await done
   audioEngine.stopAll()
-  compositor.disposeAllTextures()
+  compositor.destroy() // release the WebGL context (see above)
 
   const blob = new Blob(chunks, { type: picked.mime.split(';')[0] })
   onProgress({ phase: 'done', progress: 1, message: 'Export complete' })
