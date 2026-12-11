@@ -79,7 +79,7 @@ export async function assignClipsByContent(
   content.push({ type: 'text', text: `Rules: every scene gets exactly one clip. ${clips.length >= nG ? 'Use each clip at most once.' : 'Use every clip at least once before repeating one.'} Answer ONLY JSON: {"assign":[{"scene":0,"clip":2}, ...],"why":"one short sentence in Spanish"}` })
   let raw = ''
   try {
-    raw = await askClaude({ kind: 'template', system: 'You are an anime-edit (AMV) editor choosing footage for each scene. Answer only strict JSON.', messages: [{ role: 'user', content: content as never }], maxTokens: 1500, signal })
+    raw = await askClaude({ kind: 'template', step: true, system: 'You are an anime-edit (AMV) editor choosing footage for each scene. Answer only strict JSON.', messages: [{ role: 'user', content: content as never }], maxTokens: 1500, signal })
   } catch { return null }
   let j: { assign?: { scene?: unknown; clip?: unknown }[]; why?: unknown } = {}
   try { j = JSON.parse(raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)) } catch { return null }

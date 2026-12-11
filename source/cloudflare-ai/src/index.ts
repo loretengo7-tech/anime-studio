@@ -21,6 +21,7 @@ const EFFORT = { template: 'medium', chat: 'low' } as const
 const MAX_TOKENS = { template: 32000, chat: 16000 }
 // the app shows "x / limit": an unlimited quota is sent to it as this number
 const UNLIMITED = 999999
+const STEPS_PER_TEMPLATE = 15
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -60,7 +61,7 @@ async function handle(req: Request): Promise<Response> {
   const user = userData?.user
   if (userErr || !user) return json(401, { error: 'not_signed_in', message: 'Sign in to use the AI.' })
 
-  let body: { action?: string; provider?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number; json?: boolean }
+  let body: { action?: string; provider?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number; step?: boolean; json?: boolean }
   try { body = await req.json() } catch { return json(400, { error: 'bad_json' }) }
 
   let acc: Awaited<ReturnType<typeof account>>
@@ -86,12 +87,21 @@ async function handle(req: Request): Promise<Response> {
 
   const kind = body.kind === 'template' ? 'template' : 'chat'
   if (!acc.pro) return json(402, { error: 'subscription_required', message: 'AI needs an AnimeStudio plan.' })
-  if (acc.limits && acc.used[kind] >= acc.limits[kind]) {
+  // a STEP of a template already counted (clip choice, look batches): recorded as 'template_step',
+  // not against the quota — only right after a counted template, and at most STEPS_PER_TEMPLATE
+  const step = kind === 'template' && body.step === true
+  if (step) {
+    const since = new Date(Date.now() - 60 * 60_000).toISOString()
+    const { data: last } = await admin.from('ai_usage').select('created_at').eq('user_id', user.id).eq('kind', 'template').gte('created_at', since).order('created_at', { ascending: false }).limit(1)
+    if (!last?.length) return json(409, { error: 'step_without_template', message: 'Start the template again (the session expired).' })
+    const { count: steps } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('kind', 'template_step').gte('created_at', last[0].created_at)
+    if ((steps ?? 0) >= STEPS_PER_TEMPLATE) return json(429, { error: 'too_many_steps', message: 'This template used all its AI steps.' })
+  } else if (acc.limits && acc.used[kind] >= acc.limits[kind]) {
     return json(429, { error: 'quota_reached', message: `You used your ${acc.limits[kind]} ${kind === 'template' ? 'templates' : 'AI messages'} for this month.` })
   }
 
   if (acc.role !== 'owner') {
-    const { count } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).in('kind', ['template', 'chat']).gte('created_at', new Date(Date.now() - 60_000).toISOString())
+    const { count } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).in('kind', ['template', 'chat', 'template_step']).gte('created_at', new Date(Date.now() - 60_000).toISOString())
     if ((count ?? 0) >= PER_MINUTE) return json(429, { error: 'rate_limited', message: 'Too many AI requests in a minute — wait a moment and try again.' })
   }
 
@@ -146,11 +156,11 @@ async function handle(req: Request): Promise<Response> {
         }).finalMessage()
       }
       }
-      await admin.from('ai_usage').insert({ user_id: user.id, kind, model: `${msg.model}${p.baseURL || p.type !== 'anthropic' ? ' @' + p.name : ''}`, input_tokens: msg.usage.input_tokens ?? 0, output_tokens: msg.usage.output_tokens ?? 0 })
+      await admin.from('ai_usage').insert({ user_id: user.id, kind: step ? 'template_step' : kind, model: `${msg.model}${p.baseURL || p.type !== 'anthropic' ? ' @' + p.name : ''}`, input_tokens: msg.usage.input_tokens ?? 0, output_tokens: msg.usage.output_tokens ?? 0 })
       if (msg.stop_reason === 'refusal') return json(422, { error: 'refused', message: 'Claude declined this request.' })
       const text = msg.content.map(b => (b.type === 'text' ? b.text ?? '' : '')).join('')
       if (failures.length) console.warn('ai served by backup', p.name, 'after', failures.join(' | '))
-      return json(200, { text, stop_reason: msg.stop_reason, used: { ...acc.used, [kind]: acc.used[kind] + 1 }, limits: acc.limits, servedBy: p.type === 'anthropic' && !p.baseURL ? 'claude' : p.name, model: msg.model })
+      return json(200, { text, stop_reason: msg.stop_reason, used: step ? acc.used : { ...acc.used, [kind]: acc.used[kind] + 1 }, limits: acc.limits, servedBy: p.type === 'anthropic' && !p.baseURL ? 'claude' : p.name, model: msg.model })
     } catch (e) {
       const why = e instanceof Anthropic.APIError ? `${p.name}: ${e.name} ${e.status ?? ''} ${e.message.slice(0, 200)}` : `${p.name}: ${e instanceof Error ? e.name + ' ' + e.message : String(e)}`
       console.error('ai provider failed', why)

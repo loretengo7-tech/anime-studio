@@ -294,7 +294,7 @@ export async function claudeEdit(
     }
     content.push({ type: 'text', text: 'Answer the JSON now.' })
     let raw = ''
-    try { raw = await askClaude({ kind: 'template', system: SYSTEM, messages: [{ role: 'user', content: content as never }], maxTokens: 4000, signal: opts.signal }) } catch (e) {
+    try { raw = await askClaude({ kind: 'template', step: true, system: SYSTEM, messages: [{ role: 'user', content: content as never }], maxTokens: 4000, signal: opts.signal }) } catch (e) {
       if (cancelled()) throw e
       notes.push(`tanda ${b + 1}: la IA no respondió (${e instanceof Error ? e.message : e})`)
       continue

@@ -28,8 +28,18 @@ export async function askClaude(opts: {
   maxTokens?: number
   signal?: AbortSignal
   provider?: 'gemini'
+  /** internal step of a template already counted (not charged to the quota) */
+  step?: boolean
 }): Promise<string> {
-  const run = callAI<{ text: string; stop_reason: string; servedBy?: string; model?: string }>({ action: 'run', ...(opts.provider ? { provider: opts.provider } : {}), kind: opts.kind, system: opts.system, messages: opts.messages, max_tokens: opts.maxTokens })
+  // a step without a recent counted template (e.g. a saved template re-used later): count this one
+  if (opts.step) {
+    try { return await askClaude({ ...opts, step: undefined, _asStep: true } as typeof opts) } catch (e) {
+      if (!(e instanceof Error) || !/session expired/i.test(e.message)) throw e
+      return await askClaude({ ...opts, step: undefined })
+    }
+  }
+  const asStep = !!(opts as { _asStep?: boolean })._asStep
+  const run = callAI<{ text: string; stop_reason: string; servedBy?: string; model?: string }>({ action: 'run', ...(opts.provider ? { provider: opts.provider } : {}), ...(asStep ? { step: true } : {}), kind: opts.kind, system: opts.system, messages: opts.messages, max_tokens: opts.maxTokens })
   const r = opts.signal
     ? await Promise.race([run, new Promise<never>((_, rej) => opts.signal!.addEventListener('abort', () => rej(new Error('Cancelled')), { once: true }))])
     : await run

@@ -19,6 +19,7 @@ const EFFORT = { template: 'medium', chat: 'low' } as const
 const MAX_TOKENS = { template: 32000, chat: 16000 }
 // the app shows "x / limit": an unlimited quota is sent to it as this number
 const UNLIMITED = 999999
+const STEPS_PER_TEMPLATE = 15
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -58,7 +59,7 @@ Deno.serve(async req => {
   const user = userData?.user
   if (userErr || !user) return json(401, { error: 'not_signed_in', message: 'Sign in to use the AI.' })
 
-  let body: { action?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number }
+  let body: { action?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number; step?: boolean }
   try { body = await req.json() } catch { return json(400, { error: 'bad_json' }) }
 
   let acc: Awaited<ReturnType<typeof account>>
@@ -84,12 +85,21 @@ Deno.serve(async req => {
 
   const kind = body.kind === 'template' ? 'template' : 'chat'
   if (!acc.pro) return json(402, { error: 'subscription_required', message: 'AI needs an AnimeStudio plan.' })
-  if (acc.limits && acc.used[kind] >= acc.limits[kind]) {
+  // a STEP of a template already counted (clip choice, look batches): recorded as 'template_step',
+  // not against the quota — only right after a counted template, and at most STEPS_PER_TEMPLATE
+  const step = kind === 'template' && body.step === true
+  if (step) {
+    const since = new Date(Date.now() - 60 * 60_000).toISOString()
+    const { data: last } = await admin.from('ai_usage').select('created_at').eq('user_id', user.id).eq('kind', 'template').gte('created_at', since).order('created_at', { ascending: false }).limit(1)
+    if (!last?.length) return json(409, { error: 'step_without_template', message: 'Start the template again (the session expired).' })
+    const { count: steps } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).eq('kind', 'template_step').gte('created_at', last[0].created_at)
+    if ((steps ?? 0) >= STEPS_PER_TEMPLATE) return json(429, { error: 'too_many_steps', message: 'This template used all its AI steps.' })
+  } else if (acc.limits && acc.used[kind] >= acc.limits[kind]) {
     return json(429, { error: 'quota_reached', message: `You used your ${acc.limits[kind]} ${kind === 'template' ? 'templates' : 'AI messages'} for this month.` })
   }
 
   if (acc.role !== 'owner') {
-    const { count } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).in('kind', ['template', 'chat']).gte('created_at', new Date(Date.now() - 60_000).toISOString())
+    const { count } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('user_id', user.id).in('kind', ['template', 'chat', 'template_step']).gte('created_at', new Date(Date.now() - 60_000).toISOString())
     if ((count ?? 0) >= PER_MINUTE) return json(429, { error: 'rate_limited', message: 'Too many AI requests in a minute — wait a moment and try again.' })
   }
 
@@ -99,13 +109,14 @@ Deno.serve(async req => {
   const raw = JSON.stringify(messages)
   if (!messages.length || raw.length > 8_000_000) return json(413, { error: 'request_too_large' })
   const images = (raw.match(/"type":"image"/g) ?? []).length
-  if (images > 48) return json(413, { error: 'too_many_images' })
+  if (images > 64) return json(413, { error: 'too_many_images', message: 'Too many images in one AI request.' })
 
   // ---- providers: ANTHROPIC_API_KEY, then backups ANTHROPIC_API_KEY_2.._5. A backup may point to
   // another Anthropic-compatible server with ANTHROPIC_BASE_URL_N (+ optional ANTHROPIC_MODEL_N,
   // ANTHROPIC_AUTH_N = "bearer" | "x-api-key"); GEMINI_API_KEY adds Google Gemini. Each one is tried
   // in order until one answers.
-  const providers = keyChain()
+  // templates need a strong vision model: never the small backup models
+  const providers = keyChain().filter(p => kind !== 'template' || p.type !== 'openai' || /glm-4\.[6-9]v(?!-flash)|glm-5/i.test(p.model))
   if (!providers.length) return json(503, { error: 'ai_not_configured', message: 'The AI is not configured on the server yet.' })
 
   const maxTokens = Math.min(MAX_TOKENS[kind], Number(body.max_tokens) || MAX_TOKENS[kind])
@@ -113,7 +124,7 @@ Deno.serve(async req => {
   for (const p of providers) {
     try {
       let msg: { model: string; stop_reason: string | null; usage: { input_tokens?: number | null; output_tokens?: number | null }; content: { type: string; text?: string }[] }
-      if (p.type === 'gemini') msg = await callGemini(p, system, messages, maxTokens)
+      if (p.type === 'gemini') msg = await callGemini(p, system, messages, maxTokens, kind === 'template')
       else if (p.type === 'openai') msg = await callOpenAI(p, system, messages, maxTokens)
       else {
       const client = new Anthropic({
@@ -140,11 +151,11 @@ Deno.serve(async req => {
         }).finalMessage()
       }
       }
-      await admin.from('ai_usage').insert({ user_id: user.id, kind, model: `${msg.model}${p.baseURL || p.type !== 'anthropic' ? ' @' + p.name : ''}`, input_tokens: msg.usage.input_tokens ?? 0, output_tokens: msg.usage.output_tokens ?? 0 })
+      await admin.from('ai_usage').insert({ user_id: user.id, kind: step ? 'template_step' : kind, model: `${msg.model}${p.baseURL || p.type !== 'anthropic' ? ' @' + p.name : ''}`, input_tokens: msg.usage.input_tokens ?? 0, output_tokens: msg.usage.output_tokens ?? 0 })
       if (msg.stop_reason === 'refusal') return json(422, { error: 'refused', message: 'Claude declined this request.' })
       const text = msg.content.map(b => (b.type === 'text' ? b.text ?? '' : '')).join('')
       if (failures.length) console.warn('ai served by backup', p.name, 'after', failures.join(' | '))
-      return json(200, { text, stop_reason: msg.stop_reason, used: { ...acc.used, [kind]: acc.used[kind] + 1 }, limits: acc.limits, ...(acc.isAdmin ? { servedBy: p.name } : {}) })
+      return json(200, { text, stop_reason: msg.stop_reason, used: step ? acc.used : { ...acc.used, [kind]: acc.used[kind] + 1 }, limits: acc.limits, ...(acc.isAdmin ? { servedBy: p.name } : {}) })
     } catch (e) {
       const why = e instanceof Anthropic.APIError ? `${p.name}: ${e.name} ${e.status ?? ''} ${e.message.slice(0, 200)}` : `${p.name}: ${e instanceof Error ? e.name + ' ' + e.message : String(e)}`
       console.error('ai provider failed', why)
@@ -220,7 +231,7 @@ function providerGemini(): Provider | null {
 
 // ---- Gemini: translate the Claude-style request (text + base64 image blocks) to generateContent
 type Block = { type: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
-async function callGemini(p: Provider, system: string, messages: unknown[], maxTokens: number) {
+async function callGemini(p: Provider, system: string, messages: unknown[], maxTokens: number, strong = false) {
   const contents = (messages as { role: string; content: string | Block[] }[]).map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: (typeof m.content === 'string' ? [{ type: 'text', text: m.content } as Block] : m.content).flatMap((b: Block): ({ text: string } | { inline_data: { mime_type: string; data: string } })[] =>
@@ -230,7 +241,7 @@ async function callGemini(p: Provider, system: string, messages: unknown[], maxT
   })).filter(c => c.parts.length)
   // busy (503/429) or slow models are common on the free tier: try a few, within one time budget
   // (the platform kills the function at ~150 s, which the app sees as "Failed to send a request")
-  const models = [...new Set([p.model, 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash'])]
+  const models = [...new Set([p.model, 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash'])].filter(m => !strong || !/lite/i.test(m))
   const deadline = Date.now() + 125_000
   let last = ''
   for (const model of models) {
