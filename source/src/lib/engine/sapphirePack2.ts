@@ -40,7 +40,7 @@ vec3 c=mix(vec3(l),o.rgb,1.0+u_p_amount*(1.0-s)); ` + OUTM + ` }`),
     P('amount', 'Amount', 0, 1, 0.01, 0.8), MIXP,
   ], `uniform float u_p_amount,u_p_mix;
 void main(){ vec4 o=T(u_orig,v_uv); float l=luma(o.rgb); vec3 g=vec3(l);
-vec3 over=o.rgb<0.5?2.0*g*o.rgb:1.0-2.0*(1.0-g)*(1.0-o.rgb);
+vec3 over=mix(2.0*g*o.rgb, 1.0-2.0*(1.0-g)*(1.0-o.rgb), step(0.5, o.rgb));
 vec3 c=mix(o.rgb,mix(over,o.rgb,0.25),u_p_amount); ` + OUTM + ` }`),
   X('sx_cross_process', 'S_CrossProcess', 'color',
     'S_CrossProcess: revelado cruzado — curvas por canal que desplazan el color tipo química de película.', [
@@ -562,7 +562,7 @@ vec3 c=o.rgb*(1.0-u_p_bright*(1.0-m)*0.6)+o.rgb*roll*0.08*u_p_bright; ` + OUTM +
     P('pitch', 'LED Pitch (px)', 3, 40, 1, 10), P('bright', 'LED Brightness', 0.5, 2, 0.01, 1.1),
     P('scan', 'Scan Speed', 0, 3, 0.01, 0.5), MIXP,
   ], `uniform float u_p_pitch,u_p_bright,u_p_scan,u_p_mix;
-void main(){ vec2 asp=vec2(u_res.x/u_res.y,1.0);
+void main(){ vec4 o=T(u_orig,v_uv); vec2 asp=vec2(u_res.x/u_res.y,1.0);
 vec2 p=v_uv*asp*u_res.x/max(u_p_pitch,3.0);
 vec2 id=floor(p), f=fract(p);
 vec3 s=T(u_orig,(id+0.5)*u_p_pitch/u_res.x/asp).rgb;

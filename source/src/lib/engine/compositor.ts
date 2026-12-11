@@ -643,11 +643,13 @@ void main() {
       col = mix(col, duo, u_duoMix);
     }
     // vignette
-    if (u_vigAmount > 0.001) {
+    // u_vigAmount = exposure change at the corners in stops (+ darkens, - lightens), u_vigSoft = feather 0..1
+    if (abs(u_vigAmount) > 0.001) {
       vec2 vq = (uv - 0.5) * vec2(res.x / max(res.y, 1.0), 1.0);
       float d = length(vq) / (0.5 * sqrt(1.0 + (res.x / max(res.y, 1.0)) * (res.x / max(res.y, 1.0))));
-      float v = smoothstep(1.0 - u_vigSoft, 1.0 + u_vigSoft * 0.4, d * (1.0 + u_vigAmount));
-      col *= 1.0 - v * u_vigAmount;
+      float sf = clamp(u_vigSoft, 0.02, 1.0);
+      float v = smoothstep(1.0 - sf * 0.9, 1.0 + sf * 0.2, d * 1.08);
+      col = col * exp2(-u_vigAmount * v);
     }
   }
 
@@ -1288,7 +1290,7 @@ export function computeLayerUniforms(clip: Clip, localTime: number, out: LayerUn
       case 'aura': u.auraThreshold = v('threshold'); u.auraIntensity = v('intensity'); u.auraHue = v('hue'); u.auraPulse = v('pulse'); break
       case 'lens_flare': u.flareX = v('x'); u.flareY = v('y'); u.flareIntensity = v('intensity'); u.flareStreak = v('streak'); break
       case 'light_leak': u.leakIntensity = v('intensity'); u.leakHue = v('hue'); u.leakAngle = v('angle'); break
-      case 'vignette': u.vigAmount = v('amount'); u.vigSoft = v('softness'); break
+      case 'vignette': { const sf = v('softness'); u.vigAmount = v('amount'); u.vigSoft = sf > 1 ? sf / 100 : sf; break } // softness: 0..100 (old projects: 0..1)
       case 'rgb_split': {
         const a = v('amount'), ang = (v('angle') * Math.PI) / 180
         u.rgbSplit = [Math.cos(ang) * a, Math.sin(ang) * a]

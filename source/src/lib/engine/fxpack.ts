@@ -185,7 +185,7 @@ const EFFECTS: PackEffect[] = [
           }else if(u_p_blend_mode < 1.5){
             result=base + g;
           }else{
-            result=base < 0.5 ? 2.0*base*g : 1.0-2.0*(1.0-base)*(1.0-g);
+            result=mix(2.0*base*g, 1.0-2.0*(1.0-base)*(1.0-g), step(0.5, base));
           }
           result=pow(result, vec3(2.2));
           
@@ -263,7 +263,7 @@ const EFFECTS: PackEffect[] = [
     },
     passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_x, u_p_y, u_p_intensity, u_p_hue, u_p_streak, u_p_ghosts, u_p_scale, u_p_rotation, u_p_blend;
       // Dither for banding-free gradients
-      float hash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+
       float noise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(hash(i),hash(i+vec2(1.0,0.0)),f.x),mix(hash(i+vec2(0.0,1.0)),hash(i+vec2(1.0,1.0)),f.x),f.y); }
       vec3 srgb_to_linear(vec3 c){ return pow(c,vec3(2.2)); }
       vec3 linear_to_srgb(vec3 c){ return pow(c,vec3(1.0/2.2)); }
@@ -423,18 +423,18 @@ const EFFECTS: PackEffect[] = [
       params: [P('amount', 'Amount', 0, 1, 0.01, 0.4), P('blocks', 'Block Count', 2, 60, 1, 18), P('speed', 'Speed', 0, 30, 0.5, 12), P('shift', 'RGB Shift', 0, 0.1, 0.001, 0.02), P('direction', 'Direction', 0, 1, 1, 0), P('seed', 'Seed', 0, 1000, 1, 0), P('smooth', 'Smooth Blocks', 0, 1, 1, 1)],
     },
     passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount, u_p_blocks, u_p_speed, u_p_shift, u_p_direction, u_p_seed, u_p_smooth;
-      float hash(vec2 p){ p=fract(p*0.1031); p+=dot(p,p+33.33); return fract(p.x*p.y*73.33); }
+      float ghash(vec2 p){ p=fract(p*0.1031); p+=dot(p,p+33.33); return fract(p.x*p.y*73.33); }
       void main(){
         float t=floor(u_time*u_p_speed)+u_p_seed;
         vec2 blockCount=vec2(u_p_blocks,u_p_blocks*0.6);
         vec2 blockId=floor(v_uv*blockCount);
-        float n=hash(blockId+vec2(t,0.0));
+        float n=ghash(blockId+vec2(t,0.0));
         vec2 uv=v_uv;
         float blockGlitch=smoothstep(0.0,u_p_amount*0.5,n);
-        float blockOffset=(hash(blockId*1.7+vec2(t,0.0))-0.5)*0.15*u_p_amount;
+        float blockOffset=(ghash(blockId*1.7+vec2(t,0.0))-0.5)*0.15*u_p_amount;
         if(u_p_direction<0.5) uv.x+=blockOffset*blockGlitch; else uv.y+=blockOffset*blockGlitch;
         float lineId=floor(v_uv.y*120.0);
-        float lineHash=hash(vec2(lineId,t));
+        float lineHash=ghash(vec2(lineId,t));
         float lineGlitch=smoothstep(0.0,u_p_amount*0.12,lineHash);
         float lineOffset=(lineHash-0.05)*0.4;
         if(u_p_direction<0.5) uv.x+=lineOffset*lineGlitch; else uv.y+=lineOffset*lineGlitch;
