@@ -19,9 +19,10 @@ import { askClaude } from './aiClient'
 import { planVelocity, applyVelocity } from './v2/velocityTransfer'
 import { pickWindow, refEnergyNorm } from './v2/windowPick'
 import { sceneColorsAll } from './v2/sceneColor'
+import { assignClipsByContent } from './v2/clipAssign'
 
 
-export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean; track?: boolean }
+export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean; track?: boolean; assignByContent?: boolean }
 export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; scenes: number }
 type Progress = (phase: string, p: number) => void
 /** live step for the "AI building" animation: what was just done, and where (comp time) */
@@ -332,16 +333,27 @@ export async function directReplace(
   onProgress('Buscando escenas repetidas en el template…', 0.02)
   const groups = await sceneGroups(a)
   const nScenes = Math.max(0, ...groups) + 1
-  if (clips.length > nScenes) warnings.push(`Subiste ${clips.length} clips y el template usa ${nScenes} escenas: ${clips.length - nScenes} clip(s) no se usaron (${clips.slice(nScenes).map(c => c.name).join(', ')}).`)
   if (clips.length < nScenes) warnings.push(`El template usa ${nScenes} escenas y subiste ${clips.length} clips: algunos clips se repiten.`)
 
+  // which clip goes in which scene: by content (the AI sees scenes + clips), else upload order
+  let clipOfGroup: number[] = Array.from({ length: nScenes }, (_, g) => g % clips.length)
+  if (opts.assignByContent !== false) {
+    onProgress('Eligiendo qué clip va en cada escena…', 0.04)
+    aiStep('analyze', 'Mirando tus clips para elegir cuál va en cada escena')
+    const r = await assignClipsByContent(a, spec, groups, clips, srcOf).catch(() => null)
+    if (r) { clipOfGroup = r.map; if (r.why) warnings.push(`Clips elegidos por contenido: ${r.why}`) }
+  }
   // profile the clips that will be used
-  const used = clips.slice(0, Math.min(clips.length, nScenes))
+  const usedIdx = [...new Set(clipOfGroup)]
+  if (clips.length > nScenes) warnings.push(`Subiste ${clips.length} clips y el template usa ${nScenes} escenas: no se usaron ${clips.filter((_, i) => !usedIdx.includes(i)).map(c => c.name).join(', ')}.`)
+  const used = usedIdx.map(i => clips[i])
+  const profOf = new Map<number, ClipProfile>()
   const prof: ClipProfile[] = []
   for (let i = 0; i < used.length; i++) {
     onProgress(`Analizando ${used[i].name} (${i + 1}/${used.length})…`, 0.08 + 0.7 * (i / used.length))
     aiStep('analyze', `Buscando el mejor momento de “${used[i].name.slice(0, 26)}”`)
     prof.push(await profileClip(used[i], p => onProgress(`Analizando ${used[i].name} (${i + 1}/${used.length})…`, 0.08 + 0.7 * ((i + p) / used.length))))
+    profOf.set(usedIdx[i], prof[i])
   }
   const refColor = opts.copyCC ? (onProgress('Midiendo el color del template…', 0.8), await referenceColor(ref)) : null
   // the look of each reference shot (grade, contrast, blacks) comes from its own frames
@@ -372,7 +384,7 @@ export async function directReplace(
   a.segments.forEach((seg, k) => {
     const s = spec.segments[k]
     const g = groups[k]
-    const p = prof[g % prof.length]
+    const p = profOf.get(clipOfGroup[g]) ?? prof[g % prof.length]
     const asset = p.asset
     const len = Math.max(1 / fps, seg.end - seg.start)
     const plan = planVelocity(a, k, s)

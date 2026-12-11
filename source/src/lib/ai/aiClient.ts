@@ -17,6 +17,9 @@ export interface AIResponse {
   operations: AIOperation[]
 }
 
+/** Which model answered the last request ("claude · claude-opus-…", "gemini · …"); '' if unknown. */
+export let lastServed = ''
+
 /** One Claude request through the AnimeStudio server. Returns the answer text. */
 export async function askClaude(opts: {
   kind: 'template' | 'chat'
@@ -26,10 +29,11 @@ export async function askClaude(opts: {
   signal?: AbortSignal
   provider?: 'gemini'
 }): Promise<string> {
-  const run = callAI<{ text: string; stop_reason: string }>({ action: 'run', ...(opts.provider ? { provider: opts.provider } : {}), kind: opts.kind, system: opts.system, messages: opts.messages, max_tokens: opts.maxTokens })
+  const run = callAI<{ text: string; stop_reason: string; servedBy?: string; model?: string }>({ action: 'run', ...(opts.provider ? { provider: opts.provider } : {}), kind: opts.kind, system: opts.system, messages: opts.messages, max_tokens: opts.maxTokens })
   const r = opts.signal
     ? await Promise.race([run, new Promise<never>((_, rej) => opts.signal!.addEventListener('abort', () => rej(new Error('Cancelled')), { once: true }))])
     : await run
+  lastServed = r.servedBy ? `${r.servedBy}${r.model ? ' · ' + r.model : ''}` : ''
   if (!r.text?.trim()) throw new Error(r.stop_reason === 'max_tokens' ? 'The answer was cut off.' : 'The AI returned an empty answer.')
   return r.text
 }

@@ -125,6 +125,7 @@ function AITemplatesInner() {
           rounds: 2, onDoc: d => { useEditorStore.getState().replaceDoc(d, false); playbackEngine.clearCache() },
         })
         useEditorStore.getState().replaceDoc(ce.doc, true)
+        setWarns(w => [...w, ...ce.notes.map(n => 'IA · ' + n)])
         playbackEngine.clearCache()
         const { matchTemplate } = await import('@/lib/ai/templateMatch')
         const m = await matchTemplate(ce.doc, analysis, refAsset, { maxIter: 4 }, (phase, progress) => setBusy({ phase, progress }))

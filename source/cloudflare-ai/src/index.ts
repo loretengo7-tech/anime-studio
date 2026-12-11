@@ -60,7 +60,7 @@ async function handle(req: Request): Promise<Response> {
   const user = userData?.user
   if (userErr || !user) return json(401, { error: 'not_signed_in', message: 'Sign in to use the AI.' })
 
-  let body: { action?: string; provider?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number }
+  let body: { action?: string; provider?: string; kind?: Kind; system?: string; messages?: unknown[]; max_tokens?: number; json?: boolean }
   try { body = await req.json() } catch { return json(400, { error: 'bad_json' }) }
 
   let acc: Awaited<ReturnType<typeof account>>
@@ -101,14 +101,17 @@ async function handle(req: Request): Promise<Response> {
   const raw = JSON.stringify(messages)
   if (!messages.length || raw.length > 8_000_000) return json(413, { error: 'request_too_large' })
   const images = (raw.match(/"type":"image"/g) ?? []).length
-  if (images > 48) return json(413, { error: 'too_many_images' })
+  if (images > 64) return json(413, { error: 'too_many_images', message: 'Too many images in one AI request.' })
 
   // ---- providers: ANTHROPIC_API_KEY, then backups ANTHROPIC_API_KEY_2.._5. A backup may point to
   // another Anthropic-compatible server with ANTHROPIC_BASE_URL_N (+ optional ANTHROPIC_MODEL_N,
   // ANTHROPIC_AUTH_N = "bearer" | "x-api-key"); GEMINI_API_KEY adds Google Gemini. Each one is tried
   // in order until one answers.
   // provider: 'gemini' → only Gemini (it watches whole videos; the others take images only)
-  const providers = body.provider === 'gemini' ? keyChain().filter(p => p.type === 'gemini') : keyChain()
+  // templates need a strong vision model: never the small backup models (they answered most templates
+  // before and broke them); chat may use any provider
+  const providers = (body.provider === 'gemini' ? keyChain().filter(p => p.type === 'gemini') : keyChain())
+    .filter(p => kind !== 'template' || p.type !== 'openai' || /glm-4\.[6-9]v(?!-flash)|glm-5/i.test(p.model))
   if (!providers.length) return json(503, { error: 'ai_not_configured', message: 'The AI is not configured on the server yet.' })
 
   const maxTokens = Math.min(MAX_TOKENS[kind], Number(body.max_tokens) || MAX_TOKENS[kind])
@@ -116,7 +119,7 @@ async function handle(req: Request): Promise<Response> {
   for (const p of providers) {
     try {
       let msg: { model: string; stop_reason: string | null; usage: { input_tokens?: number | null; output_tokens?: number | null }; content: { type: string; text?: string }[] }
-      if (p.type === 'gemini') msg = await callGemini(p, system, messages, maxTokens)
+      if (p.type === 'gemini') msg = await callGemini(p, system, messages, maxTokens, { strong: kind === 'template', json: body.json !== false })
       else if (p.type === 'openai') msg = await callOpenAI(p, system, messages, maxTokens)
       else {
       const client = new Anthropic({
@@ -147,7 +150,7 @@ async function handle(req: Request): Promise<Response> {
       if (msg.stop_reason === 'refusal') return json(422, { error: 'refused', message: 'Claude declined this request.' })
       const text = msg.content.map(b => (b.type === 'text' ? b.text ?? '' : '')).join('')
       if (failures.length) console.warn('ai served by backup', p.name, 'after', failures.join(' | '))
-      return json(200, { text, stop_reason: msg.stop_reason, used: { ...acc.used, [kind]: acc.used[kind] + 1 }, limits: acc.limits, ...(acc.isAdmin ? { servedBy: p.name } : {}) })
+      return json(200, { text, stop_reason: msg.stop_reason, used: { ...acc.used, [kind]: acc.used[kind] + 1 }, limits: acc.limits, servedBy: p.type === 'anthropic' && !p.baseURL ? 'claude' : p.name, model: msg.model })
     } catch (e) {
       const why = e instanceof Anthropic.APIError ? `${p.name}: ${e.name} ${e.status ?? ''} ${e.message.slice(0, 200)}` : `${p.name}: ${e instanceof Error ? e.name + ' ' + e.message : String(e)}`
       console.error('ai provider failed', why)
@@ -232,7 +235,7 @@ function providerGemini(): Provider | null {
 
 // ---- Gemini: translate the Claude-style request (text + base64 image blocks) to generateContent
 type Block = { type: string; text?: string; source?: { type?: string; media_type?: string; data?: string } }
-async function callGemini(p: Provider, system: string, messages: unknown[], maxTokens: number) {
+async function callGemini(p: Provider, system: string, messages: unknown[], maxTokens: number, o: { strong?: boolean; json?: boolean } = {}) {
   const contents = (messages as { role: string; content: string | Block[] }[]).map(m => ({
     role: m.role === 'assistant' ? 'model' : 'user',
     parts: (typeof m.content === 'string' ? [{ type: 'text', text: m.content } as Block] : m.content).flatMap((b: Block): ({ text: string } | { inline_data: { mime_type: string; data: string } })[] =>
@@ -242,7 +245,7 @@ async function callGemini(p: Provider, system: string, messages: unknown[], maxT
   })).filter(c => c.parts.length)
   // busy (503/429) or slow models are common on the free tier: try a few, within one time budget
   // (the platform kills the function at ~150 s, which the app sees as "Failed to send a request")
-  const models = [...new Set([p.model, 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash'])]
+  const models = [...new Set([p.model, ...(o.strong ? ['gemini-3.8-flash', 'gemini-3.6-flash'] : []), 'gemini-3.5-flash', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash'])].filter(m => !o.strong || !/lite/i.test(m))
   const deadline = Date.now() + 125_000
   let last = ''
   for (const model of models) {
@@ -252,7 +255,7 @@ async function callGemini(p: Provider, system: string, messages: unknown[], maxT
     try { r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': p.key },
-      body: JSON.stringify({ ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents, generationConfig: { maxOutputTokens: Math.max(maxTokens, 8192), responseMimeType: 'application/json' } }),
+      body: JSON.stringify({ ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}), contents, generationConfig: { maxOutputTokens: Math.max(maxTokens, 8192), ...(o.json === false ? {} : { responseMimeType: 'application/json' }) } }),
       signal: AbortSignal.timeout(Math.min(55_000, left)),
     }) } catch (e) { last = `${model}: ${e instanceof Error ? e.name : 'error'} (too slow)`; console.warn('gemini', last); continue }
     const j = await r.json().catch(() => ({})) as { error?: { message?: string }; candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] }; finishReason?: string }[]; usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number }; modelVersion?: string }
