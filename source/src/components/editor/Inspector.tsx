@@ -20,6 +20,7 @@ import { TEXT_ANIMATIONS } from '@/lib/engine/textRenderer'
 import { allFonts, addCustomFont, deleteCustomFont, getCustomFonts, subscribeFonts, type FontOption } from '@/lib/media/fonts'
 import { SectionTitle, SliderRow, Row } from './ui-bits'
 import { Scene3DPanel } from './Scene3DPanel'
+import { EffectControls, type EffectControlsApi } from './EffectControls'
 import { Trash2, Eye, EyeOff, ArrowUp, ArrowDown, Copy, RotateCcw } from 'lucide-react'
 
 const KF_COLORS: Record<string, string> = {
@@ -137,7 +138,7 @@ export function Inspector() {
       } else {
         fx.params[key] = clamped
       }
-    })
+    }, `~fx:${fxId}:${key}`)
   }
 
   const toggleEffectParamKf = (fxId: string, key: string, value: number) => {
@@ -179,6 +180,29 @@ export function Inspector() {
     })
   }
 
+  const fxMut = (fxId: string, f: (fx: EffectInstance) => void, label?: string) => mutate(d => {
+    const c = d.clips.find(c => c.id === clip.id); const fx = c?.effects.find(e => e.id === fxId); if (fx) { fx.paramKeyframes = fx.paramKeyframes ?? {}; f(fx) }
+  }, label)
+  const fxApi: EffectControlsApi = {
+    update: updateEffectParam,
+    toggleKf: toggleEffectParamKf,
+    setAnimated: (fxId, key, on, value) => fxMut(fxId, fx => {
+      if (on) fx.paramKeyframes[key] = [{ id: uid('kf'), time: localTime, value, easing: 'easeInOut' }]
+      else { delete fx.paramKeyframes[key]; fx.params[key] = value }
+    }),
+    resetParam: (fxId, key, value) => fxMut(fxId, fx => {
+      const kfs = fx.paramKeyframes[key]
+      if (kfs?.length) {
+        const ex = kfs.find(kf => Math.abs(kf.time - localTime) < 1 / (fps * 2))
+        if (ex) ex.value = value; else { kfs.push({ id: uid('kf'), time: localTime, value, easing: 'easeInOut' }); kfs.sort((a, b) => a.time - b.time) }
+      } else fx.params[key] = value
+    }),
+    move: moveEffect,
+    duplicate: duplicateEffect,
+    reset: (fxId: string) => resetEffect(fxId),
+    toggle: fxId => fxMut(fxId, fx => { fx.enabled = !fx.enabled }),
+    remove: fxId => mutate(d => { const c = d.clips.find(c => c.id === clip.id); if (c) c.effects = c.effects.filter(e => e.id !== fxId) }),
+  }
   const resetEffect = (fxId: string) => {
     mutate(d => {
       const c = d.clips.find(c => c.id === clip.id)
@@ -525,54 +549,13 @@ export function Inspector() {
       {/* ---------------- Effects (AE Effect Controls stack) ---------------- */}
       <SectionTitle right={<span className="text-[10px] text-zinc-600">{clip.effects.length} applied</span>}>Effects</SectionTitle>
       {clip.effects.length === 0 && <div className="text-xs text-zinc-600">No effects — add from the Effects panel.</div>}
-      {clip.effects.map((fx, fi) => {
-        const def = EFFECT_MAP[fx.type]
-        if (!def) return null
-        return (
-          <div key={fx.id} className="mb-3 rounded-lg border glass-soft p-2">
-            <div className="flex items-center justify-between mb-1">
-              <span className="text-xs text-zinc-200 font-medium truncate">{def.name}</span>
-              <div className="flex items-center gap-0.5 shrink-0">
-                <button className="p-1 text-zinc-500 disabled:opacity-30" disabled={fi === 0} onClick={() => moveEffect(fx.id, -1)} aria-label="Move effect up"><ArrowUp size={12} /></button>
-                <button className="p-1 text-zinc-500 disabled:opacity-30" disabled={fi === clip.effects.length - 1} onClick={() => moveEffect(fx.id, 1)} aria-label="Move effect down"><ArrowDown size={12} /></button>
-                <button className="p-1 text-zinc-500" onClick={() => duplicateEffect(fx.id)} aria-label="Duplicate effect"><Copy size={12} /></button>
-                <button className="p-1 text-zinc-500" onClick={() => resetEffect(fx.id)} aria-label="Reset effect"><RotateCcw size={12} /></button>
-                <button className="p-1" onClick={() => mutate(d => { const c = d.clips.find(c => c.id === clip.id); const f = c?.effects.find(e => e.id === fx.id); if (f) f.enabled = !f.enabled })} aria-label="Toggle effect">
-                  {fx.enabled ? <Eye size={13} className="text-emerald-400" /> : <EyeOff size={13} className="text-zinc-600" />}
-                </button>
-                <button className="p-1 text-red-400" onClick={() => mutate(d => { const c = d.clips.find(c => c.id === clip.id); if (c) c.effects = c.effects.filter(e => e.id !== fx.id) })} aria-label="Remove effect"><Trash2 size={13} /></button>
-              </div>
-            </div>
-            {def.params.map(p => {
-              const v = evalEffectParam(fx, p.key, localTime)
-              const kfs = fx.paramKeyframes[p.key] ?? []
-              if (p.choices) return (
-                <div key={p.key} className="flex items-center gap-2 py-0.5 text-[11px]">
-                  <span className="flex-1 text-zinc-400 truncate">{p.label}</span>
-                  <select className="ginput !py-0 !text-[11px] max-w-[150px]" value={Math.round(v)} onChange={e => updateEffectParam(fx.id, p.key, Number(e.target.value), fx.type)}>
-                    {p.choices.map((c, i) => <option key={i} value={i}>{c}</option>)}
-                  </select>
-                </div>
-              )
-              return (
-                <SliderRow
-                  key={p.key}
-                  label={p.label}
-                  value={v}
-                  min={p.min}
-                  max={p.max}
-                  step={p.step}
-                  onChange={nv => updateEffectParam(fx.id, p.key, nv, fx.type)}
-                  keyframed={kfs.length > 0}
-                  onKeyframe={() => toggleEffectParamKf(fx.id, p.key, v)}
-                />
-              )
-            })}
-            {fx.type === 'twixtor' && (clip.kind === 'video' || clip.kind === 'precomp') && <TwixtorVectors clip={clip} fx={fx} />}
-            {fx.type === 'sx_char_recolor' && <RecolorDetect clipId={clip.id} />}
-          </div>
-        )
-      })}
+      <EffectControls clip={clip} localTime={localTime} api={fxApi} />
+      {clip.effects.map(fx => (
+        <div key={'x' + fx.id}>
+          {fx.type === 'twixtor' && fx.enabled && (clip.kind === 'video' || clip.kind === 'precomp') && <TwixtorVectors clip={clip} fx={fx} />}
+          {fx.type === 'sx_char_recolor' && <RecolorDetect clipId={clip.id} />}
+        </div>
+      ))}
     </div>
   )
 }

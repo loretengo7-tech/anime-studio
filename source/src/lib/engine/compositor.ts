@@ -23,6 +23,7 @@ import { getPluginShaderChunk, pluginSelectionIndex, sanitizeParamKey, onPlugins
 import { layerHomography, type CamState } from './camera'
 import { getSolidCanvas, getShapeCanvas } from './proceduralSources'
 import { FxChain } from './fxpack'
+import { effectOpacity } from './effectOpacity'
 import { matteAt } from './cutout'
 import { clipHasOfx, ofxLayerSource } from './ofx'
 
@@ -1275,7 +1276,16 @@ export function computeLayerUniforms(clip: Clip, localTime: number, out: LayerUn
   }
   const fx = clip.effects.filter(e => e.enabled)
   for (const e of fx) {
-    const v = (p: string) => evalEffectParam(e, p, localTime)
+    // Effect Opacity < 100 %: fade continuous params toward their neutral default
+    const op = effectOpacity(e, localTime)
+    const pdefs = op < 0.999 ? EFFECT_MAP[e.type]?.params : undefined
+    const v = (p: string) => {
+      const raw = evalEffectParam(e, p, localTime)
+      if (!pdefs) return raw
+      const pd = pdefs.find(x => x.key === p)
+      if (!pd || pd.choices || (pd as { kind?: string }).kind === 'toggle') return raw
+      return pd.default + (raw - pd.default) * op
+    }
     switch (e.type) {
       case 'directional_blur': {
         const amount = v('amount'), ang = (v('angle') * Math.PI) / 180

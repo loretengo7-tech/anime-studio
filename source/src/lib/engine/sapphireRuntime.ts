@@ -17,6 +17,7 @@
  *  EFFECTS array (2 lines there) and delete the patch below — both paths use
  *  the same pass objects.
  */
+import { effectOpacity, OPACITY_FS } from './effectOpacity'
 import type { EffectInstance } from './types'
 import { FX_PACK_DEFS, FxChain, isPackEffect } from './fxpack'
 import { evalEffectParam } from './keyframes'
@@ -174,6 +175,23 @@ class SxRunner {
         prev = t.tex
       })
       cur = prev
+      // AE Effect Opacity: blend this effect's result with its input
+      const fxOp = effectOpacity(inst, localTime)
+      if (fxOp < 0.999) {
+        const pr = this.prog(OPACITY_FS)
+        if (pr) {
+          const t = this.target(W, H)
+          gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo)
+          gl.viewport(0, 0, t.w, t.h)
+          gl.useProgram(pr.p)
+          const L = (n: string) => { if (!pr.loc.has(n)) pr.loc.set(n, gl.getUniformLocation(pr.p, n)); return pr.loc.get(n)! }
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, cur); gl.uniform1i(L('u_tex'), 0)
+          gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, orig); gl.uniform1i(L('u_orig'), 6)
+          gl.uniform1f(L('u_op'), fxOp)
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4)
+          cur = t.tex
+        }
+      }
     }
     gl.activeTexture(gl.TEXTURE0)
     return cur
