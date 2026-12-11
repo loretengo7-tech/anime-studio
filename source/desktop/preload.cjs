@@ -9,7 +9,7 @@ contextBridge.exposeInMainWorld('animeStudioDesktop', {
   cancelLab: () => ipcRenderer.invoke('as:videolab-cancel'),
   aiTools: () => ipcRenderer.invoke('as:ai-tools'),
   twixtorRife: payload => ipcRenderer.invoke('as:twixtor-rife', payload),
-  labPreview: (name, data, time, model, scale) => ipcRenderer.invoke('as:videolab-preview', { name, data, time, model, scale }),
+  labPreview: (name, data, time, model, scale, noise) => ipcRenderer.invoke('as:videolab-preview', { name, data, time, model, scale, noise }),
   ofxScan: force => ipcRenderer.invoke('as:ofx-scan', { force }),
   ofxAddDir: () => ipcRenderer.invoke('as:ofx-add-dir'),
   ofxOpenDir: () => ipcRenderer.invoke('as:ofx-open-dir'),

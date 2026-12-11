@@ -178,16 +178,58 @@ ipcMain.handle('as:transcode', async (_e, { name, data, preset }) => {
 function aiDir() { return app.isPackaged ? path.join(process.resourcesPath, 'ai') : path.join(__dirname, 'ai') }
 function aiTools() {
   const d = aiDir(), ext = process.platform === 'win32' ? '.exe' : ''
-  const esrgan = path.join(d, 'realesrgan', 'realesrgan-ncnn-vulkan' + ext)
-  const rife = path.join(d, 'rife', 'rife-ncnn-vulkan' + ext)
+  const exe = (dir, name) => { const f = path.join(d, dir, name + ext); return fs.existsSync(f) ? f : null }
   return {
-    esrgan: fs.existsSync(esrgan) ? esrgan : null,
+    esrgan: exe('realesrgan', 'realesrgan-ncnn-vulkan'),
     esrganModels: path.join(d, 'realesrgan', 'models'),
-    rife: fs.existsSync(rife) ? rife : null,
+    cugan: exe('realcugan', 'realcugan-ncnn-vulkan'),
+    waifu2x: exe('waifu2x', 'waifu2x-ncnn-vulkan'),
+    rife: exe('rife', 'rife-ncnn-vulkan'),
     rifeModel: path.join(d, 'rife', 'rife-v4.6'),
+    rifeDir: path.join(d, 'rife'),
   }
 }
-ipcMain.handle('as:ai-tools', async () => { const t = aiTools(); return { esrgan: !!t.esrgan, rife: !!t.rife } })
+/** RIFE versions shipped (Flowframes-style model picker); unknown names fall back to 4.6. */
+const RIFE_MODELS = ['rife-v4.6', 'rife-v4', 'rife-v3.1', 'rife-anime', 'rife-UHD']
+function rifeModelPath(t, name) {
+  const n = RIFE_MODELS.includes(name) ? name : 'rife-v4.6'
+  const p = path.join(t.rifeDir, n)
+  return fs.existsSync(p) ? p : t.rifeModel
+}
+/**
+ * Neural upscale command for a model id (Topaz-style model picker):
+ *  Real-ESRGAN: realesr-animevideov3 (2/3/4×), realesrgan-x4plus-anime (4×), realesrgan-x4plus (4×, real footage)
+ *  Real-CUGAN : cugan-se (2/3/4×), cugan-pro (2/3×), cugan-nose (2×) — noise -1 conservative / 0 none / 1-3 denoise
+ *  waifu2x    : waifu2x-cunet (1/2/4×), waifu2x-anime (2/4×), waifu2x-photo (2/4×) — noise -1..3
+ */
+function upscaleCmd(t, nu, inDir, outDir) {
+  const id = String(nu.model || 'realesr-animevideov3')
+  const pick = (v, allowed, d) => (allowed.includes(v) ? v : d)
+  const scale = Math.round(Number(nu.scale) || 2)
+  const noise = Math.round(Number.isFinite(Number(nu.noise)) ? Number(nu.noise) : 0)
+  if (id.startsWith('cugan')) {
+    if (!t.cugan) throw new Error('Real-CUGAN is not bundled in this build')
+    const dir = id === 'cugan-pro' ? 'models-pro' : id === 'cugan-nose' ? 'models-nose' : 'models-se'
+    const sc = id === 'cugan-nose' ? 2 : pick(scale, id === 'cugan-pro' ? [2, 3] : [2, 3, 4], 2)
+    const nz = id === 'cugan-nose' ? 0 : pick(noise, id === 'cugan-se' && sc === 2 ? [-1, 0, 1, 2, 3] : [-1, 0, 3], 0)
+    return { exe: t.cugan, scale: sc, label: `Real-CUGAN ${id.slice(6).toUpperCase()} ${sc}×`, args: ['-i', inDir, '-o', outDir, '-n', String(nz), '-s', String(sc), '-m', path.join(path.dirname(t.cugan), dir), '-f', 'png'] }
+  }
+  if (id.startsWith('waifu2x')) {
+    if (!t.waifu2x) throw new Error('waifu2x is not bundled in this build')
+    const dir = id === 'waifu2x-anime' ? 'models-upconv_7_anime_style_art_rgb' : id === 'waifu2x-photo' ? 'models-upconv_7_photo' : 'models-cunet'
+    const sc = pick(scale, id === 'waifu2x-cunet' ? [1, 2, 4] : [2, 4], 2)
+    const nz = pick(noise, [-1, 0, 1, 2, 3], 0)
+    return { exe: t.waifu2x, scale: sc, label: `waifu2x ${id.slice(8)} ${sc}×`, args: ['-i', inDir, '-o', outDir, '-n', String(nz), '-s', String(sc), '-m', path.join(path.dirname(t.waifu2x), dir), '-f', 'png'] }
+  }
+  if (!t.esrgan) throw new Error('Real-ESRGAN is not bundled in this build')
+  const m = pick(id, ['realesr-animevideov3', 'realesrgan-x4plus-anime', 'realesrgan-x4plus'], /x4plus/.test(id) ? 'realesrgan-x4plus-anime' : 'realesr-animevideov3')
+  const sc = m === 'realesr-animevideov3' ? pick(scale, [2, 3, 4], 2) : 4
+  return { exe: t.esrgan, scale: sc, label: `Real-ESRGAN ${m} ${sc}×`, args: ['-i', inDir, '-o', outDir, '-n', m, '-s', String(sc), '-m', t.esrganModels, '-f', 'png'] }
+}
+ipcMain.handle('as:ai-tools', async () => {
+  const t = aiTools()
+  return { esrgan: !!t.esrgan, cugan: !!t.cugan, waifu2x: !!t.waifu2x, rife: !!t.rife, rifeModels: RIFE_MODELS.filter(m => fs.existsSync(path.join(t.rifeDir, m))) }
+})
 
 const labProcs = new Set()
 let labCancelled = false
@@ -217,9 +259,8 @@ function runTool(exe, args, opts = {}) {
 }
 const countFiles = d => { try { return fs.readdirSync(d).length } catch { return 0 } }
 
-ipcMain.handle('as:videolab-preview', async (_e, { name, data, time, model, scale }) => {
+ipcMain.handle('as:videolab-preview', async (_e, { name, data, time, model, scale, noise }) => {
   const t = aiTools()
-  if (!t.esrgan) throw new Error('Real-ESRGAN is not bundled in this build')
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'animestudio-pv-'))
   try {
     const input = path.join(dir, String(name || 'media').replace(/[^\w.-]+/g, '_'))
@@ -228,11 +269,10 @@ ipcMain.handle('as:videolab-preview', async (_e, { name, data, time, model, scal
     fs.mkdirSync(f); fs.mkdirSync(u)
     labCancelled = false
     await runTool(ffmpegPath(), ['-y', '-hide_banner', '-loglevel', 'error', '-ss', String(Math.max(0, Number(time) || 0)), '-i', input, '-frames:v', '1', path.join(f, '00000001.png')])
-    const m = /x4plus/.test(model) ? 'realesrgan-x4plus-anime' : 'realesr-animevideov3'
-    const sc = m === 'realesrgan-x4plus-anime' ? 4 : Math.max(2, Math.min(4, Math.round(Number(scale) || 2)))
+    const cmd = upscaleCmd(t, { model, scale, noise }, f, u)
     try {
-      await runTool(t.esrgan, ['-i', f, '-o', u, '-n', m, '-s', String(sc), '-m', t.esrganModels, '-f', 'png'], { cwd: path.dirname(t.esrgan) })
-    } catch (err) { throw new Error(`${err.message} — Real-ESRGAN needs a GPU with Vulkan (update your graphics driver).`) }
+      await runTool(cmd.exe, cmd.args, { cwd: path.dirname(cmd.exe) })
+    } catch (err) { throw new Error(`${err.message} — ${cmd.label} needs a GPU with Vulkan (update your graphics driver).`) }
     const read = p => { const b = fs.readFileSync(p); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }
     return { before: read(path.join(f, '00000001.png')), after: read(path.join(u, '00000001.png')) }
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
@@ -265,7 +305,7 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
     const sh = Math.min(2, num(en.sharpen, 0) * 1.4 + num(en.detail, 0) * 0.6)
     if (sh > 0.02) post.push(`unsharp=5:5:${sh.toFixed(2)}:5:5:0`)
   }
-  const tag = [en || neuralUp ? `${h}p` : '', target ? (slow ? `${Math.round(factor)}x-slowmo` : `${target}fps`) : '', useRife ? 'RIFE' : '', neuralUp ? 'ESRGAN' : ''].filter(Boolean).join('-') || 'lab'
+  const tag = [en || neuralUp ? `${h}p` : '', target ? (slow ? `${Math.round(factor)}x-slowmo` : `${target}fps`) : '', useRife ? 'RIFE' : '', neuralUp ? String(neuralUp.model || 'ESRGAN').split('-')[0].toUpperCase() : ''].filter(Boolean).join('-') || 'lab'
   const base = safe.replace(/\.[^.]+$/, '')
   const finish = () => { const buf = fs.readFileSync(out); return { name: `${base} [${tag}].mp4`, data: buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) } }
   const ffProgress = (outDur, from, span, label) => {
@@ -282,7 +322,6 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
     // ---------------- neural path (Real-ESRGAN and/or RIFE on extracted frames) ----------------
     if (neuralUp || useRife) {
       const t = aiTools()
-      if (neuralUp && !t.esrgan) throw new Error('Real-ESRGAN is not bundled in this build')
       if (useRife && !t.rife) throw new Error('RIFE is not bundled in this build')
       const fDir = path.join(dir, 'f'), uDir = path.join(dir, 'u'), rDir = path.join(dir, 'r')
       for (const d of [fDir, uDir, rDir]) fs.mkdirSync(d)
@@ -304,12 +343,11 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
       const watch = (d, expect, from, span, label) => setInterval(() => send(from + span * Math.min(1, countFiles(d) / expect), label), 700)
       // 2) Real-ESRGAN upscale
       if (neuralUp) {
-        const model = /x4plus/.test(neuralUp.model) ? 'realesrgan-x4plus-anime' : 'realesr-animevideov3'
-        const sc = model === 'realesrgan-x4plus-anime' ? 4 : Math.max(2, Math.min(4, Math.round(num(neuralUp.scale, 2))))
-        const iv = watch(uDir, n, at, W.up / tot, `Real-ESRGAN ${model} ${sc}×`)
+        const cmd = upscaleCmd(t, neuralUp, fDir, uDir)
+        const iv = watch(uDir, n, at, W.up / tot, cmd.label)
         try {
-          await runTool(t.esrgan, ['-i', fDir, '-o', uDir, '-n', model, '-s', String(sc), '-m', t.esrganModels, '-f', 'png'], { cwd: path.dirname(t.esrgan) })
-        } catch (err) { throw new Error(`${err.message} — Real-ESRGAN needs a GPU with Vulkan (update your graphics driver), or use the classic GPU enhance.`) }
+          await runTool(cmd.exe, cmd.args, { cwd: path.dirname(cmd.exe) })
+        } catch (err) { throw new Error(`${err.message} — ${cmd.label} needs a GPU with Vulkan (update your graphics driver), or use the classic GPU enhance.`) }
         finally { clearInterval(iv) }
         at += W.up / tot
         cur = uDir
@@ -318,10 +356,23 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
       let outFrames = n
       if (useRife) {
         outFrames = Math.max(n, Math.round(n * factor))
-        const iv = watch(rDir, outFrames, at, W.ri / tot, `RIFE 4.6 → ${outFrames} frames`)
+        const rifeM = rifeModelPath(t, opts.rifeModel)
+        const iv = watch(rDir, outFrames, at, W.ri / tot, `${path.basename(rifeM).replace('rife-', 'RIFE ')} → ${outFrames} frames`)
         try {
           const uhd = Math.max(w, h) > 2600 ? ['-u'] : []
-          await runTool(t.rife, ['-i', cur, '-o', rDir, '-m', t.rifeModel, '-n', String(outFrames), '-f', '%08d.png', ...uhd], { cwd: path.dirname(t.rife) })
+          if (/rife-v4/.test(path.basename(rifeM))) {
+            await runTool(t.rife, ['-i', cur, '-o', rDir, '-m', rifeM, '-n', String(outFrames), '-f', '%08d.png', ...uhd], { cwd: path.dirname(t.rife) })
+          } else {
+            // pre-v4 models only double: chain 2× passes until we reach the target, ffmpeg resamples the rest
+            let src = cur, have = n, pass = 0
+            while (have < outFrames) {
+              const dst = have * 2 >= outFrames ? rDir : rDir + '_p' + (pass++)
+              fs.mkdirSync(dst, { recursive: true })
+              await runTool(t.rife, ['-i', src, '-o', dst, '-m', rifeM, '-n', String(have * 2), '-f', '%08d.png', ...uhd], { cwd: path.dirname(t.rife) })
+              if (src !== cur) fs.rmSync(src, { recursive: true, force: true })
+              src = dst; have *= 2
+            }
+          }
         } catch (err) { throw new Error(`${err.message} — RIFE needs a GPU with Vulkan (update your graphics driver), or use Flow / MCI.`) }
         finally { clearInterval(iv) }
         at += W.ri / tot
@@ -329,7 +380,7 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
       }
       // 4) encode (other interpolation methods + final scale/sharpen happen here)
       // normal mode: the output lasts exactly as long as the source span (never faster / slower)
-      const outFps = useRife ? (slow ? srcFps : countFiles(rDir) / dur) : srcFps
+      const outFps = useRife ? (slow ? countFiles(rDir) / (dur * factor) : countFiles(rDir) / dur) : srcFps
       const vf = []
       if (target && !useRife) {
         if (opts.method === 'dup') vf.push(`fps=${target}`)
@@ -338,7 +389,7 @@ ipcMain.handle('as:videolab', async (e, { name, data, opts }) => {
         if (slow) vf.push(`setpts=${factor.toFixed(6)}*PTS`)
       }
       vf.push(`scale=${w}:${h}:flags=lanczos`, ...post)
-      const outDur = outFrames / outFps * (slow && !useRife ? factor : 1)
+      const outDur = dur * (slow ? factor : 1)
       await runTool(ffmpegPath(), ['-y', '-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1',
         '-framerate', outFps.toFixed(6), '-i', path.join(cur, '%08d.png'),
         ...(slow ? [] : ['-ss', start.toFixed(3), '-t', dur.toFixed(3), '-i', input]),

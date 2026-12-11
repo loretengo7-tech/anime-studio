@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { useEditorStore } from '@/lib/store/editorStore'
 import { ENHANCE_PRESETS, enhanceFramePreview, type EnhanceParams, type EnhancePreset } from '@/lib/engine/enhance'
-import { runVideoLab, labMotionPreview, labOutputSize, hasFfmpegLab, neuralTools, neuralFramePreview, type InterpMethod, type LabOptions, type NeuralModel } from '@/lib/engine/videolab'
+import { runVideoLab, labMotionPreview, labOutputSize, hasFfmpegLab, neuralTools, neuralFramePreview, NEURAL_MODELS, NEURAL_NOISE_LABEL, RIFE_MODEL_INFO, neuralScale as fitScale, type NeuralToolSet, type InterpMethod, type LabOptions, type NeuralModel } from '@/lib/engine/videolab'
 import type { InterpQuality } from '@/lib/engine/interpolation'
 import type { AssetMeta, VideoClip } from '@/lib/engine/types'
 import { clipAverageSpeed } from '@/lib/engine/speed'
@@ -25,7 +25,7 @@ const useJob = () => useSyncExternalStore(cb => { subs.add(cb); return () => sub
 const UPSCALES = [1, 1.5, 2, 4]
 const FPS_PRESETS = [48, 60, 120, 144, 240]
 const METHODS: { id: InterpMethod; label: string; note: string; desktop?: boolean; neural?: boolean }[] = [
-  { id: 'rife', label: 'RIFE 4.6 — neural network (AI)', note: 'RIFE neural interpolation: best quality for anime and fast motion. Desktop app, GPU with Vulkan.', desktop: true, neural: true },
+  { id: 'rife', label: 'RIFE — neural network (AI)', note: 'RIFE neural interpolation: best quality for anime and fast motion. Desktop app, GPU with Vulkan.', desktop: true, neural: true },
   { id: 'flow', label: 'Flow — GPU optical flow', note: 'Dense pyramidal optical flow, occlusion-aware warp. Any device.' },
   { id: 'mci', label: 'MCI — motion compensated (ffmpeg)', note: 'Block motion compensation with overlapped blocks, bidirectional search. Desktop app.', desktop: true },
   { id: 'blend', label: 'Blend — frame mixing', note: 'Cross-fades neighbours. Fast, ghosting on motion.' },
@@ -64,7 +64,12 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
   // enhancement engine: classic GPU chain or a neural model (desktop)
   const [engineSel, setEngineSel] = useState<'classic' | NeuralModel>('classic')
   const [neuralScale, setNeuralScale] = useState(2)
-  const [nt, setNt] = useState({ esrgan: false, rife: false })
+  const [neuralNoise, setNeuralNoise] = useState(0)
+  const [rifeModel, setRifeModel] = useState('rife-v4.6')
+  const [nt, setNt] = useState<NeuralToolSet>({ esrgan: false, rife: false })
+  const nInfo = NEURAL_MODELS.find(m => m.id === engineSel)
+  const famOk = (f: string) => !!(nt as unknown as Record<string, boolean>)[f]
+  const rifeAvail = nt.rifeModels?.length ? nt.rifeModels : ['rife-v4.6']
   useEffect(() => { void neuralTools().then(setNt) }, [])
   useEffect(() => { if (nt.rife) setMethod(m => (m === 'flow' ? 'rife' : m)) }, [nt.rife])
 
@@ -84,13 +89,14 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
     method, quality, sceneDetect,
     start: range.start, end: range.end,
     bitrateMbps: bitrate,
-    neuralUpscale: enhOn && engineSel !== 'classic' ? { model: engineSel, scale: engineSel === 'realesrgan-x4plus-anime' ? 4 : neuralScale } : null,
+    neuralUpscale: enhOn && engineSel !== 'classic' ? { model: engineSel, scale: fitScale(engineSel, neuralScale), noise: nInfo?.noise ? neuralNoise : 0 } : null,
+    rifeModel,
     engine: (interpOn && (method === 'mci' || method === 'rife')) || (enhOn && engineSel !== 'classic') ? 'ffmpeg' : 'gpu',
   }
   const out = asset ? labOutputSize(asset, opts) : { w: 0, h: 0 }
   const factor = interpOn ? targetFps / srcFps : 1
   const outFrames = Math.round((range.end - range.start) * srcFps * factor)
-  const mciBlocked = (interpOn && ((method === 'mci' && !desktop) || (method === 'rife' && !nt.rife))) || (enhOn && engineSel !== 'classic' && !nt.esrgan)
+  const mciBlocked = (interpOn && ((method === 'mci' && !desktop) || (method === 'rife' && !nt.rife))) || (enhOn && engineSel !== 'classic' && !(nInfo && famOk(nInfo.family)))
   const nothing = !enhOn && !interpOn
 
   // ---- previews
@@ -113,7 +119,7 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
     setPvBusy(true)
     try {
       if (pvTab === 'enhance' && engineSel !== 'classic') {
-        setBa(await neuralFramePreview(asset, Math.max(0, pvTime), engineSel, neuralScale))
+        setBa(await neuralFramePreview(asset, Math.max(0, pvTime), engineSel, fitScale(engineSel, neuralScale), nInfo?.noise ? neuralNoise : 0))
       } else if (pvTab === 'enhance') {
         const r = await enhanceFramePreview(asset.id, Math.max(0.05, pvTime), preset, custom)
         if (!r) throw new Error('Could not read a frame from this clip')
@@ -201,24 +207,29 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
               if (v.startsWith('n:')) setEngineSel(v.slice(2) as NeuralModel)
               else { setEngineSel('classic'); setPreset(v.slice(2) as EnhancePreset); setCustom({}) }
             }}>
-            <optgroup label={nt.esrgan ? 'Neural (Real-ESRGAN, GPU)' : 'Neural (Real-ESRGAN) — desktop app'}>
-              <option value="n:realesr-animevideov3" disabled={!nt.esrgan}>Real-ESRGAN AnimeVideo v3 — anime video (2×/3×/4×)</option>
-              <option value="n:realesrgan-x4plus-anime" disabled={!nt.esrgan}>Real-ESRGAN x4plus Anime — max detail (4×)</option>
-            </optgroup>
+            {(['esrgan', 'cugan', 'waifu2x'] as const).map(f => (
+              <optgroup key={f} label={`${f === 'esrgan' ? 'Real-ESRGAN' : f === 'cugan' ? 'Real-CUGAN' : 'waifu2x'} (neural, GPU)${famOk(f) ? '' : ' — desktop app'}`}>
+                {NEURAL_MODELS.filter(m => m.family === f).map(m => <option key={m.id} value={`n:${m.id}`} disabled={!famOk(f)}>{m.label} — {m.scales.join('/')}×</option>)}
+              </optgroup>
+            ))}
             <optgroup label="Classic GPU (any device)">
               {(Object.keys(ENHANCE_PRESETS) as EnhancePreset[]).map(k => <option key={k} value={`c:${k}`}>{ENHANCE_PRESETS[k].label}</option>)}
             </optgroup>
           </select>
           <div className="text-zinc-500 text-[10.5px] mt-1">
-            {engineSel === 'classic' ? ENHANCE_PRESETS[preset].description : engineSel === 'realesr-animevideov3' ? 'Neural network trained for anime video: rebuilds line art and removes compression in one pass.' : 'Heavier neural model with the most detail reconstruction (slow).'}
+            {engineSel === 'classic' ? ENHANCE_PRESETS[preset].description : nInfo?.note}
           </div>
 
           <div className="text-zinc-500 text-[11px] mt-2.5 mb-1">Output scale</div>
           <div className="flex gap-1">
             {engineSel === 'classic'
               ? UPSCALES.map(u => <button key={u} className="vl-chip" data-on={Math.abs(enh.upscale - u) < 0.01 ? '1' : '0'} onClick={() => setCustom(c => ({ ...c, upscale: u }))}>{u}×</button>)
-              : (engineSel === 'realesrgan-x4plus-anime' ? [4] : [2, 3, 4]).map(u => <button key={u} className="vl-chip" data-on={(engineSel === 'realesrgan-x4plus-anime' ? 4 : neuralScale) === u ? '1' : '0'} onClick={() => setNeuralScale(u)}>{u}×</button>)}
+              : (nInfo?.scales ?? [2]).map(u => <button key={u} className="vl-chip" data-on={fitScale(engineSel, neuralScale) === u ? '1' : '0'} onClick={() => setNeuralScale(u)}>{u}×</button>)}
           </div>
+          {nInfo?.noise && (<>
+            <div className="text-zinc-500 text-[11px] mt-2.5 mb-1">AI denoise</div>
+            <div className="flex gap-1 flex-wrap">{nInfo.noise.map(n => <button key={n} className="vl-chip" data-on={(nInfo.noise!.includes(neuralNoise) ? neuralNoise : 0) === n ? '1' : '0'} onClick={() => setNeuralNoise(n)}>{NEURAL_NOISE_LABEL[n]}</button>)}</div>
+          </>)}
 
           {/* Topaz-style model settings — always visible */}
           <div className="flex items-center mt-3 mb-1">
@@ -265,6 +276,14 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
               </button>
             ))}
           </div>
+          {method === 'rife' && nt.rife && (
+            <div className="flex items-center gap-2 mt-2">
+              <span className="text-zinc-400 w-[86px]">RIFE model</span>
+              <select className="ginput flex-1" value={rifeModel} onChange={e => setRifeModel(e.target.value)}>
+                {RIFE_MODEL_INFO.filter(m => rifeAvail.includes(m.id)).map(m => <option key={m.id} value={m.id} title={m.note}>{m.label} — {m.note}</option>)}
+              </select>
+            </div>
+          )}
           {method === 'flow' && (
             <div className="flex items-center gap-2 mt-2">
               <span className="text-zinc-400 w-[86px]">Flow quality</span>
@@ -290,7 +309,7 @@ export function VideoLab({ wide = false }: { wide?: boolean }) {
         <label className="flex items-center gap-2 mt-1 text-zinc-300"><input type="checkbox" checked={matchComp} disabled={!interpOn || slowmo} onChange={e => setMatchComp(e.target.checked)} /> Set the composition to {targetFps} fps</label>
         <div className="mt-2 text-[11px] as-mono text-zinc-400 leading-5">
           {asset.width}×{asset.height} @ {Math.round(srcFps)} → <span className="text-zinc-100">{out.w}×{out.h} @ {interpOn ? (slowmo ? `${Math.round(srcFps)} (${Math.round(factor * 10) / 10}× slow-mo)` : targetFps) : Math.round(srcFps)}</span> · {outFrames} frames
-          <br />Engine: {[opts.neuralUpscale ? 'Real-ESRGAN' : '', interpOn && method === 'rife' ? 'RIFE 4.6' : '', opts.engine === 'ffmpeg' ? 'ffmpeg' : 'GPU (WebGL + WebCodecs)'].filter(Boolean).join(' + ')}
+          <br />Engine: {[opts.neuralUpscale ? (nInfo?.label ?? 'Neural') : '', interpOn && method === 'rife' ? (RIFE_MODEL_INFO.find(m => m.id === rifeModel)?.label ?? 'RIFE') : '', opts.engine === 'ffmpeg' ? 'ffmpeg' : 'GPU (WebGL + WebCodecs)'].filter(Boolean).join(' + ')}
         </div>
       </div>
     </div>

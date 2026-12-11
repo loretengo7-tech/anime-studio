@@ -20,7 +20,33 @@ import { PairInterpolator, type InterpQuality } from './interpolation'
 import { desktopBridge } from '../media/mediaManager'
 
 export type InterpMethod = 'flow' | 'rife' | 'mci' | 'blend' | 'dup'
-export type NeuralModel = 'realesr-animevideov3' | 'realesrgan-x4plus-anime'
+export type NeuralModel = 'realesr-animevideov3' | 'realesrgan-x4plus-anime' | 'realesrgan-x4plus' | 'cugan-se' | 'cugan-pro' | 'cugan-nose' | 'waifu2x-cunet' | 'waifu2x-anime' | 'waifu2x-photo'
+export type NeuralFamily = 'esrgan' | 'cugan' | 'waifu2x'
+export interface NeuralModelInfo { id: NeuralModel; family: NeuralFamily; label: string; note: string; scales: number[]; noise?: number[] }
+/** Upscale models shipped with the desktop app (all open-source ncnn-vulkan builds). */
+export const NEURAL_MODELS: NeuralModelInfo[] = [
+  { id: 'realesr-animevideov3', family: 'esrgan', label: 'AnimeVideo v3 (Real-ESRGAN)', note: 'Fast, temporally stable model for anime video. Best default.', scales: [2, 3, 4] },
+  { id: 'realesrgan-x4plus-anime', family: 'esrgan', label: 'x4plus Anime (Real-ESRGAN)', note: 'Heavier anime model: maximum line-art detail, slower.', scales: [4] },
+  { id: 'realesrgan-x4plus', family: 'esrgan', label: 'x4plus General (Real-ESRGAN)', note: 'Live-action / photographic footage restoration.', scales: [4] },
+  { id: 'cugan-se', family: 'cugan', label: 'Real-CUGAN SE', note: 'Anime model with selectable denoise strength. Very clean lines.', scales: [2, 3, 4], noise: [-1, 0, 1, 2, 3] },
+  { id: 'cugan-pro', family: 'cugan', label: 'Real-CUGAN Pro', note: 'Improved Real-CUGAN weights: keeps more texture and fine detail.', scales: [2, 3], noise: [-1, 0, 3] },
+  { id: 'cugan-nose', family: 'cugan', label: 'Real-CUGAN No-Denoise', note: 'Pure upscale, no denoise: preserves grain and texture exactly.', scales: [2] },
+  { id: 'waifu2x-cunet', family: 'waifu2x', label: 'waifu2x CUnet', note: 'Classic high-quality anime/illustration upscaler; denoise only at 1×.', scales: [1, 2, 4], noise: [-1, 0, 1, 2, 3] },
+  { id: 'waifu2x-anime', family: 'waifu2x', label: 'waifu2x Art (UpConv7)', note: 'Fast waifu2x for anime art.', scales: [2, 4], noise: [-1, 0, 1, 2, 3] },
+  { id: 'waifu2x-photo', family: 'waifu2x', label: 'waifu2x Photo (UpConv7)', note: 'Fast waifu2x for photos / live action.', scales: [2, 4], noise: [-1, 0, 1, 2, 3] },
+]
+export const NEURAL_NOISE_LABEL: Record<number, string> = { [-1]: 'Conservative', 0: 'Off', 1: 'Low', 2: 'Medium', 3: 'High' }
+export const RIFE_MODEL_INFO: { id: string; label: string; note: string }[] = [
+  { id: 'rife-v4.6', label: 'RIFE 4.6', note: 'Newest, fastest and most accurate. Any frame ratio.' },
+  { id: 'rife-v4', label: 'RIFE 4.0', note: 'First v4 model; any frame ratio, slightly softer.' },
+  { id: 'rife-anime', label: 'RIFE Anime', note: 'Tuned for animation (2× steps).' },
+  { id: 'rife-UHD', label: 'RIFE UHD', note: 'For 4K sources with large motion (2× steps).' },
+  { id: 'rife-v3.1', label: 'RIFE 3.1', note: 'Older model, sometimes better on hard occlusions (2× steps).' },
+]
+export function neuralScale(model: NeuralModel, scale: number): number {
+  const m = NEURAL_MODELS.find(x => x.id === model)
+  return m ? (m.scales.includes(scale) ? scale : m.scales[0]) : scale
+}
 
 export interface LabOptions {
   /** null = no enhancement pass */
@@ -38,13 +64,15 @@ export interface LabOptions {
   bitrateMbps: number
   engine: 'gpu' | 'ffmpeg'
   /** desktop: neural upscale with Real-ESRGAN (null = classic GPU pipeline) */
-  neuralUpscale?: { model: NeuralModel; scale: number } | null
+  neuralUpscale?: { model: NeuralModel; scale: number; noise?: number } | null
+  /** desktop: which RIFE model folder to use */
+  rifeModel?: string
 }
 
 export interface LabProgress { progress: number; message: string; fps?: number; eta?: number }
 
 export function labOutputSize(asset: AssetMeta, opts: Pick<LabOptions, 'enhance' | 'neuralUpscale'>): { w: number; h: number } {
-  const s = opts.neuralUpscale ? (opts.neuralUpscale.model === 'realesrgan-x4plus-anime' ? 4 : opts.neuralUpscale.scale) : opts.enhance && opts.enhance.upscale > 1 ? opts.enhance.upscale : 1
+  const s = opts.neuralUpscale ? neuralScale(opts.neuralUpscale.model, opts.neuralUpscale.scale) : opts.enhance && opts.enhance.upscale > 1 ? opts.enhance.upscale : 1
   let w = Math.round(asset.width * s), h = Math.round(asset.height * s)
   const cap = 3840 / Math.max(w, h)
   if (cap < 1) { w = Math.round(w * cap); h = Math.round(h * cap) }
@@ -77,18 +105,19 @@ interface DeskLab {
   videolab: (name: string, data: ArrayBuffer, opts: unknown) => Promise<{ name: string; data: ArrayBuffer }>
   onLabProgress: (cb: (p: { progress: number; fps?: number; speed?: string }) => void) => () => void
   cancelLab?: () => Promise<boolean>
-  aiTools?: () => Promise<{ esrgan: boolean; rife: boolean }>
+  aiTools?: () => Promise<{ esrgan: boolean; rife: boolean; cugan?: boolean; waifu2x?: boolean; rifeModels?: string[] }>
 }
 /** Neural before/after of one frame (desktop Real-ESRGAN). Returns object URLs. */
-export async function neuralFramePreview(asset: AssetMeta, time: number, model: NeuralModel, scale: number): Promise<{ before: string; after: string }> {
-  const api = (globalThis as unknown as { animeStudioDesktop?: { labPreview?: (n: string, d: ArrayBuffer, t: number, m: string, s: number) => Promise<{ before: ArrayBuffer; after: ArrayBuffer }> } }).animeStudioDesktop
+export async function neuralFramePreview(asset: AssetMeta, time: number, model: NeuralModel, scale: number, noise = 0): Promise<{ before: string; after: string }> {
+  const api = (globalThis as unknown as { animeStudioDesktop?: { labPreview?: (n: string, d: ArrayBuffer, t: number, m: string, s: number, nz?: number) => Promise<{ before: ArrayBuffer; after: ArrayBuffer }> } }).animeStudioDesktop
   if (!api?.labPreview) throw new Error('Neural preview needs the AnimeStudio desktop app')
   const data = await (await fetch(asset.url)).arrayBuffer()
-  const r = await api.labPreview(asset.name, data, time, model, scale)
+  const r = await api.labPreview(asset.name, data, time, model, scale, noise)
   return { before: URL.createObjectURL(new Blob([r.before], { type: 'image/png' })), after: URL.createObjectURL(new Blob([r.after], { type: 'image/png' })) }
 }
 /** Which neural engines this desktop build ships (Real-ESRGAN / RIFE). */
-export async function neuralTools(): Promise<{ esrgan: boolean; rife: boolean }> {
+export type NeuralToolSet = { esrgan: boolean; rife: boolean; cugan?: boolean; waifu2x?: boolean; rifeModels?: string[] }
+export async function neuralTools(): Promise<NeuralToolSet> {
   const api = desktopApi()
   if (!api?.aiTools) return { esrgan: false, rife: false }
   try { return await api.aiTools() } catch { return { esrgan: false, rife: false } }
@@ -119,7 +148,7 @@ async function runFfmpeg(desk: DeskLab, asset: AssetMeta, opts: LabOptions, onPr
       start: opts.start, end: opts.end, srcFps: asset.fps || 30,
       targetFps: opts.targetFps, slowmo: opts.slowmo, method: opts.method, sceneDetect: opts.sceneDetect,
       width: w, height: h, enhance: opts.enhance, crf: Math.max(10, Math.round(26 - opts.bitrateMbps / 8)),
-      neuralUpscale: opts.neuralUpscale ?? null,
+      neuralUpscale: opts.neuralUpscale ?? null, rifeModel: opts.rifeModel,
     })
     onProgress({ progress: 1, message: 'Done' })
     return new File([out.data], out.name, { type: 'video/mp4' })

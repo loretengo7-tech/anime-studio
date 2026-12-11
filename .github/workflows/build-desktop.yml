@@ -55,24 +55,37 @@ jobs:
       - name: Install desktop deps (Electron + ffmpeg for Windows)
         working-directory: source/desktop
         run: npm install --no-audit --no-fund
-      - name: Bundle neural AI tools (Real-ESRGAN + RIFE, ncnn-vulkan official builds)
+      - name: Bundle neural AI tools (Real-ESRGAN, Real-CUGAN, waifu2x, RIFE — ncnn-vulkan official builds)
         working-directory: source/desktop
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          New-Item -ItemType Directory -Force ai, ai\realesrgan\models, ai\rife | Out-Null
+          New-Item -ItemType Directory -Force ai, ai\realesrgan\models, ai\rife, ai\realcugan, ai\waifu2x | Out-Null
           Invoke-WebRequest https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesrgan-ncnn-vulkan-20220424-windows.zip -OutFile esr.zip
           Expand-Archive esr.zip -DestinationPath esr
           Copy-Item esr\realesrgan-ncnn-vulkan.exe, esr\vcomp140.dll ai\realesrgan\
-          Copy-Item esr\models\realesr-animevideov3-x2.*, esr\models\realesr-animevideov3-x3.*, esr\models\realesr-animevideov3-x4.*, esr\models\realesrgan-x4plus-anime.* ai\realesrgan\models\
+          Copy-Item esr\models\realesr-animevideov3-x2.*, esr\models\realesr-animevideov3-x3.*, esr\models\realesr-animevideov3-x4.*, esr\models\realesrgan-x4plus-anime.*, esr\models\realesrgan-x4plus.* ai\realesrgan\models\
           Invoke-WebRequest https://github.com/nihui/rife-ncnn-vulkan/releases/download/20221029/rife-ncnn-vulkan-20221029-windows.zip -OutFile rife.zip
           Expand-Archive rife.zip -DestinationPath rife
           $r = 'rife\rife-ncnn-vulkan-20221029-windows'
           Copy-Item "$r\rife-ncnn-vulkan.exe" ai\rife\
           Get-ChildItem $r -Filter *.dll | Copy-Item -Destination ai\rife\
-          Copy-Item "$r\rife-v4.6" ai\rife\ -Recurse
+          foreach ($m in 'rife-v4.6', 'rife-v4', 'rife-v3.1', 'rife-anime', 'rife-UHD') { Copy-Item "$r\$m" ai\rife\ -Recurse }
           Copy-Item "$r\LICENSE" ai\rife\LICENSE.txt
-          Remove-Item esr, rife, esr.zip, rife.zip -Recurse -Force
+          # Real-CUGAN (anime, MIT) + waifu2x (MIT): extra Topaz-style upscale models
+          Invoke-WebRequest https://github.com/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-windows.zip -OutFile cugan.zip
+          Expand-Archive cugan.zip -DestinationPath cugan
+          $c = 'cugan\realcugan-ncnn-vulkan-20220728-windows'
+          Copy-Item "$c\realcugan-ncnn-vulkan.exe", "$c\vcomp140.dll" ai\realcugan\
+          foreach ($m in 'models-se', 'models-pro', 'models-nose') { Copy-Item "$c\$m" ai\realcugan\ -Recurse }
+          Copy-Item "$c\LICENSE" ai\realcugan\LICENSE.txt
+          Invoke-WebRequest https://github.com/nihui/waifu2x-ncnn-vulkan/releases/download/20220728/waifu2x-ncnn-vulkan-20220728-windows.zip -OutFile w2x.zip
+          Expand-Archive w2x.zip -DestinationPath w2x
+          $w = 'w2x\waifu2x-ncnn-vulkan-20220728-windows'
+          Copy-Item "$w\waifu2x-ncnn-vulkan.exe", "$w\vcomp140.dll" ai\waifu2x\
+          foreach ($m in 'models-cunet', 'models-upconv_7_anime_style_art_rgb', 'models-upconv_7_photo') { Copy-Item "$w\$m" ai\waifu2x\ -Recurse }
+          Copy-Item "$w\LICENSE" ai\waifu2x\LICENSE.txt
+          Remove-Item esr, rife, cugan, w2x, esr.zip, rife.zip, cugan.zip, w2x.zip -Recurse -Force
           Get-ChildItem ai -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Build the OpenFX host (MSVC) + test plug-in
