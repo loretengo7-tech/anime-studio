@@ -185,6 +185,9 @@ interface ClipBase {
   y: number
   /** 3D depth in comp units (used when threeD is enabled). */
   z: number
+  /** 3D layer orientation X/Y in degrees (keyframes: rotationX / rotationY). */
+  rotationX?: number
+  rotationY?: number
   scale: number
   rotation: number
   opacity: number

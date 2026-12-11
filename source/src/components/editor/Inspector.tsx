@@ -12,7 +12,8 @@ import type { Clip, AudioClip, TextClip, SolidClip, ShapeClip, CameraClip } from
 import { uid } from '@/lib/engine/types'
 import { defaultParams } from '@/lib/engine/effects'
 import { useEditorStore } from '@/lib/store/editorStore'
-import { evalProperty, evalEffectParam } from '@/lib/engine/keyframes'
+import { evalProperty, evalEffectParam, evalKeyframeTrack } from '@/lib/engine/keyframes'
+import { mmToFocalPx, focalPxToMm, LENS_PRESETS_MM } from '@/lib/engine/camera'
 import { EFFECT_MAP, clampParam } from '@/lib/engine/effects'
 import { playbackEngine } from '@/lib/engine/playback'
 import { mediaManager } from '@/lib/media/mediaManager'
@@ -100,6 +101,8 @@ export function Inspector() {
           case 'opacity': c.opacity = value; break
           case 'anchorX': c.anchorX = value; break
           case 'anchorY': c.anchorY = value; break
+          case 'rotationX': c.rotationX = value; break
+          case 'rotationY': c.rotationY = value; break
           case 'volume': if (c.kind === 'audio') c.volume = value; break
         }
       }
@@ -117,7 +120,9 @@ export function Inspector() {
     })
   }
 
-  const val = (p: string) => evalProperty(clip, p as never, localTime)
+  const val = (p: string) => p === 'rotationX' || p === 'rotationY'
+    ? (evalKeyframeTrack(clip.keyframes.find(k => k.property === p), localTime, clip[p] ?? 0) ?? 0)
+    : evalProperty(clip, p as never, localTime)
 
   // ---- effect stack ops ----
   const updateEffectParam = (fxId: string, key: string, value: number, defType: string) => {
@@ -305,9 +310,13 @@ export function Inspector() {
         </button>
         {clip.threeD && <span className="text-[10px] text-zinc-500">projected by the active Camera (Z)</span>}
       </Row>
-      {clip.threeD && (
+      {clip.threeD && (<>
         <SliderRow label="Position Z" value={val('z')} min={-doc.composition.height * 4} max={doc.composition.height * 4} onChange={v => setProp('z', v)} unit="px" keyframed={hasKfAt('z')} accent={KF_COLORS.z} onKeyframe={() => toggleKeyframe('z', val('z'))} />
-      )}
+        {clip.kind !== 'camera' && clip.kind !== 'null' && (<>
+          <SliderRow label="X Rotation" value={val('rotationX')} min={-180} max={180} onChange={v => setProp('rotationX', v)} unit="°" keyframed={hasKfAt('rotationX')} onKeyframe={() => toggleKeyframe('rotationX', val('rotationX'))} />
+          <SliderRow label="Y Rotation" value={val('rotationY')} min={-180} max={180} onChange={v => setProp('rotationY', v)} unit="°" keyframed={hasKfAt('rotationY')} onKeyframe={() => toggleKeyframe('rotationY', val('rotationY'))} />
+        </>)}
+      </>)}
       <details className="mt-1">
         <summary className="text-[11px] text-zinc-500 cursor-pointer select-none">Anchor Point</summary>
         <SliderRow label="Anchor X" value={val('anchorX')} min={-doc.composition.width} max={doc.composition.width} onChange={v => setProp('anchorX', v)} unit="px" keyframed={hasKfAt('anchorX')} onKeyframe={() => toggleKeyframe('anchorX', val('anchorX'))} />
@@ -393,6 +402,33 @@ export function Inspector() {
               })}
             />
           ))}
+          {(() => {
+            const cam = (clip as CameraClip).camera
+            const W = doc.composition.width
+            const mm = focalPxToMm(cam.focalLength / Math.max(0.01, cam.zoom), W)
+            const aov = 2 * Math.atan(18 / Math.max(1, mm)) * 180 / Math.PI
+            const setCam = (fn: (c: CameraClip) => void, label: string) => mutate(d => { const c = d.clips.find(c => c.id === clip.id) as CameraClip | undefined; if (c && c.kind === 'camera') fn(c) }, label)
+            const poi = cam.pointOfInterest
+            return (<>
+              <Row label="Lens">
+                <div className="flex flex-wrap gap-1">
+                  {LENS_PRESETS_MM.map(l => (
+                    <button key={l} className={`text-[10px] px-1.5 py-0.5 rounded ${Math.abs(mm - l) < 0.5 ? 'glass-accent text-cyan-300' : 'glass-soft text-zinc-300'}`}
+                      onClick={() => setCam(c => { c.camera.focalLength = mmToFocalPx(l, W); c.camera.zoom = 1 }, 'Lens preset')}>{l}mm</button>
+                  ))}
+                </div>
+              </Row>
+              <div className="text-[10px] text-zinc-500 -mt-0.5 mb-1 as-mono">{mm.toFixed(1)} mm · {aov.toFixed(1)}° angle of view</div>
+              {cam.depthOfField > 0 && poi?.enabled && (
+                <button className="text-[10.5px] px-2 py-1 rounded glass-soft text-zinc-300 mb-1"
+                  onClick={() => setCam(c => {
+                    const lt = localTime, p = c.camera.pointOfInterest!
+                    const px = evalProperty(c, 'x', lt) + c.camera.positionX, py = evalProperty(c, 'y', lt) + c.camera.positionY, pz = evalProperty(c, 'z', lt) + c.camera.positionZ
+                    c.camera.focusDistance = Math.max(50, Math.hypot(p.x - px, p.y - py, p.z - pz))
+                  }, 'Focus on POI')}>Focus on Point of Interest</button>
+              )}
+            </>)
+          })()}
           <label className="flex items-center gap-2 text-[11px] text-zinc-300 mt-2 mb-1">
             <input type="checkbox" checked={!!(clip as CameraClip).camera.pointOfInterest?.enabled}
               onChange={e => mutate(d => {

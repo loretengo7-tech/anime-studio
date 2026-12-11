@@ -41,6 +41,17 @@ function eulerRotate(v: [number, number, number], rx: number, ry: number, rz: nu
   return [x, y, z]
 }
 
+/** AE-style lens presets: 35 mm-equivalent focal length → comp px (36 mm film width spans the comp). */
+export function mmToFocalPx(mm: number, compW: number): number { return (mm / 36) * compW }
+export function focalPxToMm(px: number, compW: number): number { return (px / Math.max(1, compW)) * 36 }
+export const LENS_PRESETS_MM = [15, 20, 24, 28, 35, 50, 80, 135, 200]
+
+/** Distance of a comp-space point along the camera's view axis (≤0 = behind). */
+export function cameraDepth(p: [number, number, number], cam: CamState): number {
+  const v = eulerRotate([p[0] - cam.px, p[1] - cam.py, p[2] - cam.pz], -cam.rx, -cam.ry, -cam.rz)
+  return v[2]
+}
+
 /** Project a comp-space point through the camera. Returns NDC or null if behind the camera. */
 export function projectPoint(
   p: [number, number, number], cam: CamState, compW: number, compH: number
@@ -113,6 +124,8 @@ export function layerHomography(
     cx: number; cy: number; cz: number          // layer position (comp px, y-up)
     w: number; h: number                        // fitted layer size in comp px
     rotationDeg: number
+    /** 3D orientation X/Y (deg) — tilts the layer plane like AE's X/Y Rotation */
+    rxDeg?: number; ryDeg?: number
     cam: CamState | null
     compW: number; compH: number
   }
@@ -123,12 +136,14 @@ export function layerHomography(
   const cos = Math.cos(r), sin = Math.sin(r)
   // local corners (y-up, centered), rotated in-plane then placed in world
   const local: [number, number][] = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]]
-  const world = local.map(([lx, ly]) => [
-    cx + lx * cos - ly * sin,
-    cy + lx * sin + ly * cos,
-    cz,
-  ] as [number, number, number])
+  const rxD = opts.rxDeg ?? 0, ryD = opts.ryDeg ?? 0
+  const world = local.map(([lx, ly]) => {
+    const v: [number, number, number] = (rxD || ryD)
+      ? eulerRotate([lx * cos - ly * sin, lx * sin + ly * cos, 0], rxD, ryD, 0)
+      : [lx * cos - ly * sin, lx * sin + ly * cos, 0]
+    return [cx + v[0], cy + v[1], cz + v[2]] as [number, number, number]
+  })
   const proj = world.map(p => projectPoint(p, cam, compW, compH))
-  for (const p of proj) if (!p) return null // behind camera → skip layer
+  for (const p of proj) if (!p) return null // a corner behind the camera → skip layer
   return squareToQuad(proj as [number, number][])
 }

@@ -20,7 +20,7 @@ import { clipSourceTime, precompInnerTime } from './speed'
 import { renderScene3D } from './scene3d'
 import { EFFECT_MAP } from './effects'
 import { getPluginShaderChunk, pluginSelectionIndex, sanitizeParamKey, onPluginsChanged } from './plugins'
-import { layerHomography, type CamState } from './camera'
+import { layerHomography, cameraDepth, type CamState } from './camera'
 import { getSolidCanvas, getShapeCanvas } from './proceduralSources'
 import { FxChain } from './fxpack'
 import { effectOpacity } from './effectOpacity'
@@ -2064,6 +2064,25 @@ export class Compositor {
       }
     }
 
+    // ---- 3D depth sort (AE): inside each run of consecutive 3D layers, draw the
+    // farthest from the camera first so nearer layers occlude farther ones ----
+    if (activeCam) {
+      const cam = activeCam
+      const depthOf = (c: Clip) => cameraDepth([evalProperty(c, 'x', time - c.start), evalProperty(c, 'y', time - c.start), evalProperty(c, 'z', time - c.start)], cam)
+      const is3D = (c: Clip) => !!c.threeD && c.kind !== 'adjustment' && c.kind !== 'camera' && c.kind !== 'null' && !c.parentId
+      for (let i = 0; i < drawClips.length;) {
+        if (!is3D(drawClips[i].clip)) { i++; continue }
+        let j = i
+        while (j < drawClips.length && is3D(drawClips[j].clip)) j++
+        if (j - i > 1) {
+          const run = drawClips.slice(i, j).map((e, k) => ({ e, k, d: depthOf(e.clip) }))
+          run.sort((a, b) => (b.d - a.d) || (a.k - b.k))
+          run.forEach((r, k) => { drawClips[i + k] = r.e })
+        }
+        i = j
+      }
+    }
+
     // ---- track matte bookkeeping: matte sources are rendered separately, not
     // as regular layers this frame ----
     const matteSkip = new Set<string>()
@@ -2234,6 +2253,8 @@ export class Compositor {
           cx: x + shX, cy: y + shY, cz: z,
           w: fittedW, h: fittedH,
           rotationDeg: (rot * 180) / Math.PI,
+          rxDeg: evalKeyframeTrack(clip.keyframes.find(k => k.property === 'rotationX'), localTime, clip.rotationX ?? 0) ?? 0,
+          ryDeg: evalKeyframeTrack(clip.keyframes.find(k => k.property === 'rotationY'), localTime, clip.rotationY ?? 0) ?? 0,
           cam: activeCam,
           compW: comp.width, compH: comp.height,
         })
@@ -2243,7 +2264,7 @@ export class Compositor {
           m = [H[0], H[3], H[6], H[1], H[4], H[7], H[2], H[5], H[8]]
           // depth of field: approximate defocus by distance from the focal plane
           if (activeCam && activeCamSettings && activeCamSettings.depthOfField > 0) {
-            const planeDist = Math.abs(Math.abs(z - activeCam.pz) - activeCamSettings.focusDistance)
+            const planeDist = Math.abs(cameraDepth([x + shX, y + shY, z], activeCam) - activeCamSettings.focusDistance)
             const defocus = Math.min(24, planeDist * activeCamSettings.aperture * 0.02 * activeCamSettings.depthOfField)
             if (defocus > 0.3) u.blurRadius = Math.max(u.blurRadius, defocus)
           }
