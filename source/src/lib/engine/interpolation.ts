@@ -865,10 +865,12 @@ let outMax = 1920
 export function setInterpOutputMax(px: number) { outMax = Math.max(160, px || 1920) }
 export function getInterpOutputMax() { return outMax }
 
-/** Longest side of the frames a slow-mo session keeps in memory. */
-const STORE_MAX = 1280
+/** Longest side of the frames a slow-mo session keeps in memory: Full resolution keeps 1080p
+ *  sources whole (at 1280 the slow-mo looked soft next to the rest of the comp in Full). */
+const storeMax = () => (outMax >= 4000 ? 1920 : 1280)
+const MOBILE = typeof navigator !== 'undefined' && /iP(hone|ad|od)|Android/i.test(navigator.userAgent)
 /** Bytes one session may keep for its frames (ImageBitmaps). */
-const STORE_BUDGET = 240 * 1024 * 1024
+const STORE_BUDGET = (MOBILE ? 240 : 480) * 1024 * 1024
 /** Never decode more than this many frames for one session (longer windows are subsampled). */
 const MAX_FRAMES = 360
 
@@ -1499,7 +1501,7 @@ export async function buildInterpSession(
   let el: HTMLVideoElement
   try { el = await openVideo(url!) } catch (e) { return fail(e instanceof Error ? e.message : String(e)) }
   const vw = el.videoWidth || asset!.width || 1280, vh = el.videoHeight || asset!.height || 720
-  let k = Math.min(1, STORE_MAX / Math.max(vw, vh))
+  let k = Math.min(1, storeMax() / Math.max(vw, vh))
   const pxMax = STORE_BUDGET / (idx.length * 4)
   if (vw * vh * k * k > pxMax) k = Math.sqrt(pxMax / (vw * vh))
   const sw = Math.max(16, Math.round(vw * k / 2) * 2), sh = Math.max(16, Math.round(vh * k / 2) * 2)
