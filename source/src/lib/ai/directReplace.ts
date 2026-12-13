@@ -20,10 +20,10 @@ import { planVelocity, applyVelocity } from './v2/velocityTransfer'
 import { pickWindow, refEnergyNorm } from './v2/windowPick'
 import { sceneColorsAll } from './v2/sceneColor'
 import { assignClipsByContent } from './v2/clipAssign'
-import { gradeFromPairs, type PairSource } from './v2/ccPairs'
+import { gradeFromPairs, matchTemplateScenes, type PairSource, type SceneMatch } from './v2/ccPairs'
 
 
-export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean; track?: boolean; assignByContent?: boolean }
+export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean; track?: boolean; assignByContent?: boolean; findScenes?: boolean; useTrace?: boolean }
 export interface DirectReplaceResult { doc: ProjectDoc; warnings: string[]; scenes: number }
 type Progress = (phase: string, p: number) => void
 /** live step for the "AI building" animation: what was just done, and where (comp time) */
@@ -378,6 +378,20 @@ export function reframeLayer(layer: Clip, sw: number, sh: number, W: number, H: 
     { property: 'y', keyframes: pts.map((p, i) => ({ id: uid('kf'), time: +tl(p.t).toFixed(3), value: Y[i], easing: 'easeInOut' as const })) }]
 }
 
+/** The framing the editor used for a shot found in the clip: cover-fill × their zoom, centred where they centred. */
+export function frameLikeEditor(layer: Clip, sw: number, sh: number, W: number, H: number, m: { cx: number; cy: number; zoom: number }) {
+  const contain = Math.min(W / sw, H / sh), cover = Math.max(W / sw, H / sh)
+  const zoom = Math.max(1, Math.min(2.5, m.zoom))
+  const cw = sw * cover * zoom, ch = sh * cover * zoom
+  const mx = Math.max(0, (cw - W) / 2), my = Math.max(0, (ch - H) / 2)
+  const cl = (v: number, lim: number) => Math.max(-lim, Math.min(lim, v))
+  const sc = (cover / contain) * zoom
+  if (sc < 1.02) return
+  layer.scale = +sc.toFixed(4)
+  layer.x = Math.round(cl((0.5 - m.cx) * cw, mx))
+  layer.y = Math.round(cl((m.cy - 0.5) * ch, my))
+}
+
 // ------------------------------------------------------------------ coverage
 type KeyTrack = { property: string; keyframes: { time: number; value: number }[] }
 function evalKeys(tracks: KeyTrack[], prop: string, t: number, dflt: number): number {
@@ -425,6 +439,8 @@ export function coverScale(cam: KeyTrack[], layer: Clip, half: [number, number],
   return Math.max(1, moved)
 }
 
+const clamp01s = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v))
+
 // ------------------------------------------------------------------ main
 export async function directReplace(
   spec: TemplateSpec, a: EditAnalysis, ref: AssetMeta, clips: AssetMeta[], opts: DirectReplaceOptions, onProgress: Progress,
@@ -444,6 +460,34 @@ export async function directReplace(
     const r = await assignClipsByContent(a, spec, groups, clips, srcOf).catch(() => null)
     if (r) { clipOfGroup = r.map; if (r.why) warnings.push(`Clips elegidos por contenido: ${r.why}`) }
   }
+  // the template's own shots found in the user's clips (same anime): exact clip, moment and
+  // framing per shot, and the editor's CC measured from original/edited pairs (trace.moe looks
+  // up the shots the clips don't have, for the CC only)
+  const matchOfSeg: (SceneMatch | null)[] = a.segments.map(() => null)
+  let pairGrade: Effect | null = null
+  if (opts.findScenes !== false) {
+    aiStep('analyze', 'Buscando las escenas del template en tus clips (mismo momento, mismo encuadre, CC exacto)')
+    const times = a.segments.map(sg => sg.start + (sg.end - sg.start) * 0.5)
+    const m = await matchTemplateScenes(ref, times, clips, (ph, p) => onProgress(ph, 0.04 + 0.04 * p), { useTrace: !!opts.copyCC && opts.useTrace !== false }).catch(e => { warnings.push(`Búsqueda de escenas falló: ${(e as Error).message}`); return null })
+    if (m) {
+      m.scenes.forEach((sc, k) => { matchOfSeg[k] = sc })
+      // a scene group goes to the clip most of its shots were found in
+      for (let g = 0; g < nScenes; g++) {
+        const votes = new Map<number, number>()
+        a.segments.forEach((_, k) => { const sc = matchOfSeg[k]; if (groups[k] !== g || !sc) return; const ci = clips.findIndex(c => c.id === sc.asset.id); if (ci >= 0) votes.set(ci, (votes.get(ci) ?? 0) + sc.score) })
+        const best = [...votes].sort((x, y) => y[1] - x[1])[0]
+        if (best) clipOfGroup[g] = best[0]
+      }
+      const found = m.scenes.filter(Boolean).length
+      if (found) warnings.push(`Encontré ${found} de ${a.segments.length} escenas del template en tus clips: uso el mismo momento y encuadre.`)
+      if (m.anime.length) warnings.push(`trace.moe: el template usa ${m.anime.slice(0, 3).join(', ')}.`)
+      if (m.effect && (m.error ?? 1) < (m.errorBefore ?? 0) * 0.85) {
+        pairGrade = { ...m.effect, params: { ...m.effect.params, mix: Math.min(1, Math.max(0, opts.ccAmount ?? 1)) } }
+        warnings.push(`CC del editor medido exacto con ${m.pairs.length} escena(s) original(es).`)
+      }
+      for (const n of m.notes) if (!warnings.includes(n)) warnings.push(n)
+    }
+  }
   // profile the clips that will be used
   const usedIdx = [...new Set(clipOfGroup)]
   if (clips.length > nScenes) warnings.push(`Subiste ${clips.length} clips y el template usa ${nScenes} escenas: no se usaron ${clips.filter((_, i) => !usedIdx.includes(i)).map(c => c.name).join(', ')}.`)
@@ -456,7 +500,7 @@ export async function directReplace(
     prof.push(await profileClip(used[i], p => onProgress(`Analizando ${used[i].name} (${i + 1}/${used.length})…`, 0.08 + 0.7 * ((i + p) / used.length))))
     profOf.set(usedIdx[i], prof[i])
   }
-  const refColor = opts.copyCC ? (onProgress('Midiendo el color del template…', 0.8), await referenceHist(ref)) : null
+  const refColor = opts.copyCC && !pairGrade ? (onProgress('Midiendo el color del template…', 0.8), await referenceHist(ref)) : null
   // the look of each reference shot (grade, contrast, blacks) comes from its own frames
   const sceneCols = await sceneColorsAll(a).catch(() => [] as (ColorStats | null)[])
 
@@ -479,7 +523,7 @@ export async function directReplace(
   // template energy: which shots are "action"
   const windowOf = new Map<number, number>()    // scene group → chosen in-point
   const usedWin = new Map<string, [number, number][]>()
-  const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number }[] = []
+  const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number; match: SceneMatch | null }[] = []
   const layerOf = new Map<number, Clip>() // template shot → our layer
   const ccJobs: { layer: Clip; asset: AssetMeta; src0: number; srcLen: number }[] = []
 
@@ -494,6 +538,14 @@ export async function directReplace(
 
     // ---- best moment (once per scene: repeated shots reuse it, like the template)
     let src0 = windowOf.get(g)
+    // the shot was found in this very clip: the editor's moment (the frame sampled at the shot's
+    // middle lands at the middle of the source window)
+    const match = matchOfSeg[k]?.asset.id === asset.id ? matchOfSeg[k] : null
+    if (src0 === undefined && match && asset.kind === 'video') {
+      src0 = +clamp01s(match.t - srcLen / 2, 0, Math.max(0, (asset.duration || srcLen) - srcLen)).toFixed(3)
+      windowOf.set(g, src0)
+      usedWin.set(asset.id, [...(usedWin.get(asset.id) ?? []), [src0, src0 + srcLen]])
+    }
     if (src0 === undefined) {
       const taken = usedWin.get(asset.id) ?? []
       src0 = asset.kind === 'video' ? pickWindow({ ...p, duration: asset.duration || srcLen }, srcLen, refEnergyNorm(a, k), taken) : 0
@@ -505,10 +557,11 @@ export async function directReplace(
     const layer: Clip = asset.kind === 'image'
       ? { ...base, kind: 'image', assetId: asset.id, label: defaultLabel('image') } as Clip
       : { ...base, kind: 'video', assetId: asset.id, inPoint: src0, tracking: null, trackingTarget: null, timeRemap: null, label: defaultLabel('video') } as unknown as Clip
-    reframeJobs.push({ layer, asset, g, src0, srcLen, len }) // any resolution: decided below from the REAL frame size
+    reframeJobs.push({ layer, asset, g, src0, srcLen, len, match }) // any resolution: decided below from the REAL frame size
     for (const n of applyVelocity(layer, plan, asset.fps || a.fps || 30)) aiStep('speed', `${plan.note} · ${n}`, seg.start, a.duration)
     const sc = sceneCols[k]
-    if (sc && !refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), sc, opts.ccAmount ?? 0.9)]
+    if (pairGrade) layer.effects = [...(layer.effects ?? []), { ...pairGrade, id: uid('fx'), cc: true } as Effect]
+    else if (sc && !refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), sc, opts.ccAmount ?? 0.9)]
     if (refColor) ccJobs.push({ layer, asset, src0, srcLen })
     // the template's music is the only audio: the clips' own sound muddies it
     layer.muted = true
@@ -545,11 +598,15 @@ export async function directReplace(
     for (let i = 0; i < reframeJobs.length; i++) {
       const j = reframeJobs[i]
       const [sw, sh] = await realSize(j.asset)
+      // found in the clip: the editor's exact crop (centre + zoom), whatever the shapes
+      if (sw && sh && j.match) { frameLikeEditor(j.layer, sw, sh, W, H, j.match); continue }
       if (!sw || !sh || Math.abs(sw / sh - W / H) / (W / H) < 0.03) continue // same shape: it already fills the frame
       onProgress(`Detectando personajes (${i + 1}/${reframeJobs.length})…`, 0.9 + 0.09 * (i / reframeJobs.length))
       aiStep('camera', `Encuadrando al personaje en ${tcS(j.layer.start)}`, j.layer.start, a.duration)
       const key = `${j.asset.id}:${j.src0}:${j.srcLen.toFixed(2)}`
       let pts = found.get(key)
+      // found in the clip: the editor's own framing
+      if (!pts && j.match) { pts = [{ t: j.src0, x: j.match.cx, y: j.match.cy }]; found.set(key, pts) }
       if (!pts && opts.track === false) { pts = [{ t: j.src0, x: 0.5, y: 0.5 }]; found.set(key, pts) }
       if (!pts) { pts = await (j.asset.kind === 'image' ? locateInImage(j.asset) : locateCharacter(j.asset, j.src0, j.src0 + j.srcLen)).catch(() => [{ t: j.src0, x: 0.5, y: 0.5 }]); found.set(key, pts) }
       reframeLayer(j.layer, sw, sh, W, H, pts, j.src0, j.srcLen, j.len)

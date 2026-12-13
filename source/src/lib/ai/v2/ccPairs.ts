@@ -256,10 +256,10 @@ function fitGrade(px: Px[]): { sat: number; curves: number[][]; err: number; err
 }
 
 // ------------------------------------------------------------------ the edit's frames
-async function editFrames(ref: AssetMeta, count: number, onP: (p: number) => void): Promise<{ t: number; im: Img; q: Img }[]> {
+async function editFrames(ref: AssetMeta, count: number, onP: (p: number) => void): Promise<EFrame[]> {
   const v = await openVideo(srcOf(ref))
   const dur = ref.duration || v.duration || 1
-  const out: { t: number; im: Img; q: Img }[] = []
+  const out: EFrame[] = []
   const n = Math.max(count * 3, 12)
   let prev: Float32Array | null = null
   for (let i = 0; i < n && out.length < count * 2; i++) {
@@ -356,24 +356,22 @@ async function traceOriginal(Q: Img): Promise<{ im: Img; label: string; sim: num
 }
 
 // ------------------------------------------------------------------ main
-/** Measure the edit's CC from original/edited frame pairs. effect = null when no pair was found. */
-export async function gradeFromPairs(ref: AssetMeta, clips: AssetMeta[], onProgress: Progress, opts: { frames?: number; useTrace?: boolean; maxTrace?: number } = {}): Promise<CCPairResult> {
-  const notes: string[] = []
-  const pairs: PairSource[] = []
-  const px: Px[] = []
+interface EFrame { t: number; im: Img; q: Img }
+interface PairHit { src: PairSource; asset?: AssetMeta; t?: number; fit: Fit; O: Img }
+/** For each edit frame: its original (user's clips first, then trace.moe), verified. Colour pairs go to px. */
+async function findPairs(frames: (EFrame | null)[], own: AssetMeta[], px: Px[], notes: string[], onProgress: Progress, label: string, opts: { useTrace?: boolean; maxTrace?: number; refineTime?: boolean }) {
+  const hits: (PairHit | null)[] = frames.map(() => null)
   const rejected: PairSource[] = []
-  onProgress('Copy CC: tomando cuadros del edit…', 0.02)
-  const frames = await editFrames(ref, opts.frames ?? 8, p => onProgress('Copy CC: tomando cuadros del edit…', 0.02 + 0.1 * p))
-  if (!frames.length) return { effect: null, pairs, notes: ['El edit no tiene cuadros útiles (todo fundidos o flashes).'] }
-  const own = clips.filter(a => a.id !== ref.id && (a.kind === 'video' || a.kind === 'image'))
-  onProgress('Copy CC: buscando las escenas en tus clips…', 0.12)
-  const index = own.length ? await clipIndex(own, p => onProgress('Copy CC: buscando las escenas en tus clips…', 0.12 + 0.3 * p)) : []
+  onProgress(`${label}: buscando las escenas en tus clips…`, 0.12)
+  const index = own.length ? await clipIndex(own, p => onProgress(`${label}: buscando las escenas en tus clips…`, 0.12 + 0.3 * p)) : []
   let traceLeft = opts.useTrace === false ? 0 : (opts.maxTrace ?? 6)
   for (let f = 0; f < frames.length; f++) {
-    const E = frames[f].im
-    onProgress(`Copy CC: escena ${f + 1}/${frames.length}…`, 0.42 + 0.5 * (f / frames.length))
+    const fr = frames[f]
+    if (!fr) continue
+    const E = fr.im
+    onProgress(`${label}: escena ${f + 1}/${frames.length}…`, 0.42 + 0.5 * (f / frames.length))
     // 1) the user's clips: coarse shape match on every indexed frame, then refine the best 3
-    let got: { O: Img; fit: Fit; src: PairSource } | null = null
+    let got: PairHit | null = null
     if (index.length) {
       const Ec = resize(E, E.w >= E.h ? 16 : Math.max(6, Math.round(16 * E.w / E.h)))
       const scored = index.map(c => {
@@ -386,14 +384,27 @@ export async function gradeFromPairs(ref: AssetMeta, clips: AssetMeta[], onProgr
         const O = await clipFrameAt(s.c.asset, s.c.t, 320)
         if (!O) continue
         const fit = alignPair(E, O)
-        if (fit.ncc > (got?.fit.ncc ?? 0.78)) got = { O, fit, src: { kind: 'clip', label: `${s.c.asset.name} @${s.c.t.toFixed(1)}s`, score: +fit.ncc.toFixed(3) } }
+        if (fit.ncc > (got?.fit.ncc ?? 0.78)) got = { O, fit, asset: s.c.asset, t: s.c.t, src: { kind: 'clip', label: `${s.c.asset.name} @${s.c.t.toFixed(1)}s`, score: +fit.ncc.toFixed(3) } }
+      }
+      // the index has 2 frames a second: look around for the exact moment
+      const ga = got?.asset
+      if (got && ga && opts.refineTime && ga.kind === 'video') {
+        const { v: ev } = normalised(E)
+        for (const dt of [-0.25, -0.12, 0.12, 0.25]) {
+          const t = got.t! + dt
+          if (t < 0 || (ga.duration && t > ga.duration)) continue
+          const O = await clipFrameAt(ga, t, 320)
+          if (!O) continue
+          const n = nccAt(E, ev, O, got.fit.s, got.fit.x, got.fit.y)
+          if (n > got.fit.ncc + 0.003) got = { ...got, O, t, fit: { ...got.fit, ncc: n } }
+        }
       }
     }
     // 2) trace.moe: the original frame of the episode
     if (!got && traceLeft > 0 && E.w < E.h * 1.15) { traceLeft = 0; notes.push('El edit es vertical/recortado: trace.moe no encuentra recortes, usá tus clips originales.') }
     if (!got && traceLeft > 0) {
       traceLeft--
-      const r = await traceOriginal(frames[f].q)
+      const r = await traceOriginal(fr.q)
       if (r && 'err' in r) { if (!notes.includes(r.err)) notes.push(r.err); if (Date.now() < traceBlocked) traceLeft = 0 }
       else if (r) {
         const fit = alignPair(E, r.im)
@@ -411,15 +422,68 @@ export async function gradeFromPairs(ref: AssetMeta, clips: AssetMeta[], onProgr
     const edge = edgeNcc(E, got.O, got.fit)
     const err = mine.length > 200 ? fitGrade(mine.filter((_, i) => i % Math.max(1, Math.floor(mine.length / 3000)) === 0)).err : 1
     got.src.edge = +edge.toFixed(3); got.src.err = +err.toFixed(4)
-    if (mine.length > 200 && edge > EDGE_OK && err < ERR_OK) pairs.push(got.src)
+    if (mine.length > 200 && edge > EDGE_OK && err < ERR_OK) hits[f] = got
     else { px.length = before; rejected.push(got.src) }
   }
-  if (!pairs.length || px.length < 400) return { effect: null, pairs, notes: notes.length ? notes : ['No encontré las escenas originales del edit.'] }
-  onProgress('Copy CC: midiendo el CC…', 0.95)
+  return { hits, rejected }
+}
+function gradeEffect(px: Px[]): { effect: Effect; error: number; errorBefore: number } {
   // keep the fit fast: at most ~20k colour pairs
   const step = Math.max(1, Math.floor(px.length / 20000))
   const g = fitGrade(step > 1 ? px.filter((_, i) => i % step === 0) : px)
   const params: Record<string, number> = { ...defaultParams('sx_color_match'), sat: +g.sat.toFixed(3), mix: 1 }
   g.curves.forEach((pts, ch) => pts.forEach((v, k) => { params['rgb'[ch] + k] = +v.toFixed(4) }))
-  return { effect: { id: uid('fx'), type: 'sx_color_match', enabled: true, params, paramKeyframes: {} }, pairs, rejected, notes, error: g.err, errorBefore: g.errBefore }
+  return { effect: { id: uid('fx'), type: 'sx_color_match', enabled: true, params, paramKeyframes: {} }, error: g.err, errorBefore: g.errBefore }
+}
+
+/** Measure the edit's CC from original/edited frame pairs. effect = null when no pair was found. */
+export async function gradeFromPairs(ref: AssetMeta, clips: AssetMeta[], onProgress: Progress, opts: { frames?: number; useTrace?: boolean; maxTrace?: number } = {}): Promise<CCPairResult> {
+  const notes: string[] = []
+  const px: Px[] = []
+  onProgress('Copy CC: tomando cuadros del edit…', 0.02)
+  const frames = await editFrames(ref, opts.frames ?? 8, p => onProgress('Copy CC: tomando cuadros del edit…', 0.02 + 0.1 * p))
+  if (!frames.length) return { effect: null, pairs: [], notes: ['El edit no tiene cuadros útiles (todo fundidos o flashes).'] }
+  const own = clips.filter(a => a.id !== ref.id && (a.kind === 'video' || a.kind === 'image'))
+  const { hits, rejected } = await findPairs(frames, own, px, notes, onProgress, 'Copy CC', opts)
+  const pairs = hits.filter((h): h is PairHit => !!h).map(h => h.src)
+  if (!pairs.length || px.length < 400) return { effect: null, pairs, rejected, notes: notes.length ? notes : ['No encontré las escenas originales del edit.'] }
+  onProgress('Copy CC: midiendo el CC…', 0.95)
+  return { ...gradeEffect(px), pairs, rejected, notes }
+}
+
+/** Where a shot of the template comes from in the user's clips: the exact moment and framing. */
+export interface SceneMatch { asset: AssetMeta; t: number; cx: number; cy: number; zoom: number; score: number }
+export interface TemplateScenesResult { scenes: (SceneMatch | null)[]; effect: Effect | null; error?: number; errorBefore?: number; pairs: PairSource[]; anime: string[]; notes: string[] }
+/**
+ * Plantilla IA: look up each template shot (one frame per time given) in the user's clips —
+ * exact moment + framing (centre / zoom of the crop the editor used) — and measure the
+ * editor's CC from every verified pair (trace.moe fills in shots the clips don't have).
+ */
+export async function matchTemplateScenes(ref: AssetMeta, times: number[], clips: AssetMeta[], onProgress: Progress, opts: { useTrace?: boolean; maxTrace?: number } = {}): Promise<TemplateScenesResult> {
+  const notes: string[] = []
+  const px: Px[] = []
+  onProgress('Escenas: tomando cuadros del template…', 0.02)
+  const v = await openVideo(srcOf(ref))
+  const frames: (EFrame | null)[] = []
+  for (let i = 0; i < times.length; i++) {
+    await seekTo(v, times[i])
+    const im = cropBars(grab(v, v.videoWidth || 16, v.videoHeight || 9, 160))
+    const l = meanLuma(im)
+    frames.push(l < 0.07 || l > 0.9 || !normalised(resize(im, 24)).ok ? null : { t: times[i], im, q: grab(v, v.videoWidth || 16, v.videoHeight || 9, 480) })
+    onProgress('Escenas: tomando cuadros del template…', 0.02 + 0.1 * (i / times.length))
+  }
+  v.removeAttribute('src'); v.load()
+  const own = clips.filter(a => a.id !== ref.id && (a.kind === 'video' || a.kind === 'image'))
+  const { hits } = await findPairs(frames, own, px, notes, onProgress, 'Escenas', { ...opts, refineTime: true })
+  const scenes = hits.map((h, i) => {
+    if (!h || h.src.kind !== 'clip' || !h.asset) return null
+    const E = frames[i]!.im
+    const cw = h.fit.s * E.w, ch = h.fit.s * E.h
+    return { asset: h.asset, t: h.t ?? 0, cx: (h.fit.x + cw / 2) / h.O.w, cy: (h.fit.y + ch / 2) / h.O.h, zoom: Math.min(h.O.w / cw, h.O.h / ch), score: h.fit.ncc }
+  })
+  const pairs = hits.filter((h): h is PairHit => !!h).map(h => h.src)
+  const anime = [...new Set(pairs.filter(p => p.kind === 'trace').map(p => p.label))]
+  if (!pairs.length || px.length < 400) return { scenes, effect: null, pairs, anime, notes }
+  onProgress('Escenas: midiendo el CC del editor…', 0.95)
+  return { scenes, ...gradeEffect(px), pairs, anime, notes }
 }
