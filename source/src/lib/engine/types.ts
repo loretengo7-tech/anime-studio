@@ -59,6 +59,9 @@ export interface EffectInstance {
   params: Record<string, number>
   /** Keyframes for effect parameters (time is clip-local seconds). */
   paramKeyframes: Record<string, Keyframe[]>
+  /** Name shown in Effect Controls / the timeline when the effect came from a preset with its own
+   *  name (BCC Unsharp Mask, BCC Lens Flare… reuse a shared engine effect). */
+  displayName?: string
 }
 
 export interface EffectDef {

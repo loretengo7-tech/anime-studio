@@ -1081,7 +1081,35 @@ uniform float u_lutEnabled;
 uniform float u_lutSize;
 uniform float u_lutMix;
 uniform sampler2D u_lutTex;
+uniform vec2 u_srcRes;   // composite size (render resolution)
+uniform float u_down;    // composite px per screen px (1 = no downscale)
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+float lz2(float x) { x = abs(x); if (x < 1e-4) return 1.0; if (x >= 2.0) return 0.0; float px = 3.14159265 * x; return 2.0 * sin(px) * sin(px * 0.5) / (px * px); }
+// After Effects-style viewer: the comp is shrunk to the screen with a Lanczos filter over the whole
+// footprint (the browser's bilinear scaling skipped pixels: thin lines broke up, edges looked soft)
+vec4 downsample(vec2 uv) {
+  vec2 p = uv * u_srcRes - 0.5;
+  float r = 2.0 * u_down;               // Lanczos-2 support, in composite px
+  vec2 base = floor(p);
+  vec4 acc = vec4(0.0); float ws = 0.0;
+  for (int j = -8; j <= 8; j++) {
+    float fy = float(j);
+    if (abs(fy) > r + 1.0) continue;
+    float py = base.y + fy;
+    float wy = lz2((py - p.y) / u_down);
+    if (wy == 0.0) continue;
+    for (int i = -8; i <= 8; i++) {
+      float fx = float(i);
+      if (abs(fx) > r + 1.0) continue;
+      float pxx = base.x + fx;
+      float w = lz2((pxx - p.x) / u_down) * wy;
+      if (w == 0.0) continue;
+      acc += texture2D(u_tex, (vec2(pxx, py) + 0.5) / u_srcRes) * w;
+      ws += w;
+    }
+  }
+  return clamp(acc / max(ws, 1e-4), 0.0, 1.0);
+}
 vec3 applyLUT(vec3 c) {
   float n = u_lutSize;
   float b = clamp(c.b, 0.0, 0.999) * (n - 1.0);
@@ -1101,7 +1129,8 @@ vec3 applyLUT(vec3 c) {
   return mix(s0, s1, frac);
 }
 void main() {
-  vec4 c = texture2D(u_tex, vec2(v_uv.x, 1.0 - v_uv.y));
+  vec2 suv = vec2(v_uv.x, 1.0 - v_uv.y);
+  vec4 c = u_down > 1.001 ? downsample(suv) : texture2D(u_tex, suv);
   if (u_lutEnabled > 0.5 && u_lutSize > 1.5) {
     c.rgb = mix(c.rgb, applyLUT(clamp(c.rgb, 0.0, 1.0)), clamp(u_lutMix, 0.0, 1.0));
   }
@@ -1524,6 +1553,21 @@ export class Compositor {
   lutSize = 0
   compLutEnabled = false
   renderScale = 1
+  /** Composite resolution when it differs from the canvas (viewer: comp px rendered, then
+   *  shrunk to the screen's real pixels by the final blit). 0 = the canvas size. */
+  private renderW = 0
+  private renderH = 0
+  setRenderSize(w: number, h: number) {
+    const cw = this.canvas?.width ?? 0, ch = this.canvas?.height ?? 0
+    const nw = w === cw && h === ch ? 0 : Math.round(w), nh = w === cw && h === ch ? 0 : Math.round(h)
+    if (nw === this.renderW && nh === this.renderH) return
+    this.renderW = nw; this.renderH = nh
+    this.resize()
+  }
+  /** size the composite is rendered at */
+  get renderSize(): { w: number; h: number } {
+    return { w: this.renderW || this.canvas?.width || 0, h: this.renderH || this.canvas?.height || 0 }
+  }
 
   private pluginsUnsub: (() => void) | null = null
   attach(canvas: HTMLCanvasElement, captureSafe = false) {
@@ -1653,8 +1697,8 @@ export class Compositor {
     const gl = this.gl
     const canvas = this.canvas
     if (!gl || !canvas) return
-    // already sized by caller; create ping-pong buffers at canvas size
-    const w = canvas.width, h = canvas.height
+    // already sized by caller; ping-pong buffers at the render size (canvas size unless set apart)
+    const { w, h } = this.renderSize
     for (const p of this.pp) {
       gl.deleteFramebuffer(p.fbo)
       gl.deleteTexture(p.tex)
@@ -1942,7 +1986,7 @@ export class Compositor {
     gl.bindTexture(gl.TEXTURE_2D, this.prevTex)
     // copyTexImage2D re-allocates the texture storage every call (slow on mobile);
     // allocate once per size, then only copy into it.
-    const w = this.canvas!.width, h = this.canvas!.height
+    const { w, h } = this.renderSize // copies from the composite FBO, bound here
     if (this.prevSize === `${w}x${h}` && this.prevSizeTex === this.prevTex) {
       gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, w, h)
     } else {
@@ -1967,7 +2011,7 @@ export class Compositor {
     const { time } = opts
     if (this.depth === 0) Compositor.frame++
     const efOn = opts.bypassEffects ? 0 : 1
-    const W = canvas.width, H = canvas.height
+    const { w: W, h: H } = this.renderSize
     const comp = doc.composition
     const rw = W, rh = H // render resolution equals canvas size set by caller
     this.syncProjectLut(doc)
@@ -2411,8 +2455,10 @@ export class Compositor {
 
     // Blit composite → canvas (with comp LUT)
     gl.bindFramebuffer(gl.FRAMEBUFFER, null)
-    gl.viewport(0, 0, rw, rh)
+    gl.viewport(0, 0, canvas.width, canvas.height)
     gl.useProgram(this.blitProg)
+    gl.uniform2f(this.blitLoc('u_srcRes'), rw, rh)
+    gl.uniform1f(this.blitLoc('u_down'), Math.max(1, rw / Math.max(1, canvas.width)))
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadVBO)
     const bPos = gl.getAttribLocation(this.blitProg, 'a_pos')
     const bUv = gl.getAttribLocation(this.blitProg, 'a_uv')

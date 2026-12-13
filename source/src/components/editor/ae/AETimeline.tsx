@@ -415,7 +415,7 @@ export function AETimeline() {
           const fid = `${clip.id}:fx:${fx.id}`
           const fOpen = groupOpen[fid] ?? false
           out.push({
-            kind: 'group', clip, id: fid, label: def?.name ?? fx.type, depth: 2, open: fOpen, fx,
+            kind: 'group', clip, id: fid, label: fx.displayName ?? def?.name ?? fx.type, depth: 2, open: fOpen, fx,
             onDelete: () => mutate(d => { const c = d.clips.find(c => c.id === clip.id); if (c) c.effects = c.effects.filter(e => e.id !== fx.id) }),
           })
           if (fOpen && def) for (const p of def.params) {

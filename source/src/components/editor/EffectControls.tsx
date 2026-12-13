@@ -124,7 +124,7 @@ export function EffectControls({ clip, localTime, api }: { clip: Clip; localTime
               </button>
               <button title="fx: activar / desactivar el efecto" onClick={() => api.toggle(fx.id)}
                 className={`text-[10px] font-bold italic px-1 rounded shrink-0 ${fx.enabled ? 'text-amber-300 bg-amber-400/15' : 'text-zinc-600 bg-zinc-700/30'}`}>fx</button>
-              <span className="text-xs text-zinc-200 font-medium truncate flex-1" title={def.description}>{def.name}</span>
+              <span className="text-xs text-zinc-200 font-medium truncate flex-1" title={def.description}>{fx.displayName ?? def.name}</span>
               {op < 0.999 && <span className="text-[9px] text-zinc-500 as-mono">{Math.round(op * 100)}%</span>}
               <div className="flex items-center gap-0.5 shrink-0">
                 <button className="p-0.5 text-zinc-500 disabled:opacity-30" disabled={fi === 0} onClick={() => api.move(fx.id, -1)} aria-label="Subir efecto" title="Subir"><ArrowUp size={12} /></button>

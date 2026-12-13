@@ -607,8 +607,12 @@ export function saveFrameAs() {
   const canvas = comp.canvas
   const d = st().doc
   if (!canvas) return
+  // the viewer canvas has the screen's pixels: save at the render resolution, then back
+  playbackEngine.fullResCanvas = true
+  playbackEngine.syncCanvasSize(canvas)
   // preserveDrawingBuffer is off for speed: re-render and read back in the same task
   playbackEngine.compositor.render(d, mediaManager, { time: now(), bypassEffects: playbackEngine.compareMode })
+  playbackEngine.fullResCanvas = false
   canvas.toBlob(b => {
     if (!b) return
     const a = document.createElement('a')

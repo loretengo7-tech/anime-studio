@@ -254,7 +254,8 @@ export function applyPackEntry(clipId: string, entry: import('@/lib/engine/boris
       const def = defs.find(x => x.type === f.type)
       if (!def) continue
       const params = Object.fromEntries(def.params.map(p => [p.key, f.p && p.key in f.p ? f.p[p.key] : p.default]))
-      c.effects.push({ id: uid('fx'), type: f.type, enabled: true, params, paramKeyframes: {} })
+      // a one-effect preset keeps its own name (BCC Unsharp Mask, not the shared engine effect's)
+      c.effects.push({ id: uid('fx'), type: f.type, enabled: true, params, paramKeyframes: {}, ...(entry.fx.length === 1 && entry.name !== def.name ? { displayName: entry.name } : {}) })
     }
   })
   useEditorStore.getState().toast({ kind: 'success', title: `${entry.name} applied`, detail: 'Edit it in Effect Controls' })

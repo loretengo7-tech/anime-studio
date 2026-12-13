@@ -42,7 +42,7 @@ function propLabel(c: Clip | null, prop: string): string {
   if (!prop.startsWith('fx:') || !c) return prop
   const [, fxId, param] = prop.split(':'); const fx = c.effects.find(e => e.id === fxId)
   const def = fx ? EFFECT_MAP[fx.type] : undefined
-  return `${def?.name ?? fx?.type ?? 'fx'} · ${def?.params.find(p => p.key === param)?.label ?? param}`
+  return `${fx?.displayName ?? def?.name ?? fx?.type ?? 'fx'} · ${def?.params.find(p => p.key === param)?.label ?? param}`
 }
 
 type Hit =

@@ -4,7 +4,7 @@
  * Real-time compositor output with quality, zoom, compare, fullscreen,
  * tracker tap-picking, tracked-path overlay and pen-mask point editing.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { playbackEngine } from '@/lib/engine/playback'
 import { useEditorStore } from '@/lib/store/editorStore'
 import { evalMaskPoints, uid } from '@/lib/engine/types'
@@ -208,6 +208,10 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
   const [cssSize, setCssSize] = useState({ w: 0, h: 0 })
   const [wrapSize, setWrapSize] = useState({ w: 0, h: 0 })
   const [pan, setPan] = useState({ x: 0, y: 0 })
+  // centring can leave the canvas on a fraction of a screen pixel → the browser resamples it (soft
+  // image): nudge it onto the device-pixel grid
+  const [snap, setSnap] = useState({ x: 0, y: 0 })
+  const snapRef = useRef<HTMLDivElement>(null)
   // pasteboard margins: how far the overlays extend past the comp so tools work in the dark area around it
   const pb = ae && cssSize.w > 0
     ? { mx: Math.min(4000, Math.max(0, Math.ceil((wrapSize.w - cssSize.w) / 2 + Math.abs(pan.x)) + 4)), my: Math.min(4000, Math.max(0, Math.ceil((wrapSize.h - cssSize.h) / 2 + Math.abs(pan.y)) + 4)) }
@@ -224,8 +228,12 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
       if (h > wh) { h = wh; w = wh * ar }
       const scale = zoom === 'fit' ? 1 : ae ? (zoom * doc.composition.width) / Math.max(1, w) : zoom
       setFitPct(w / Math.max(1, doc.composition.width))
-      setCanvasStyle({ width: w * scale, height: h * scale })
-      setCssSize({ w: w * scale, h: h * scale })
+      // whole screen pixels: the engine renders the canvas at exactly this many device pixels, so
+      // the browser never resamples it (a fractional size blurred the whole frame)
+      const dpr = window.devicePixelRatio || 1
+      const sw = Math.max(1, Math.round(w * scale * dpr)) / dpr, sh = Math.max(1, Math.round(h * scale * dpr)) / dpr
+      setCanvasStyle({ width: sw, height: sh })
+      setCssSize({ w: sw, h: sh })
       setWrapSize({ w: wrap.clientWidth, h: wrap.clientHeight })
     }
     compute()
@@ -233,6 +241,15 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
     if (wrapRef.current) ro.observe(wrapRef.current)
     return () => ro.disconnect()
   }, [doc?.composition.width, doc?.composition.height, zoom, ae])
+  useLayoutEffect(() => {
+    const c = canvasRef.current
+    if (!c || !ae) return
+    const dpr = window.devicePixelRatio || 1
+    const r = c.getBoundingClientRect()
+    const bx = (r.left - snap.x) * dpr, by = (r.top - snap.y) * dpr
+    const nx = (Math.round(bx) - bx) / dpr, ny = (Math.round(by) - by) / dpr
+    if (Math.abs(nx - snap.x) > 0.01 || Math.abs(ny - snap.y) > 0.01) setSnap({ x: nx, y: ny })
+  }, [canvasStyle, pan, wrapSize, ae, snap])
 
   // ---- fps drop warning (once per session) ----
   const lowFpsWarned = useRef(false)
@@ -1006,7 +1023,7 @@ export function PreviewMonitor({ ae = false }: { ae?: boolean } = {}) {
           onPointerUp={e => onMainPointerUp(e as unknown as React.PointerEvent<HTMLCanvasElement>)}
           onPointerCancel={e => onMainPointerUp(e as unknown as React.PointerEvent<HTMLCanvasElement>)} />
       )}
-      <div className="relative" style={{ lineHeight: 0, transform: ae ? `translate(${pan.x}px, ${pan.y}px)` : undefined }}>
+      <div ref={snapRef} className="relative" style={{ lineHeight: 0, transform: ae ? `translate(${pan.x + snap.x}px, ${pan.y + snap.y}px)` : undefined }}>
         <canvas
           ref={canvasRef}
           className={ae ? 'block bg-black touch-none' : 'max-w-full max-h-full bg-black rounded-lg shadow-[0_10px_40px_rgba(0,0,0,0.55)]'}

@@ -109,7 +109,7 @@ export const BORIS_PACK: PackEntry[] = [
   e('BCC', 'Color & Tone', 'BCC Color Balance', [{ type: 'pro_color_balance' }]),
   e('BCC', 'Color & Tone', 'BCC Gradient Map', [{ type: 'pro_duotone' }]),
   e('BCC', 'Color & Tone', 'BCC Hue Cycle', [{ type: 'pro_hue_cycle' }]),
-  e('BCC', 'Color & Tone', 'BCC Unsharp Mask', [{ type: 'pro_sharpen' }]),
+  e('BCC', 'Color & Tone', 'BCC Unsharp Mask', [{ type: 'sx_unsharp_mask' }]),
   e('BCC', 'Particles', 'BCC Particle Emitter', [{ type: 'pro_bcc_particles' }]),
   e('BCC', 'Particles', 'BCC Rain', [{ type: 'pro_bcc_rain' }]),
   e('BCC', 'Particles', 'BCC Starfield', [{ type: 'pro_bcc_starfield' }]),

@@ -157,16 +157,28 @@ class PlaybackEngine {
     return q === 'quarter' ? 0.25 : q === 'half' ? 0.5 : 1
   }
 
+  /** Render the full comp resolution; the viewer canvas gets the screen's real pixels. */
+  fullResCanvas = false
   syncCanvasSize(canvas: HTMLCanvasElement) {
     if (!this.doc) return
     const scale = this.renderScaleForQuality()
-    const w = Math.max(2, Math.round(this.doc.composition.width * scale))
-    const h = Math.max(2, Math.round(this.doc.composition.height * scale))
+    const rw = Math.max(2, Math.round(this.doc.composition.width * scale))
+    const rh = Math.max(2, Math.round(this.doc.composition.height * scale))
+    // like After Effects: the comp renders at the chosen resolution (Full = every comp pixel) and is
+    // shrunk to the viewer's real screen pixels by the compositor's Lanczos blit. Letting the
+    // browser scale the canvas (bilinear, no filtering) broke thin lines and softened edges.
+    let w = rw, h = rh
+    const cssW = this.fullResCanvas ? 0 : canvas.getBoundingClientRect().width
+    if (cssW > 1) {
+      const dw = Math.round(cssW * (typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1))
+      if (dw < rw) { w = Math.max(2, dw); h = Math.max(2, Math.round(rh * dw / rw)) }
+    }
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w
       canvas.height = h
+      this.compositor.setRenderSize(rw, rh)
       this.compositor.resize()
-    }
+    } else this.compositor.setRenderSize(rw, rh)
   }
 
   private ensureLoop() {
