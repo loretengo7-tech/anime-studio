@@ -95,6 +95,111 @@ export function matchColorEffects(from: ColorStats, to: ColorStats, amount = 1):
   return out
 }
 
+// ------------------------------------------------------------------ Copy CC (histogram match)
+// Averages (brightness / contrast / saturation / cast) can't copy a grade: crushed blacks, teal
+// shadows with warm highlights, faded whites… all average out. Instead each channel's whole
+// distribution is matched (tone curve per R/G/B, 9 points) and then the saturation.
+const HW = 96, HH = 54
+interface Hist { ch: Float64Array[]; chroma: number; px: Uint8ClampedArray[] }
+function emptyHist(): Hist { return { ch: [new Float64Array(256), new Float64Array(256), new Float64Array(256)], chroma: 0, px: [] } }
+function addPixels(h: Hist, d: Uint8ClampedArray, keep: boolean) {
+  for (let i = 0; i < d.length; i += 4) { h.ch[0][d[i]]++; h.ch[1][d[i + 1]]++; h.ch[2][d[i + 2]]++ }
+  if (keep) h.px.push(new Uint8ClampedArray(d))
+}
+function loadImage(a: AssetMeta): Promise<HTMLImageElement> {
+  return new Promise((res, rej) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => res(im); im.onerror = () => rej(new Error(`No se pudo abrir ${a.name}`)); im.src = srcOf(a) })
+}
+/** Colour distribution of an asset between t0 and t1 (whole asset when t1 <= t0). */
+async function sampleHist(a: AssetMeta, t0: number, t1: number, frames: number, keep: boolean): Promise<Hist> {
+  const c = document.createElement('canvas'); c.width = HW; c.height = HH
+  const ctx = c.getContext('2d', { willReadFrequently: true })!
+  const h = emptyHist()
+  if (a.kind === 'image') { ctx.drawImage(await loadImage(a), 0, 0, HW, HH); addPixels(h, ctx.getImageData(0, 0, HW, HH).data, keep); return finishHist(h) }
+  const v = await openVideo(a)
+  const dur = a.duration || v.duration || 1
+  let a0 = Math.max(0, t0), a1 = Math.min(dur, t1)
+  if (a1 - a0 < 0.05) { a0 = 0; a1 = dur }
+  for (let i = 0; i < frames; i++) {
+    await seekTo(v, a0 + (i + 0.5) * (a1 - a0) / frames)
+    ctx.drawImage(v, 0, 0, HW, HH)
+    addPixels(h, ctx.getImageData(0, 0, HW, HH).data, keep)
+  }
+  v.removeAttribute('src'); v.load()
+  return finishHist(h)
+}
+function meanChroma(px: Uint8ClampedArray[], map?: (ch: number, v: number) => number): number {
+  let s = 0, n = 0
+  for (const d of px) for (let i = 0; i < d.length; i += 4) {
+    const r = map ? map(0, d[i] / 255) : d[i] / 255, g = map ? map(1, d[i + 1] / 255) : d[i + 1] / 255, b = map ? map(2, d[i + 2] / 255) : d[i + 2] / 255
+    s += Math.max(r, g, b) - Math.min(r, g, b); n++
+  }
+  return n ? s / n : 0
+}
+function finishHist(h: Hist): Hist { if (h.px.length) h.chroma = meanChroma(h.px); return h }
+const cdfOf = (hist: Float64Array) => { const out = new Float64Array(256); let acc = 0; const n = hist.reduce((s, v) => s + v, 0) || 1; for (let i = 0; i < 256; i++) { acc += hist[i]; out[i] = acc / n } return out }
+/** value (0..1) below which a fraction p of the pixels lies */
+function quantile(cdf: Float64Array, p: number): number {
+  let lo = 0
+  while (lo < 255 && cdf[lo] < p) lo++
+  const prev = lo > 0 ? cdf[lo - 1] : 0
+  const f = cdf[lo] > prev ? (p - prev) / (cdf[lo] - prev) : 0.5
+  return Math.max(0, Math.min(1, (lo - 0.5 + f) / 255))
+}
+/** 9-point curve per channel that turns the `from` distribution into the `to` one. */
+export function matchCurves(from: Hist, to: Hist): number[][] {
+  return [0, 1, 2].map(ch => {
+    const cf = cdfOf(from.ch[ch]), ct = cdfOf(to.ch[ch])
+    const pts: number[] = []
+    for (let k = 0; k <= 8; k++) {
+      const bin = Math.min(255, Math.round(k * 255 / 8))
+      const p = Math.max(0.002, Math.min(0.998, (cf[bin] + (bin > 0 ? cf[bin - 1] : 0)) / 2))
+      pts.push(quantile(ct, p))
+    }
+    // monotonic, and no slope wilder than 4:1 (a channel with almost no pixels at one end can't explode)
+    for (let k = 1; k <= 8; k++) pts[k] = Math.max(pts[k], pts[k - 1])
+    for (let k = 1; k <= 8; k++) pts[k] = Math.min(pts[k], pts[k - 1] + 0.5)
+    return pts
+  })
+}
+const curveAt = (pts: number[], x: number) => { const t = Math.max(0, Math.min(1, x)) * 8, i = Math.min(7, Math.floor(t)); return pts[i] + (pts[i + 1] - pts[i]) * (t - i) }
+/** a histogram of `h`'s pixels after a saturation change (around luma, like the effect) */
+function satHist(h: Hist, sat: number): Hist {
+  const out = emptyHist()
+  for (const d of h.px) {
+    const e = new Uint8ClampedArray(d.length)
+    for (let i = 0; i < d.length; i += 4) {
+      const l = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]
+      e[i] = l + (d[i] - l) * sat; e[i + 1] = l + (d[i + 1] - l) * sat; e[i + 2] = l + (d[i + 2] - l) * sat; e[i + 3] = 255
+    }
+    addPixels(out, e, true)
+  }
+  return out
+}
+/** the Copy CC effect for one clip: saturation first, then the per-channel curves measured on the
+ *  re-saturated clip, so every channel ends with the reference's distribution */
+export function colorMatchEffect(from: Hist, to: Hist, amount = 1): Effect {
+  let sat = 1, curves = matchCurves(from, to)
+  if (from.px.length && to.chroma > 0) {
+    for (let it = 0; it < 3; it++) {
+      const now = meanChroma(satHist(from, sat).px, (ch, v) => curveAt(curves[ch], v))
+      if (now < 0.004) break
+      sat = Math.max(0.2, Math.min(3, sat * Math.pow(to.chroma / now, 0.9)))
+      curves = matchCurves(satHist(from, sat), to)
+    }
+  }
+  const params: Record<string, number> = { ...defaultParams('sx_color_match'), sat: +sat.toFixed(3), mix: Math.max(0, Math.min(1, amount)) }
+  curves.forEach((pts, ch) => pts.forEach((v, k) => { params['rgb'[ch] + k] = +v.toFixed(4) }))
+  return { id: uid('fx'), type: 'sx_color_match', enabled: true, params, paramKeyframes: {} }
+}
+/** the reference edit's colour (whole edit) */
+export const referenceHist = (ref: AssetMeta) => sampleHist(ref, 0, 0, 40, true)
+/** a clip's colour over the part of its source the layer shows */
+async function layerHist(c: Clip, asset: AssetMeta): Promise<Hist> {
+  const inP = (c as { inPoint?: number }).inPoint ?? 0
+  const span = c.duration * Math.max(0.05, Math.abs(c.speed || 1))
+  return sampleHist(asset, inP, inP + span, 12, true)
+}
+
 // ------------------------------------------------------------------ clip profile
 interface ClipProfile { asset: AssetMeta; step: number; energy: number[]; color: ColorStats; colorAt: (t0: number, t1: number) => ColorStats }
 async function profileClip(a: AssetMeta, onP: (p: number) => void): Promise<ClipProfile> {
@@ -131,17 +236,6 @@ async function profileClip(a: AssetMeta, onP: (p: number) => void): Promise<Clip
     return { luma: m(c => c.luma), std: m(c => c.std), sat: m(c => c.sat), cast: [m(c => c.cast[0]), m(c => c.cast[1]), m(c => c.cast[2])] as [number, number, number] }
   }
   return { asset: a, step, energy, color: finish(all), colorAt }
-}
-
-/** colour of the reference edit (whole edit, sampled) */
-async function referenceColor(ref: AssetMeta): Promise<ColorStats> {
-  const v = await openVideo(ref)
-  const dur = ref.duration || v.duration || 1
-  const ctx = smallCtx(), acc = newAcc()
-  const n = Math.max(6, Math.min(40, Math.round(dur * 2)))
-  for (let i = 0; i < n; i++) { await seekTo(v, (i + 0.5) * dur / n); accumulate(grab(v, ctx), acc) }
-  v.removeAttribute('src'); v.load()
-  return finish(acc)
 }
 
 // ------------------------------------------------------------------ repeat detection
@@ -355,7 +449,7 @@ export async function directReplace(
     prof.push(await profileClip(used[i], p => onProgress(`Analizando ${used[i].name} (${i + 1}/${used.length})…`, 0.08 + 0.7 * ((i + p) / used.length))))
     profOf.set(usedIdx[i], prof[i])
   }
-  const refColor = opts.copyCC ? (onProgress('Midiendo el color del template…', 0.8), await referenceColor(ref)) : null
+  const refColor = opts.copyCC ? (onProgress('Midiendo el color del template…', 0.8), await referenceHist(ref)) : null
   // the look of each reference shot (grade, contrast, blacks) comes from its own frames
   const sceneCols = await sceneColorsAll(a).catch(() => [] as (ColorStats | null)[])
 
@@ -380,6 +474,7 @@ export async function directReplace(
   const usedWin = new Map<string, [number, number][]>()
   const reframeJobs: { layer: Clip; asset: AssetMeta; g: number; src0: number; srcLen: number; len: number }[] = []
   const layerOf = new Map<number, Clip>() // template shot → our layer
+  const ccJobs: { layer: Clip; asset: AssetMeta; src0: number; srcLen: number }[] = []
 
   a.segments.forEach((seg, k) => {
     const s = spec.segments[k]
@@ -407,13 +502,27 @@ export async function directReplace(
     for (const n of applyVelocity(layer, plan, asset.fps || a.fps || 30)) aiStep('speed', `${plan.note} · ${n}`, seg.start, a.duration)
     const sc = sceneCols[k]
     if (sc && !refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), sc, opts.ccAmount ?? 0.9)]
-    if (refColor) layer.effects = [...(layer.effects ?? []), ...matchColorEffects(p.colorAt(src0, src0 + srcLen), refColor, opts.ccAmount ?? 1)]
+    if (refColor) ccJobs.push({ layer, asset, src0, srcLen })
     // the template's music is the only audio: the clips' own sound muddies it
     layer.muted = true
     doc.clips.push(layer)
     aiStep(layer.kind === 'precomp' ? 'speed' : 'place', layer.kind === 'precomp' ? `${layer.name}: Twixtor + Time Remap en ${tcS(seg.start)}` : `“${asset.name.slice(0, 24)}” → ${tcS(seg.start)}`, seg.start, a.duration)
     layerOf.set(k, layer)
   })
+  // ---- Copy CC: each layer's own source range against the template's colour
+  if (refColor) {
+    const histOf = new Map<string, Hist>()
+    for (let i = 0; i < ccJobs.length; i++) {
+      const j = ccJobs[i]
+      onProgress(`Copy CC: igualando ${j.asset.name.slice(0, 24)} (${i + 1}/${ccJobs.length})…`, 0.86 + 0.04 * (i / ccJobs.length))
+      const key = `${j.asset.id}@${j.src0.toFixed(2)}`
+      try {
+        const h = histOf.get(key) ?? await sampleHist(j.asset, j.src0, j.src0 + j.srcLen, 8, true)
+        histOf.set(key, h)
+        j.layer.effects = [...(j.layer.effects ?? []), { ...colorMatchEffect(h, refColor, opts.ccAmount ?? 1), cc: true } as Effect]
+      } catch { /* clip couldn't be read: left ungraded */ }
+    }
+  }
   // ---- auto reframe: vertical edit + horizontal clips (or the other way) → follow the character
   // half size (comp px) of the picture each layer shows, around the layer's position: what has
   // to keep covering the frame when the template's camera moves the layer
@@ -502,7 +611,7 @@ export async function copyColorToLayers(doc: ProjectDoc, ref: AssetMeta, clipIds
 /** Same as copyColorToLayers, also says how many layers really got the grade (and which were skipped). */
 export async function copyColorToLayersReport(doc: ProjectDoc, ref: AssetMeta, clipIds: string[], amount: number, onProgress: Progress): Promise<{ doc: ProjectDoc; applied: number; skipped: string[] }> {
   onProgress('Midiendo el color del template…', 0.05)
-  const refColor = await referenceColor(ref)
+  const refHist = await referenceHist(ref)
   const d: ProjectDoc = JSON.parse(JSON.stringify(doc))
   // layers of the main comp AND of pre-comps (the timeline may be showing a pre-comp)
   const targets = [...d.clips, ...(d.precomps ?? []).flatMap(p => p.clips)].filter(c => clipIds.includes(c.id))
@@ -521,11 +630,11 @@ export async function copyColorToLayersReport(doc: ProjectDoc, ref: AssetMeta, c
     const asset = d.assets.find(x => x.id === footageOf(c))
     if (!asset) { skipped.push(c.name); continue }
     onProgress(`Igualando ${c.name}…`, 0.1 + 0.85 * (i / targets.length))
-    let fx: Effect[]
-    try { fx = matchColorEffects((await profileClip(asset, () => {})).color, refColor, amount) } catch { skipped.push(c.name); continue }
-    // colour already matches: still leave a (neutral) CC effect so the grade is visible / adjustable
-    if (!fx.length) fx = [{ id: uid('fx'), type: 'exposure', enabled: true, params: { ...defaultParams('exposure'), stops: 0 }, paramKeyframes: {} }]
-    c.effects = [...(c.effects ?? []).filter(e => !(e as Effect & { cc?: boolean }).cc), ...fx.map(e => ({ ...e, cc: true }))]
+    let fx: Effect
+    // the layer's own source range; a pre-comp shows its footage from the start
+    try { fx = colorMatchEffect(c.kind === 'precomp' ? await sampleHist(asset, 0, 0, 12, true) : await layerHist(c, asset), refHist, amount) } catch { skipped.push(c.name); continue }
+    // re-running Copy CC replaces the previous one (old versions added exposure/contrast/… marked cc)
+    c.effects = [...(c.effects ?? []).filter(e => !(e as Effect & { cc?: boolean }).cc), { ...fx, cc: true } as Effect]
     applied++
   }
   return { doc: d, applied, skipped }

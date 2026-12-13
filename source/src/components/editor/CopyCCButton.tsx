@@ -51,7 +51,7 @@ export function CopyCCButton() {
     if (!ids.length) { s.toast({ kind: 'error', title: 'Copy CC', detail: 'No hay clips para igualar.' }); return }
     try {
       setBusy('Midiendo…')
-      const r = await copyColorToLayersReport(s.doc, ref, ids, 0.85, phase => setBusy(phase))
+      const r = await copyColorToLayersReport(s.doc, ref, ids, 1, phase => setBusy(phase))
       if (!r.applied) { s.toast({ kind: 'error', title: 'Copy CC no aplicó nada', detail: `No encontré video en: ${r.skipped.slice(0, 4).join(', ') || 'las capas'}` }); return }
       s.replaceDoc(r.doc, true); playbackEngine.clearCache(); playbackEngine.seek(playbackEngine.currentTime)
       s.toast({ kind: 'success', title: `Copy CC aplicado a ${r.applied} capa(s)`, detail: `Color copiado de “${ref.name}”. Ajustalo en Effect Controls.${r.skipped.length ? ` Sin video: ${r.skipped.slice(0, 3).join(', ')}` : ''}` })

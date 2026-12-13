@@ -583,6 +583,55 @@ const EFFECTS: PackEffect[] = [
       vec3 hueRot(vec3 c, float a){ const vec3 k=vec3(0.57735); float co=cos(a); return c*co+cross(k,c)*sin(a)+k*dot(k,c)*(1.0-co); }
       void main(){ vec4 c=T(u_orig,v_uv); gl_FragColor=vec4(mix(c.rgb,hueRot(c.rgb,radians(u_p_offset+u_time*u_p_speed)),u_p_mix),c.a); }` }],
   },
+  // ---- Copy CC: per-channel tone curves (9 points each) measured by histogram matching against a
+  // reference edit, plus a saturation match. Editable like AE Curves points.
+  {
+    def: {
+      type: 'sx_color_match', name: 'Copy CC (Color Match)', category: 'color',
+      description: 'Copies the colour of a reference edit: a saturation match, then one tone curve per channel (Red / Green / Blue, 9 points from 0% to 100%). Copy CC fills it in by measuring both videos.',
+      params: [
+        P('r0', 'Red 0%', 0, 1, 0.001, 0.0), P('r1', 'Red 12%', 0, 1, 0.001, 0.125), P('r2', 'Red 25%', 0, 1, 0.001, 0.25), P('r3', 'Red 38%', 0, 1, 0.001, 0.375), P('r4', 'Red 50%', 0, 1, 0.001, 0.5), P('r5', 'Red 62%', 0, 1, 0.001, 0.625), P('r6', 'Red 75%', 0, 1, 0.001, 0.75), P('r7', 'Red 88%', 0, 1, 0.001, 0.875), P('r8', 'Red 100%', 0, 1, 0.001, 1.0),
+        P('g0', 'Green 0%', 0, 1, 0.001, 0.0), P('g1', 'Green 12%', 0, 1, 0.001, 0.125), P('g2', 'Green 25%', 0, 1, 0.001, 0.25), P('g3', 'Green 38%', 0, 1, 0.001, 0.375), P('g4', 'Green 50%', 0, 1, 0.001, 0.5), P('g5', 'Green 62%', 0, 1, 0.001, 0.625), P('g6', 'Green 75%', 0, 1, 0.001, 0.75), P('g7', 'Green 88%', 0, 1, 0.001, 0.875), P('g8', 'Green 100%', 0, 1, 0.001, 1.0),
+        P('b0', 'Blue 0%', 0, 1, 0.001, 0.0), P('b1', 'Blue 12%', 0, 1, 0.001, 0.125), P('b2', 'Blue 25%', 0, 1, 0.001, 0.25), P('b3', 'Blue 38%', 0, 1, 0.001, 0.375), P('b4', 'Blue 50%', 0, 1, 0.001, 0.5), P('b5', 'Blue 62%', 0, 1, 0.001, 0.625), P('b6', 'Blue 75%', 0, 1, 0.001, 0.75), P('b7', 'Blue 88%', 0, 1, 0.001, 0.875), P('b8', 'Blue 100%', 0, 1, 0.001, 1.0),
+        P('sat', 'Saturation', 0, 3, 0.01, 1), P('mix', 'Mix with Original', 0, 1, 0.01, 1),
+      ],
+    },
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_r0, u_p_r1, u_p_r2, u_p_r3, u_p_r4, u_p_r5, u_p_r6, u_p_r7, u_p_r8, u_p_g0, u_p_g1, u_p_g2, u_p_g3, u_p_g4, u_p_g5, u_p_g6, u_p_g7, u_p_g8, u_p_b0, u_p_b1, u_p_b2, u_p_b3, u_p_b4, u_p_b5, u_p_b6, u_p_b7, u_p_b8, u_p_sat, u_p_mix;
+      float cv_r(float x){ x=clamp(x,0.0,1.0)*8.0; if(x<=1.0) return mix(u_p_r0,u_p_r1,x-0.0); if(x<=2.0) return mix(u_p_r1,u_p_r2,x-1.0); if(x<=3.0) return mix(u_p_r2,u_p_r3,x-2.0); if(x<=4.0) return mix(u_p_r3,u_p_r4,x-3.0); if(x<=5.0) return mix(u_p_r4,u_p_r5,x-4.0); if(x<=6.0) return mix(u_p_r5,u_p_r6,x-5.0); if(x<=7.0) return mix(u_p_r6,u_p_r7,x-6.0); if(x<=8.0) return mix(u_p_r7,u_p_r8,x-7.0); return u_p_r8; }
+      float cv_g(float x){ x=clamp(x,0.0,1.0)*8.0; if(x<=1.0) return mix(u_p_g0,u_p_g1,x-0.0); if(x<=2.0) return mix(u_p_g1,u_p_g2,x-1.0); if(x<=3.0) return mix(u_p_g2,u_p_g3,x-2.0); if(x<=4.0) return mix(u_p_g3,u_p_g4,x-3.0); if(x<=5.0) return mix(u_p_g4,u_p_g5,x-4.0); if(x<=6.0) return mix(u_p_g5,u_p_g6,x-5.0); if(x<=7.0) return mix(u_p_g6,u_p_g7,x-6.0); if(x<=8.0) return mix(u_p_g7,u_p_g8,x-7.0); return u_p_g8; }
+      float cv_b(float x){ x=clamp(x,0.0,1.0)*8.0; if(x<=1.0) return mix(u_p_b0,u_p_b1,x-0.0); if(x<=2.0) return mix(u_p_b1,u_p_b2,x-1.0); if(x<=3.0) return mix(u_p_b2,u_p_b3,x-2.0); if(x<=4.0) return mix(u_p_b3,u_p_b4,x-3.0); if(x<=5.0) return mix(u_p_b4,u_p_b5,x-4.0); if(x<=6.0) return mix(u_p_b5,u_p_b6,x-5.0); if(x<=7.0) return mix(u_p_b6,u_p_b7,x-6.0); if(x<=8.0) return mix(u_p_b7,u_p_b8,x-7.0); return u_p_b8; }
+      void main(){ vec4 o=T(u_orig,v_uv); vec3 c=o.rgb;
+        vec3 s=clamp(mix(vec3(luma(c)),c,u_p_sat),0.0,1.0); vec3 m=vec3(cv_r(s.r),cv_g(s.g),cv_b(s.b));
+        gl_FragColor=vec4(mix(c,m,u_p_mix),o.a); }` }],
+  },
+  // ---- After Effects "Blur & Sharpen": Sharpen and Unsharp Mask with AE's own controls
+  {
+    def: {
+      type: 'sx_ae_sharpen', name: 'Sharpen', category: 'stylize',
+      description: 'After Effects Sharpen (Blur & Sharpen): Sharpen Amount 0–100 (up to 500). Raises the contrast where colours change.',
+      params: [P('amount', 'Sharpen Amount', 0, 500, 1, 20)],
+    },
+    passes: [{ input: 'orig', fs: HEAD + `uniform float u_p_amount;
+      void main(){ vec2 px=1.0/u_res; vec4 c=T(u_orig,v_uv); vec3 b=vec3(0.0);
+      for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ if(x==0&&y==0) continue; b+=T(u_orig,v_uv+vec2(float(x),float(y))*px).rgb; }
+      b/=8.0; gl_FragColor=vec4(clamp(c.rgb+(c.rgb-b)*u_p_amount*0.03,0.0,1.0),c.a); }` }],
+  },
+  {
+    def: {
+      type: 'sx_unsharp_mask', name: 'Unsharp Mask', category: 'stylize',
+      description: 'After Effects Unsharp Mask (Blur & Sharpen): Amount %, Radius (px, Gaussian) and Threshold (0–255 levels that are left alone).',
+      params: [P('amount', 'Amount', 0, 500, 1, 50), P('radius', 'Radius', 0.1, 100, 0.1, 1), P('threshold', 'Threshold', 0, 255, 1, 0)],
+    },
+    passes: [
+      // Gaussian with sigma = Radius (BLUR's sigma is 3/7 of its radius)
+      { fs: BLUR, input: 'orig', dir: [1, 0], radius: p => (p.radius ?? 1) * 7 / 3 },
+      { fs: BLUR, input: 0, dir: [0, 1], radius: p => (p.radius ?? 1) * 7 / 3 },
+      { input: 'orig', aux: 1, fs: HEAD + `uniform float u_p_amount, u_p_threshold;
+        void main(){ vec4 c=T(u_orig,v_uv); vec3 b=T(u_aux,v_uv).rgb; vec3 d=c.rgb-b;
+        vec3 keep=step(vec3(u_p_threshold/255.0), abs(d)*1.0001);
+        gl_FragColor=vec4(clamp(c.rgb+d*keep*u_p_amount/100.0,0.0,1.0),c.a); }` },
+    ],
+  },
   {
     def: {
       type: 'sx_sharpen', name: 'Detail Sharpen', category: 'color',

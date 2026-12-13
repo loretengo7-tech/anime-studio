@@ -9,7 +9,7 @@
  * keyframe navigators and scrubbable blue values. The right side holds the
  * time ruler, work-area bar, blue CTI, layer bars and keyframe icons.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Clip, VideoClip, AudioClip, EffectInstance, Keyframe, ProjectDoc, BlendMode } from '@/lib/engine/types'
 import { LABEL_COLORS, defaultLabel, uid } from '@/lib/engine/types'
 import { useEditorStore } from '@/lib/store/editorStore'
@@ -236,8 +236,41 @@ export function AETimeline() {
     return () => window.removeEventListener('as-workarea', h)
   }, [])
 
-  // CTI + timecode: imperative (no React render per frame)
+  // Ctrl/Alt+wheel zoom keeps the time under the mouse fixed: the scroll is applied in the same
+  // frame as the new zoom (a rAF later the ruler, bars and playhead jumped for a frame)
+  const zoomAnchor = useRef<{ t: number; px: number } | null>(null)
+  useLayoutEffect(() => {
+    const a = zoomAnchor.current, sc = scrollRef.current
+    zoomAnchor.current = null
+    if (a && sc) sc.scrollLeft = Math.max(0, a.t * pps - a.px)
+  }, [pps])
+
+  // native, non-passive listener: React's onWheel is passive, so preventDefault() could not stop
+  // Ctrl+wheel from zooming the whole page (Electron/Chrome) on top of the timeline zoom
+  const wheelState = useRef({ pps, LW, clampPps })
+  useLayoutEffect(() => { wheelState.current = { pps, LW, clampPps } })
   useEffect(() => {
+    const sc = scrollRef.current
+    if (!sc) return
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey || e.altKey)) return
+      e.preventDefault()
+      const { pps: p, LW: lw, clampPps: clamp } = wheelState.current
+      const px = e.clientX - sc.getBoundingClientRect().left - lw
+      const t = Math.max(0, (sc.scrollLeft + px) / p)
+      const next = clamp(p * (e.deltaY < 0 ? 1.15 : 1 / 1.15))
+      if (next === p) return
+      zoomAnchor.current = { t, px }
+      wheelState.current = { ...wheelState.current, pps: next }
+      setPps(next)
+    }
+    sc.addEventListener('wheel', onWheel, { passive: false })
+    return () => sc.removeEventListener('wheel', onWheel)
+  }, [])
+
+  // CTI + timecode: imperative (no React render per frame). Layout effect → on zoom the playhead
+  // moves in the same paint as the ruler instead of trailing one frame behind
+  useLayoutEffect(() => {
     const apply = (t: number) => {
       const x = t * pps
       if (ctiRef.current) ctiRef.current.style.transform = `translateX(${x}px)`
@@ -791,16 +824,6 @@ export function AETimeline() {
         onPointerCancel={() => { onBarUp(); onKfUp(); onWaUp(); onNameUp() }}
         onDragOver={onDragOver}
         onDrop={e => onDrop(e)}
-        onWheel={e => {
-          if (e.ctrlKey || e.metaKey || e.altKey) {
-            e.preventDefault()
-            const t = xToTime(e.clientX)
-            const next = clampPps(pps * (e.deltaY < 0 ? 1.15 : 1 / 1.15))
-            setPps(next)
-            const sc = scrollRef.current
-            if (sc) requestAnimationFrame(() => { sc.scrollLeft = Math.max(0, t * next - (e.clientX - sc.getBoundingClientRect().left - LW)) })
-          }
-        }}
       >
         <div style={{ width: LW + (graphMode ? 0 : contentW), minHeight: '100%' }} className="relative">
           {/* column header + ruler (sticky top) */}

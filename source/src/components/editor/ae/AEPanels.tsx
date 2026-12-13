@@ -469,6 +469,12 @@ export function PreviewPanel() {
   const [rate, setRate] = useState(playbackEngine.state.rate)
   const [quality, setQuality] = useState(playbackEngine.previewQuality)
   useEffect(() => playbackEngine.subscribeThrottled(() => setPlaying(playbackEngine.state.playing), 200), [])
+  // the viewer bar and the View menu change the resolution too: show the real one
+  useEffect(() => {
+    const h = () => setQuality(playbackEngine.previewQuality)
+    window.addEventListener('as-quality', h)
+    return () => window.removeEventListener('as-quality', h)
+  }, [])
   const btn = 'tb-btn !w-8 !h-8'
   return (
     <div className="px-2 py-2 text-[11px]">

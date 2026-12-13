@@ -606,7 +606,7 @@ export const EFFECT_DEFS: EffectDef[] = [
     ],
   },
   {
-    type: 'sharpen', name: 'Sharpen', category: 'stylize',
+    type: 'sharpen', name: 'Quick Sharpen', category: 'stylize',
     description: 'Unsharp-mask style edge crispening.',
     params: [
       { key: 'amount', label: 'Amount', min: 0, max: 2, step: 0.01, default: 0.5, uniform: 'sharpenAmount' },

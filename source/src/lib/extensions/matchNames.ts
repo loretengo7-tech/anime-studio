@@ -6,7 +6,7 @@ export const MATCH_TO_TYPE: Record<string, string> = {
   'ADBE Motion Blur': 'directional_blur', 'ADBE Radial Blur': 'radial_blur', 'ADBE Drop Shadow': 'drop_shadow',
   'ADBE Exposure2': 'exposure', 'ADBE Brightness & Contrast 2': 'contrast', 'ADBE HUE SATURATION': 'saturation', 'ADBE Color Balance (HLS)': 'hue_shift',
   'ADBE Vibrance': 'vibrance', 'ADBE CurvesCustom': 's_curve', 'ADBE Lumetri': 'color_balance', 'ADBE Pro Levels2': 'lift_gamma_gain',
-  'ADBE Sharpen': 'sharpen', 'ADBE Unsharp Mask2': 'sharpen', 'ADBE Posterize': 'posterize', 'ADBE Mosaic': 'pixelate',
+  'ADBE Sharpen': 'sx_ae_sharpen', 'ADBE Unsharp Mask2': 'sx_unsharp_mask', 'ADBE Posterize': 'posterize', 'ADBE Mosaic': 'pixelate',
   'ADBE Noise': 'film_grain', 'ADBE Add Grain': 'film_grain', 'ADBE Turbulent Displace': 'turbulent_displace', 'ADBE Twirl': 'twirl',
   'ADBE Bulge': 'bulge', 'ADBE Ripple': 'ripple', 'ADBE Wave Warp': 'wave_distortion', 'ADBE Optics Compensation': 'fisheye',
   'ADBE Tile': 'tile', 'ADBE Mirror': 'mirror', 'ADBE Lens Flare': 'lens_flare', 'ADBE Echo': 'motion_echo', 'ADBE Posterize Time': 'posterize_time',
