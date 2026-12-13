@@ -20,6 +20,7 @@ import { planVelocity, applyVelocity } from './v2/velocityTransfer'
 import { pickWindow, refEnergyNorm } from './v2/windowPick'
 import { sceneColorsAll } from './v2/sceneColor'
 import { assignClipsByContent } from './v2/clipAssign'
+import { gradeFromPairs, type PairSource } from './v2/ccPairs'
 
 
 export interface DirectReplaceOptions { copyCC?: boolean; ccAmount?: number; reframe?: boolean; track?: boolean; assignByContent?: boolean }
@@ -615,9 +616,8 @@ export async function copyColorToLayers(doc: ProjectDoc, ref: AssetMeta, clipIds
 }
 
 /** Same as copyColorToLayers, also says how many layers really got the grade (and which were skipped). */
-export async function copyColorToLayersReport(doc: ProjectDoc, ref: AssetMeta, clipIds: string[], amount: number, onProgress: Progress): Promise<{ doc: ProjectDoc; applied: number; skipped: string[] }> {
-  onProgress('Midiendo el color del template…', 0.05)
-  const refHist = await referenceHist(ref)
+export interface CopyCCReport { doc: ProjectDoc; applied: number; skipped: string[]; method: 'pairs' | 'stats'; pairs: PairSource[]; notes: string[] }
+export async function copyColorToLayersReport(doc: ProjectDoc, ref: AssetMeta, clipIds: string[], amount: number, onProgress: Progress, opts: { useTrace?: boolean } = {}): Promise<CopyCCReport> {
   const d: ProjectDoc = JSON.parse(JSON.stringify(doc))
   // layers of the main comp AND of pre-comps (the timeline may be showing a pre-comp)
   const targets = [...d.clips, ...(d.precomps ?? []).flatMap(p => p.clips)].filter(c => clipIds.includes(c.id))
@@ -631,11 +631,33 @@ export async function copyColorToLayersReport(doc: ProjectDoc, ref: AssetMeta, c
   }
   let applied = 0
   const skipped: string[] = []
+  // 1) exact: find the edit's scenes un-graded (the project's footage, else trace.moe) and measure
+  //    the CC from the original/edited pairs → one grade for every layer
+  let pairs: PairSource[] = [], notes: string[] = []
+  try {
+    const footage = d.assets.filter(a => a.id !== ref.id && (a.kind === 'video' || a.kind === 'image'))
+    const r = await gradeFromPairs(ref, footage, (ph, p) => onProgress(ph, p * 0.9), { useTrace: opts.useTrace !== false })
+    pairs = r.pairs; notes = r.notes
+    // only trust it when it really explains the edit's colours
+    if (r.effect && (r.error ?? 1) < (r.errorBefore ?? 0) * 0.85) {
+      const fx = { ...r.effect, params: { ...r.effect.params, mix: Math.min(1, Math.max(0, amount)) } }
+      for (const c of targets) {
+        if (!footageOf(c)) { skipped.push(c.name); continue }
+        c.effects = [...(c.effects ?? []).filter(e => !(e as Effect & { cc?: boolean }).cc), { ...fx, id: uid('fx'), cc: true } as Effect]
+        applied++
+      }
+      return { doc: d, applied, skipped, method: 'pairs', pairs, notes }
+    }
+    if (r.effect) notes.push('Las escenas encontradas no explicaban bien el color, usé el método aproximado.')
+  } catch (e) { notes.push(`Búsqueda de escenas falló: ${e instanceof Error ? e.message : String(e)}`) }
+  // 2) approximate: match the colour statistics of the edit (different scenes)
+  onProgress('Midiendo el color del template…', 0.9)
+  const refHist = await referenceHist(ref)
   for (let i = 0; i < targets.length; i++) {
     const c = targets[i]
     const asset = d.assets.find(x => x.id === footageOf(c))
     if (!asset) { skipped.push(c.name); continue }
-    onProgress(`Igualando ${c.name}…`, 0.1 + 0.85 * (i / targets.length))
+    onProgress(`Igualando ${c.name}…`, 0.9 + 0.09 * (i / targets.length))
     let fx: Effect
     // the layer's own source range; a pre-comp shows its footage from the start
     try { fx = colorMatchEffect(c.kind === 'precomp' ? await sampleHist(asset, 0, 0, 12) : await layerHist(c, asset), refHist, amount) } catch { skipped.push(c.name); continue }
@@ -643,5 +665,5 @@ export async function copyColorToLayersReport(doc: ProjectDoc, ref: AssetMeta, c
     c.effects = [...(c.effects ?? []).filter(e => !(e as Effect & { cc?: boolean }).cc), { ...fx, cc: true } as Effect]
     applied++
   }
-  return { doc: d, applied, skipped }
+  return { doc: d, applied, skipped, method: 'stats', pairs, notes }
 }

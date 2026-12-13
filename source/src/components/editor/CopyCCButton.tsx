@@ -54,7 +54,11 @@ export function CopyCCButton() {
       const r = await copyColorToLayersReport(s.doc, ref, ids, 1, phase => setBusy(phase))
       if (!r.applied) { s.toast({ kind: 'error', title: 'Copy CC no aplicó nada', detail: `No encontré video en: ${r.skipped.slice(0, 4).join(', ') || 'las capas'}` }); return }
       s.replaceDoc(r.doc, true); playbackEngine.clearCache(); playbackEngine.seek(playbackEngine.currentTime)
-      s.toast({ kind: 'success', title: `Copy CC aplicado a ${r.applied} capa(s)`, detail: `Color copiado de “${ref.name}”. Ajustalo en Effect Controls.${r.skipped.length ? ` Sin video: ${r.skipped.slice(0, 3).join(', ')}` : ''}` })
+      const own = r.pairs.filter(p => p.kind === 'clip').length, web = r.pairs.filter(p => p.kind === 'trace')
+      const how = r.method === 'pairs'
+        ? `CC medido exacto con ${r.pairs.length} escena(s) original(es)${own ? ` · ${own} de tus clips` : ''}${web.length ? ` · ${web.length} de trace.moe (${[...new Set(web.map(p => p.label))].slice(0, 2).join(', ')})` : ''}.`
+        : `Método aproximado (no encontré las escenas originales).${r.notes.length ? ` ${r.notes[0]}` : ''}`
+      s.toast({ kind: 'success', title: `Copy CC aplicado a ${r.applied} capa(s)`, detail: `${how} Ajustalo en Effect Controls.${r.skipped.length ? ` Sin video: ${r.skipped.slice(0, 3).join(', ')}` : ''}` })
     } catch (e) {
       s.toast({ kind: 'error', title: 'Copy CC falló', detail: e instanceof Error ? e.message : String(e) })
     } finally { setBusy(null) }
